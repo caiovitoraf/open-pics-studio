@@ -1,8 +1,8 @@
-import JSZip from 'jszip';
 import { getLayerDisplayName } from '../effects/registry';
 import type { EditorRecipe, EffectId, ExportOptions } from '../types/editor';
 import { toErrorDiffusionParams, toPixelSortParams } from './cpuEffects';
 import { clampProportional, computeCropGeometry, computeResolutionScale } from './cropMath';
+import { triggerBlobDownload } from './downloadHelper';
 import type { WorkerRequest, WorkerResponse } from './effectWorker';
 import { decodeFullBitmapOnly } from './ImageLoader';
 import type { StoredLutRecord } from './lutStorage';
@@ -12,6 +12,8 @@ import {
   type WorkerLayerOutput,
 } from './WebGLRenderer';
 
+export { triggerBlobDownload };
+
 export interface ExportResult {
   blob: Blob;
   filename: string;
@@ -20,7 +22,7 @@ export interface ExportResult {
   usedTiling: boolean;
 }
 
-/** Effects with global/large UV displacements that cannot safely use padded tiling */
+/** Effects with global/large UV displacements or cells that cannot safely use padded tiling */
 const GLOBAL_DISPLACEMENT_EFFECTS = new Set<EffectId>([
   'slit-scan',
   'datamosh',
@@ -30,6 +32,9 @@ const GLOBAL_DISPLACEMENT_EFFECTS = new Set<EffectId>([
   'noise-warp',
   'crt-phosphor',
   'prism-split',
+  'vhs',
+  'glass-refraction',
+  'voronoi',
 ]);
 
 export function buildExportFilename(
@@ -179,7 +184,24 @@ async function renderWithRenderer(
   }
 
   const cpuLayers = recipe.layers.filter((l) => layerNeedsCpuWorker(l) !== null);
-  const maxSafeTile = Math.min(renderer.maxTextureSize, 3072);
+  const resScale = computeResolutionScale(baseW, baseH);
+  const hasFilmHalation = recipe.layers.some(
+    (l) => l.enabled && l.kind === 'film' && (l.film?.halation ?? 0) > 0.005
+  );
+  const maxGlowR = Math.max(
+    recipe.post.bloomEnabled ? recipe.post.bloomRadius : 0,
+    recipe.post.halationEnabled ? recipe.post.halationRadius : 0,
+    hasFilmHalation ? 12 : 0
+  );
+  const chromaReach = recipe.post.chromaticEnabled ? recipe.post.chromaticOffset * resScale * 1.2 : 0;
+  const glowReach = maxGlowR > 0 ? maxGlowR * resScale * 5.0 : 0;
+  const maxAllowedPad = Math.max(64, Math.floor(renderer.maxTextureSize / 6));
+  const pad = Math.min(
+    maxAllowedPad,
+    Math.min(480, Math.max(64, Math.round(Math.max(glowReach, chromaReach))))
+  );
+  // Reserve 2 * pad inside maxTextureSize so padded interior tiles NEVER overflow GPU limits!
+  const maxSafeTile = Math.min(3072, Math.max(512, renderer.maxTextureSize - pad * 2));
   const usedTiling = willRecipeUseTiling(sourceBitmap.width, sourceBitmap.height, recipe, maxSafeTile);
 
   const renderedCanvas = document.createElement('canvas');
@@ -188,18 +210,6 @@ async function renderWithRenderer(
   const outCtx = get2DContextOrThrow(renderedCanvas);
 
   if (usedTiling) {
-    const resScale = computeResolutionScale(baseW, baseH);
-    const hasFilmHalation = recipe.layers.some(
-      (l) => l.enabled && l.kind === 'film' && (l.film?.halation ?? 0) > 0.005
-    );
-    const maxGlowR = Math.max(
-      recipe.post.bloomEnabled ? recipe.post.bloomRadius : 0,
-      recipe.post.halationEnabled ? recipe.post.halationRadius : 0,
-      hasFilmHalation ? 12 : 0,
-      8
-    );
-    const pad = Math.min(240, Math.max(64, Math.round(maxGlowR * resScale * 2.5)));
-
     const cols = Math.ceil(baseW / maxSafeTile);
     const rows = Math.ceil(baseH / maxSafeTile);
     const totalTiles = cols * rows;
@@ -404,29 +414,23 @@ function composeFinalOutputCanvas(
   ctx.drawImage(rendered, drawX, drawY, scaledW, scaledH);
 
   if (options.borderCaption) {
-    const isDark = options.borderColor === '#0a0a0d';
-    ctx.fillStyle = isDark ? 'rgba(243,243,246,0.58)' : 'rgba(20,20,26,0.58)';
+    ctx.fillStyle = options.borderColor === '#0a0a0d' ? 'rgba(243,243,246,0.58)' : 'rgba(20,20,26,0.58)';
     const fontSize = Math.max(14, Math.round(Math.max(canvasW, canvasH) * 0.014));
-    ctx.font = `500 ${fontSize}px "JetBrains Mono", monospace`;
+    ctx.font = `400 ${fontSize}px "IBM Plex Mono", ui-monospace, monospace`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     const caption =
       options.customCaption?.trim() || buildDefaultGalleryCaption(recipe, scaledW, scaledH);
-    ctx.fillText(caption, canvasW * 0.5, drawY + scaledH + (canvasH - (drawY + scaledH)) * 0.5);
+    const maxCaptionWidth = Math.max(64, canvasW - padPx * 2);
+    ctx.fillText(
+      caption,
+      canvasW * 0.5,
+      drawY + scaledH + (canvasH - (drawY + scaledH)) * 0.5,
+      maxCaptionWidth
+    );
   }
 
   return c;
-}
-
-export function triggerBlobDownload(blob: Blob, filename: string): void {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
 
 export async function copyBlobToClipboard(blob: Blob): Promise<boolean> {
@@ -466,6 +470,7 @@ export async function runBatchExport(
   luts: StoredLutRecord[],
   onProgress: (index: number, total: number, currentName: string) => void
 ): Promise<Blob> {
+  const { default: JSZip } = await import('jszip');
   const zip = new JSZip();
   const usedNames = new Set<string>();
   // Reuse ONE WebGL2 renderer across all batch files (zero context pool exhaustion!)

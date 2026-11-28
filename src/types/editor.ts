@@ -45,18 +45,96 @@ export type EffectId =
   | 'cyanotype'
   | 'crosshatch';
 
+export type FilmFamilyId =
+  | 'all'
+  | 'favorites'
+  | 'negative'
+  | 'fuji-cult'
+  | 'cinema'
+  | 'slide'
+  | 'bw'
+  | 'instant'
+  | 'experimental'
+  | 'digicam';
+
 export type FilmStockId =
   | 'none'
+  // Negativos Coloridos Clássicos
   | 'gold-200'
   | 'portra-400'
+  | 'portra-160'
+  | 'portra-800'
+  | 'ektar-100'
+  | 'ultramax-400'
+  | 'colorplus-200'
   | 'superia'
+  | 'pro-400h'
+  | 'fujicolor-c200'
+  | 'natura-1600'
+  | 'agfa-vista-200'
+  | 'lomo-color-400'
+  // Simulações Fuji & Câmeras Cult
+  | 'fuji-classic-neg'
+  | 'fuji-classic-chrome'
+  | 'fuji-eterna'
+  | 'fuji-nostalgic-neg'
+  | 'fuji-reala-ace'
+  | 'fuji-pro-neg-hi'
+  | 'ricoh-gr-positive'
+  | 'leica-classic'
+  | 'quicksnap-90s'
+  // Cinema & Laboratório Cinematográfico
   | 'cinestill-800t'
+  | 'cinestill-400d'
+  | 'cinestill-50d'
+  | 'vision3-500t'
+  | 'vision3-250d'
+  | 'vision3-50d'
+  | 'kodak-2383'
+  | 'bleach-bypass'
+  | 'technicolor-2strip'
+  | 'technicolor-3strip'
+  // Slide / Positivo / Cromo (E-6)
   | 'kodachrome-64'
-  | 'instant-600'
+  | 'velvia-50'
+  | 'provia-100f'
+  | 'astia-100f'
+  | 'ektachrome-e100'
+  | 'agfa-precisa-100'
+  // Preto & Branco Analógico
   | 'trix-400'
+  | 'hp5-plus'
+  | 'fp4-plus'
+  | 'delta-3200'
+  | 'double-x-5222'
+  | 'acros-100'
+  | 'acros-red-25a'
+  | 'ortho-plus-80'
+  | 'rollei-ir-bw'
+  | 'daido-provoke'
+  | 'silver-selenium'
+  // Instantâneos & Packfilm
+  | 'instant-600'
+  | 'polaroid-sx70'
+  | 'polaroid-expired'
+  | 'fuji-fp100c'
+  | 'fuji-instax'
+  // Experimentais, Químicos & Falsa Cor
   | 'aerochrome-ir'
   | 'cross-process'
+  | 'lomochrome-purple'
+  | 'lomochrome-turquoise'
+  | 'lomochrome-metropolis'
+  | 'harman-phoenix'
+  | 'redscale-xr'
+  | 'expired-1995'
+  // Digital Vintage & Lo-Fi
   | 'digicam-ccd'
+  | 'early-ccd-1999'
+  | 'toy-cam-lofi'
+  | 'mobile-cam-2007'
+  | 'minidv-2002'
+  // Laboratório Custom
   | 'split-tone';
 
 export type ControlType = 'slider' | 'select' | 'toggle' | 'color';

@@ -1,4 +1,5 @@
 import type {
+  BlendMode,
   CropSettings,
   EditorRecipe,
   EffectDefinition,
@@ -12,6 +13,18 @@ import type {
 } from '../types/editor';
 import { getFilmStockById } from './filmStocks';
 import { PALETTES } from './palettes';
+
+export const BLEND_OPTIONS: { value: BlendMode; label: string }[] = [
+  { value: 'normal', label: 'Normal' },
+  { value: 'screen', label: 'Screen (Luz)' },
+  { value: 'multiply', label: 'Multiply (Tinta)' },
+  { value: 'overlay', label: 'Overlay (Contraste)' },
+  { value: 'soft-light', label: 'Soft Light' },
+  { value: 'hard-light', label: 'Hard Light' },
+  { value: 'difference', label: 'Difference (Ácido)' },
+  { value: 'exclusion', label: 'Exclusion' },
+  { value: 'color', label: 'Color (Só Cor)' },
+];
 
 const PALETTE_OPTIONS = PALETTES.map((p) => ({ value: p.id, label: p.name }));
 
@@ -882,8 +895,8 @@ export function createFilmLayerParams(stockId: FilmStockId): FilmLayerParams {
     shadowStrength: 0.35,
     highlightHue: 38,
     highlightStrength: 0.3,
-    ccdSharpness: 0.45,
-    ccdBloom: 0.35,
+    ccdSharpness: stock.defaultCcdSharpness ?? 0.45,
+    ccdBloom: stock.defaultCcdBloom ?? 0.35,
   };
 }
 

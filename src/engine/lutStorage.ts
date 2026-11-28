@@ -7,7 +7,11 @@ export interface StoredLutRecord {
   width: number;
   height: number;
   data: Uint8Array;
+  domainMin?: [number, number, number];
+  domainMax?: [number, number, number];
   createdAt: number;
+  /** False when IndexedDB is unavailable/quota-full (kept in memory for current session only) */
+  persisted?: boolean;
 }
 
 const DB_NAME = 'openpics_luts_v1';
@@ -37,6 +41,10 @@ function openDb(): Promise<IDBDatabase> {
       };
       resolve(db);
     };
+    req.onblocked = () => {
+      dbPromise = null;
+      reject(new Error('Banco local de LUTs bloqueado por outra aba.'));
+    };
     req.onerror = () => {
       dbPromise = null;
       reject(req.error ?? new Error('Erro ao abrir banco local de LUTs.'));
@@ -56,6 +64,7 @@ export async function listStoredLuts(): Promise<StoredLutRecord[]> {
         resolve(list);
       };
       req.onerror = () => reject(req.error);
+      tx.onabort = () => reject(tx.error ?? new Error('Transação abortada'));
     });
   } catch {
     return [];
@@ -70,7 +79,10 @@ export async function saveLutRecord(lut: ParsedLut3D): Promise<StoredLutRecord> 
     width: lut.width,
     height: lut.height,
     data: lut.data,
+    domainMin: lut.domainMin,
+    domainMax: lut.domainMax,
     createdAt: Date.now(),
+    persisted: true,
   };
   try {
     const db = await openDb();
@@ -79,9 +91,10 @@ export async function saveLutRecord(lut: ParsedLut3D): Promise<StoredLutRecord> 
       tx.objectStore(STORE_NAME).put(record);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error ?? new Error('Gravação abortada'));
     });
   } catch {
-    // Keep in memory for current session if IndexedDB is blocked
+    record.persisted = false;
   }
   return record;
 }
@@ -94,6 +107,7 @@ export async function deleteLutRecord(id: string): Promise<void> {
       tx.objectStore(STORE_NAME).delete(id);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error ?? new Error('Exclusão abortada'));
     });
   } catch {
     // ignore

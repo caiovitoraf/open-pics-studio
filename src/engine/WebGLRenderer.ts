@@ -154,7 +154,15 @@ export class WebGLRenderer {
   private sourceHeight = 0;
 
   private workerTex: WebGLTexture | null = null;
-  private lutTextures = new Map<string, { texture: WebGLTexture; size: number }>();
+  private lutTextures = new Map<
+    string,
+    {
+      texture: WebGLTexture;
+      size: number;
+      domainMin: [number, number, number];
+      domainMax: [number, number, number];
+    }
+  >();
 
   // 2-FBO Ping-Pong + Untouched Original + Glow (minimal VRAM)
   private fboOriginal: FBO | null = null;
@@ -187,9 +195,7 @@ export class WebGLRenderer {
       throw new Error('WebGL2 não está disponível neste navegador.');
     }
     this.gl = gl;
-    this.supportsFloatFbo = Boolean(
-      gl.getExtension('EXT_color_buffer_float') && gl.getExtension('OES_texture_float_linear')
-    );
+    this.supportsFloatFbo = this.enableFloatExtensions();
     this.maxTextureSize = gl.getParameter(gl.MAX_TEXTURE_SIZE) || 4096;
 
     this.initCoreResources();
@@ -200,6 +206,7 @@ export class WebGLRenderer {
     };
     this.handleRestored = () => {
       this.contextLost = false;
+      this.supportsFloatFbo = this.enableFloatExtensions();
       this.programs.clear();
       this.clearFbos();
       this.lutTextures.clear();
@@ -210,6 +217,15 @@ export class WebGLRenderer {
     };
     canvas.addEventListener('webglcontextlost', this.handleLost);
     canvas.addEventListener('webglcontextrestored', this.handleRestored);
+  }
+
+  private enableFloatExtensions(): boolean {
+    const gl = this.gl;
+    // In WebGL2, HALF_FLOAT (RGBA16F) textures are linearly filterable in core;
+    // OES_texture_float_linear is only required for 32-bit RGBA32F.
+    return Boolean(
+      gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float')
+    );
   }
 
   setOnContextRestored(cb: () => void): void {
@@ -289,7 +305,12 @@ export class WebGLRenderer {
         gl.UNSIGNED_BYTE,
         lut.data
       );
-      this.lutTextures.set(lut.id, { texture: tex, size: lut.size });
+      this.lutTextures.set(lut.id, {
+        texture: tex,
+        size: lut.size,
+        domainMin: lut.domainMin ?? [0, 0, 0],
+        domainMax: lut.domainMax ?? [1, 1, 1],
+      });
     }
   }
 
@@ -871,9 +892,24 @@ export class WebGLRenderer {
         m[1], m[4], m[7],
         m[2], m[5], m[8],
       ]);
+      gl.uniform3fv(
+        gl.getUniformLocation(filmProg, 'u_channelGamma'),
+        stock.channelGamma ?? [1, 1, 1]
+      );
       gl.uniform3fv(gl.getUniformLocation(filmProg, 'u_shadowTint'), stock.shadowTint);
       gl.uniform3fv(gl.getUniformLocation(filmProg, 'u_midtoneTint'), stock.midtoneTint);
       gl.uniform3fv(gl.getUniformLocation(filmProg, 'u_highlightTint'), stock.highlightTint);
+      gl.uniform3fv(
+        gl.getUniformLocation(filmProg, 'u_fadeColor'),
+        stock.fadeColor ?? [0.85, 0.88, 0.92]
+      );
+      gl.uniform1f(gl.getUniformLocation(filmProg, 'u_colorDepth'), stock.colorDepth ?? 0);
+      gl.uniform1f(gl.getUniformLocation(filmProg, 'u_bleachBypass'), stock.bleachBypass ?? 0);
+      const hasHsl = Boolean(stock.hueShift || stock.hueSat || stock.hueLuma);
+      gl.uniform1i(gl.getUniformLocation(filmProg, 'u_hasHslAdjust'), hasHsl ? 1 : 0);
+      gl.uniform3fv(gl.getUniformLocation(filmProg, 'u_hueShift'), stock.hueShift ?? [0, 0, 0]);
+      gl.uniform3fv(gl.getUniformLocation(filmProg, 'u_hueSat'), stock.hueSat ?? [0, 0, 0]);
+      gl.uniform3fv(gl.getUniformLocation(filmProg, 'u_hueLuma'), stock.hueLuma ?? [0, 0, 0]);
       gl.uniform1i(gl.getUniformLocation(filmProg, 'u_isMono'), stock.monochromeWeights ? 1 : 0);
       gl.uniform3fv(
         gl.getUniformLocation(filmProg, 'u_monoWeights'),
@@ -892,7 +928,7 @@ export class WebGLRenderer {
       gl.uniform1f(gl.getUniformLocation(filmProg, 'u_highlightHue'), film.highlightHue);
       gl.uniform1f(gl.getUniformLocation(filmProg, 'u_highlightStrength'), film.highlightStrength);
 
-      gl.uniform1i(gl.getUniformLocation(filmProg, 'u_isDigicam'), film.stock === 'digicam-ccd' ? 1 : 0);
+      gl.uniform1i(gl.getUniformLocation(filmProg, 'u_isDigicam'), stock.isDigicam ? 1 : 0);
       gl.uniform1f(gl.getUniformLocation(filmProg, 'u_ccdSharpness'), film.ccdSharpness);
       gl.uniform1f(gl.getUniformLocation(filmProg, 'u_ccdBloom'), film.ccdBloom);
 
@@ -913,6 +949,8 @@ export class WebGLRenderer {
       gl.uniform1i(gl.getUniformLocation(lutProg, 'u_tex'), 0);
       gl.uniform1i(gl.getUniformLocation(lutProg, 'u_lutTex'), 1);
       gl.uniform1f(gl.getUniformLocation(lutProg, 'u_lutSize'), lutEntry.size);
+      gl.uniform3fv(gl.getUniformLocation(lutProg, 'u_domainMin'), lutEntry.domainMin);
+      gl.uniform3fv(gl.getUniformLocation(lutProg, 'u_domainMax'), lutEntry.domainMax);
       gl.uniform2f(gl.getUniformLocation(lutProg, 'u_fullRes'), fullW, fullH);
       gl.uniform2f(gl.getUniformLocation(lutProg, 'u_tileOffset'), tileOffset[0], tileOffset[1]);
       gl.uniform2f(gl.getUniformLocation(lutProg, 'u_tileScale'), tileScale[0], tileScale[1]);
@@ -964,8 +1002,9 @@ export class WebGLRenderer {
   }
 
   /**
-   * Renders Pre + all active layers BEFORE `targetLayerId` into a reusable RGBA8 readback FBO
-   * (without thrashing fboPing/fboPong!) so CPU worker layers receive exact cropped upstream pixels.
+   * Renders Pre + all active layers BEFORE `targetLayerId` into HDR intermediate FBOs
+   * (preserving full highlight roll-off before CPU layers and never thrashing main preview FBOs),
+   * then blits to an RGBA8 FBO for exact `readPixels`.
    */
   readUpstreamPixelsForLayer(
     recipe: EditorRecipe,
@@ -979,8 +1018,17 @@ export class WebGLRenderer {
     const gl = this.gl;
     const resScale = computeResolutionScale(targetW, targetH);
 
-    const tempA = this.ensureFbo(null, targetW, targetH, false);
-    const tempB = this.ensureFbo(null, targetW, targetH, false);
+    // Save main glow FBO refs so upstream film halation never resizes/thrashes preview FBOs
+    const savedGlowA = this.fboGlowA;
+    const savedGlowB = this.fboGlowB;
+    const savedHal = this.fboHalation;
+    this.fboGlowA = null;
+    this.fboGlowB = null;
+    this.fboHalation = null;
+
+    const tempA = this.ensureFbo(null, targetW, targetH, true);
+    const tempB = this.ensureFbo(null, targetW, targetH, true);
+    const tempRead8 = this.ensureFbo(null, targetW, targetH, false);
     try {
       this.runPrePass(recipe, tempA, targetW, targetH, [0, 0], [1, 1]);
 
@@ -1010,8 +1058,15 @@ export class WebGLRenderer {
         }
       }
 
+      // Blit HDR FBO into RGBA8 FBO for WebGL2 spec-compliant UNSIGNED_BYTE readPixels
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, src.framebuffer);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, tempRead8.framebuffer);
+      gl.blitFramebuffer(0, 0, targetW, targetH, 0, 0, targetW, targetH, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
+
       const raw = new Uint8Array(targetW * targetH * 4);
-      gl.bindFramebuffer(gl.FRAMEBUFFER, src.framebuffer);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, tempRead8.framebuffer);
       gl.readPixels(0, 0, targetW, targetH, gl.RGBA, gl.UNSIGNED_BYTE, raw);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
 
@@ -1025,10 +1080,15 @@ export class WebGLRenderer {
       return { data: flipped, width: targetW, height: targetH, resScale };
     } finally {
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-      gl.deleteFramebuffer(tempA.framebuffer);
-      gl.deleteTexture(tempA.texture);
-      gl.deleteFramebuffer(tempB.framebuffer);
-      gl.deleteTexture(tempB.texture);
+      for (const tmp of [tempA, tempB, tempRead8, this.fboGlowA, this.fboGlowB, this.fboHalation]) {
+        if (tmp) {
+          gl.deleteFramebuffer(tmp.framebuffer);
+          gl.deleteTexture(tmp.texture);
+        }
+      }
+      this.fboGlowA = savedGlowA;
+      this.fboGlowB = savedGlowB;
+      this.fboHalation = savedHal;
     }
   }
 
@@ -1218,14 +1278,26 @@ export class WebGLRenderer {
     this.canvas.removeEventListener('webglcontextlost', this.handleLost);
     this.canvas.removeEventListener('webglcontextrestored', this.handleRestored);
     this.clearFbos();
-    if (this.sourceTex) gl.deleteTexture(this.sourceTex);
-    if (this.workerTex) gl.deleteTexture(this.workerTex);
-    if (this.dummyBlackTex) gl.deleteTexture(this.dummyBlackTex);
+    if (this.sourceTex) {
+      gl.deleteTexture(this.sourceTex);
+      this.sourceTex = null;
+    }
+    if (this.workerTex) {
+      gl.deleteTexture(this.workerTex);
+      this.workerTex = null;
+    }
+    if (this.dummyBlackTex) {
+      gl.deleteTexture(this.dummyBlackTex);
+      this.dummyBlackTex = null;
+    }
     for (const entry of this.lutTextures.values()) {
       gl.deleteTexture(entry.texture);
     }
     this.lutTextures.clear();
-    if (this.vao) gl.deleteVertexArray(this.vao);
+    if (this.vao) {
+      gl.deleteVertexArray(this.vao);
+      this.vao = null;
+    }
     for (const p of this.programs.values()) {
       gl.deleteProgram(p);
     }

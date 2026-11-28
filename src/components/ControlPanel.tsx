@@ -13,18 +13,21 @@ import {
   Plus,
   RotateCcw,
   RotateCw,
+  Search,
   Sliders,
   Sparkles,
+  Star,
   SunMedium,
   Trash2,
   Upload,
   Wand2,
   X,
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { FILM_STOCKS, getFilmStockById } from '../effects/filmStocks';
+import { FILM_FAMILIES, filterFilmStocks, getFilmStockById } from '../effects/filmStocks';
 import {
+  BLEND_OPTIONS,
   DEFAULT_MASK,
   DEFAULT_POST,
   DEFAULT_PRE,
@@ -42,7 +45,7 @@ import {
   type PanelTab,
 } from '../store/useEditorStore';
 import type { AspectRatioPreset, BlendMode } from '../types/editor';
-import { ColorRow, SelectRow, SliderRow, ToggleRow } from './SliderControl';
+import { ColorRow, SelectRow, SliderRow, TickDial, ToggleRow } from './SliderControl';
 
 interface ControlPanelProps {
   luts: StoredLutRecord[];
@@ -52,60 +55,41 @@ interface ControlPanelProps {
 }
 
 const TABS: { id: PanelTab; label: string; icon: typeof Sparkles }[] = [
-  { id: 'layers', label: 'Camad.', icon: Layers },
-  { id: 'adjust', label: 'Ajuste', icon: Sliders },
-  { id: 'color', label: 'Cor', icon: SunMedium },
-  { id: 'post', label: 'Acab.', icon: Wand2 },
-  { id: 'mask', label: 'Foco', icon: Focus },
-  { id: 'crop', label: 'Crop', icon: Crop },
-];
-
-const BLEND_OPTIONS: { value: BlendMode; label: string }[] = [
-  { value: 'normal', label: 'Normal' },
-  { value: 'screen', label: 'Screen (Luz)' },
-  { value: 'multiply', label: 'Multiply (Tinta)' },
-  { value: 'overlay', label: 'Overlay (Contraste)' },
-  { value: 'soft-light', label: 'Soft Light' },
-  { value: 'hard-light', label: 'Hard Light' },
-  { value: 'difference', label: 'Difference (Ácido)' },
-  { value: 'exclusion', label: 'Exclusion' },
-  { value: 'color', label: 'Color (Só Cor)' },
+  { id: 'layers', label: 'STK', icon: Layers },
+  { id: 'adjust', label: 'AJST', icon: Sliders },
+  { id: 'color', label: 'COR', icon: SunMedium },
+  { id: 'post', label: 'ACAB', icon: Wand2 },
+  { id: 'mask', label: 'MÁSC', icon: Focus },
+  { id: 'crop', label: 'CROP', icon: Crop },
 ];
 
 const ASPECT_OPTIONS: { id: AspectRatioPreset; label: string }[] = [
-  { id: 'original', label: 'Original' },
+  { id: 'original', label: 'ORIG' },
   { id: '1:1', label: '1:1' },
   { id: '4:5', label: '4:5' },
   { id: '9:16', label: '9:16' },
   { id: '3:2', label: '3:2' },
   { id: '16:9', label: '16:9' },
-  { id: '2.39:1', label: '2.39:1' },
+  { id: '2.39:1', label: '2.39' },
 ];
 
-function useIsDesktop(): boolean {
-  const [isDesktop, setIsDesktop] = useState(() =>
-    typeof window !== 'undefined' ? window.matchMedia('(min-width: 1024px)').matches : true
-  );
-  useEffect(() => {
-    const mq = window.matchMedia('(min-width: 1024px)');
-    const onChange = (e: MediaQueryListEvent) => setIsDesktop(e.matches);
-    setIsDesktop(mq.matches);
-    mq.addEventListener('change', onChange);
-    return () => mq.removeEventListener('change', onChange);
-  }, []);
-  return isDesktop;
-}
-
+/**
+ * Desktop-only 1px-hairline Inspector Console (MBL Grid Deck).
+ * On viewports < 1024px, MobileGridDeck provides full zero-occlusion access to every control.
+ */
 export function ControlPanel({ luts, onImportLutFile, onDeleteLut, onToast }: ControlPanelProps) {
   const {
     recipe,
     studioMode,
+    addLayerArmed,
     selectedLayerId,
     soloLayerId,
     activeTab,
-    mobileSheetOpen,
+    activeFilmFamily,
+    favoriteFilms,
     setActiveTab,
-    setMobileSheetOpen,
+    setActiveFilmFamily,
+    toggleFavoriteFilm,
     setStudioMode,
     setAddLayerArmed,
     setActiveCategory,
@@ -134,12 +118,15 @@ export function ControlPanel({ luts, onImportLutFile, onDeleteLut, onToast }: Co
     useShallow((s) => ({
       recipe: s.recipe,
       studioMode: s.studioMode,
+      addLayerArmed: s.addLayerArmed,
       selectedLayerId: s.selectedLayerId,
       soloLayerId: s.soloLayerId,
       activeTab: s.activeTab,
-      mobileSheetOpen: s.mobileSheetOpen,
+      activeFilmFamily: s.activeFilmFamily,
+      favoriteFilms: s.favoriteFilms,
       setActiveTab: s.setActiveTab,
-      setMobileSheetOpen: s.setMobileSheetOpen,
+      setActiveFilmFamily: s.setActiveFilmFamily,
+      toggleFavoriteFilm: s.toggleFavoriteFilm,
       setStudioMode: s.setStudioMode,
       setAddLayerArmed: s.setAddLayerArmed,
       setActiveCategory: s.setActiveCategory,
@@ -167,22 +154,10 @@ export function ControlPanel({ luts, onImportLutFile, onDeleteLut, onToast }: Co
     }))
   );
 
-  const isDesktop = useIsDesktop();
   const selectedLayer = getSelectedLayer(recipe.layers, selectedLayerId);
   const lutInputRef = useRef<HTMLInputElement>(null);
-  const sheetDragStartY = useRef<number | null>(null);
-  const [sheetDragOffset, setSheetDragOffset] = useState(0);
-  const [isDraggingSheet, setIsDraggingSheet] = useState(false);
-
-  // Close mobile bottom sheet on Escape key
-  useEffect(() => {
-    if (isDesktop || !mobileSheetOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMobileSheetOpen(false);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [isDesktop, mobileSheetOpen, setMobileSheetOpen]);
+  const [filmQuery, setFilmQuery] = useState('');
+  const atMaxLayers = recipe.layers.length >= MAX_LAYERS;
 
   const tabHasActiveEdits: Record<PanelTab, boolean> = {
     layers: recipe.layers.length > 1,
@@ -193,13 +168,38 @@ export function ControlPanel({ luts, onImportLutFile, onDeleteLut, onToast }: Co
     crop: hasNonDefaultCrop(recipe.crop),
   };
 
-  const panelContent = (
-    <div className="flex h-full flex-col">
-      {/* Tabs with ARIA tablist semantics & active-edit indicator dots */}
+  return (
+    <aside
+      aria-label="Console de ajustes"
+      className="hidden w-[336px] shrink-0 flex-col border-l border-[var(--border-strong)] bg-[var(--surface-1)] lg:flex xl:w-[356px]"
+    >
+      <input
+        ref={lutInputRef}
+        type="file"
+        accept=".cube,text/plain"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) onImportLutFile(f);
+          e.target.value = '';
+        }}
+      />
+
+      {/* 6-Cell Hairline Tab Header */}
       <div
         role="tablist"
         aria-label="Seções de ajustes"
-        className="grid grid-cols-6 gap-1 border-b border-white/10 p-2"
+        onKeyDown={(e) => {
+          const idx = TABS.findIndex((t) => t.id === activeTab);
+          if (e.key === 'ArrowRight') {
+            e.preventDefault();
+            setActiveTab(TABS[(idx + 1) % TABS.length].id);
+          } else if (e.key === 'ArrowLeft') {
+            e.preventDefault();
+            setActiveTab(TABS[(idx - 1 + TABS.length) % TABS.length].id);
+          }
+        }}
+        className="grid shrink-0 grid-cols-6 divide-x divide-[var(--border-subtle)] border-b border-[var(--border-strong)] bg-[var(--surface-0)]"
       >
         {TABS.map((tab) => {
           const Icon = tab.icon;
@@ -208,38 +208,57 @@ export function ControlPanel({ luts, onImportLutFile, onDeleteLut, onToast }: Co
           return (
             <button
               key={tab.id}
+              id={`inspector-tab-${tab.id}`}
               type="button"
               role="tab"
+              tabIndex={isActive ? 0 : -1}
               aria-selected={isActive}
+              aria-controls="inspector-tabpanel"
               onClick={() => setActiveTab(tab.id)}
-              className={`relative flex flex-col items-center gap-0.5 rounded-lg py-1.5 text-[10px] font-medium transition ${
+              className={`relative flex flex-col items-center justify-center gap-1 py-2.5 text-[9.5px] font-semibold tracking-wider uppercase transition ${
                 isActive
-                  ? 'bg-amber-500/18 text-amber-300 ring-1 ring-amber-400/35'
-                  : 'text-zinc-400 hover:bg-white/5 hover:text-zinc-200'
+                  ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                  : 'text-[var(--ink-2)] hover:bg-[var(--surface-1)] hover:text-[var(--ink-1)]'
               }`}
             >
-              <Icon className="h-3.5 w-3.5" />
-              <span>{tab.label}</span>
+              <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="font-mono-num">{tab.label}</span>
               {hasDot && (
-                <span className="absolute top-1 right-1.5 h-1.5 w-1.5 rounded-full bg-amber-400" />
+                <span
+                  aria-hidden="true"
+                  className="absolute top-1.5 right-1.5 h-1.5 w-1.5 bg-[var(--accent)]"
+                />
+              )}
+              {isActive && (
+                <span
+                  aria-hidden="true"
+                  className="absolute inset-x-0 bottom-0 h-[2px] bg-[var(--accent)]"
+                />
               )}
             </button>
           );
         })}
       </div>
 
-      {/* Scrollable Tab Content */}
-      <div role="tabpanel" className="studio-scroll flex-1 space-y-4 overflow-y-auto p-4">
+      {/* Scrollable Hairline Inspector Body */}
+      <div
+        id="inspector-tabpanel"
+        role="tabpanel"
+        aria-labelledby={`inspector-tab-${activeTab}`}
+        className="studio-scroll flex-1 divide-y divide-[var(--border-subtle)] overflow-y-auto"
+      >
         {/* ─── TAB 1: LAYERS STACK & LUT LIBRARY ─────────────────────── */}
         {activeTab === 'layers' && (
           <>
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex items-start justify-between gap-2 p-3.5">
               <div>
-                <h2 className="text-sm font-semibold text-white">Pilha de Camadas</h2>
-                <p className="mt-0.5 text-[11px] text-zinc-400">
+                <h2 className="text-xs font-semibold tracking-wide text-[var(--ink-1)] uppercase">
+                  Pilha de Camadas
+                </h2>
+                <p className="mt-1 text-[11px] leading-relaxed text-[var(--ink-2)]">
                   {studioMode === 'layers'
-                    ? 'Empilhe filmes, efeitos disruptivos e LUTs em qualquer ordem.'
-                    : 'Modo Simples ativo: clicar no dock substitui o filtro sem empilhar.'}
+                    ? 'Empilhe filmes, efeitos e LUTs em qualquer ordem.'
+                    : 'Modo Simples: clicar no dock substitui o filtro atual.'}
                 </p>
               </div>
               <button
@@ -254,81 +273,94 @@ export function ControlPanel({ luts, onImportLutFile, onDeleteLut, onToast }: Co
                     setStudioMode(studioMode === 'layers' ? 'single' : 'layers');
                   }
                 }}
-                className={`shrink-0 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
+                className={`font-mono-num shrink-0 rounded-[2px] border px-2.5 py-1.5 text-[10px] font-semibold uppercase transition ${
                   studioMode === 'layers'
-                    ? 'border-sky-400/60 bg-sky-500/15 text-sky-200'
-                    : 'border-white/15 bg-white/5 text-zinc-300 hover:bg-white/10'
+                    ? 'border-[var(--film-tone)] bg-[#38bdf8]/15 text-[var(--film-tone)]'
+                    : 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-ink)]'
                 }`}
               >
-                {studioMode === 'layers' ? 'Camadas ON' : 'Ativar Camadas'}
+                {studioMode === 'layers' ? 'STACK ON' : 'ATIVAR'}
               </button>
             </div>
 
-            {/* Quick Add Layer Bar */}
-            <div className="grid grid-cols-3 gap-1.5">
+            <div className="grid grid-cols-3 divide-x divide-[var(--border-subtle)] bg-[var(--surface-0)]">
               <button
                 type="button"
+                disabled={atMaxLayers}
                 onClick={() => {
                   setStudioMode('layers');
                   setAddLayerArmed(true);
                   setActiveCategory('glitch');
-                  setMobileSheetOpen(false);
+                  onToast(
+                    `Empilhar ativo: escolha um efeito no dock abaixo para Camada #${recipe.layers.length + 1}.`
+                  );
                 }}
-                className="flex items-center justify-center gap-1 rounded-lg border border-amber-500/35 bg-amber-500/10 py-2 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/20"
+                className="font-mono-num flex h-9 items-center justify-center gap-1 text-[10px] font-semibold text-[var(--accent)] uppercase hover:bg-[var(--surface-2)] disabled:opacity-40"
               >
-                <Plus className="h-3.5 w-3.5" />
-                <span>Efeito</span>
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>EFEITO</span>
               </button>
               <button
                 type="button"
+                disabled={atMaxLayers}
                 onClick={() => {
                   setStudioMode('layers');
                   setAddLayerArmed(true);
                   setActiveCategory('film');
-                  setMobileSheetOpen(false);
+                  onToast(
+                    `Empilhar ativo: escolha uma película no dock abaixo para Camada #${recipe.layers.length + 1}.`
+                  );
                 }}
-                className="flex items-center justify-center gap-1 rounded-lg border border-sky-500/35 bg-sky-500/10 py-2 text-[11px] font-semibold text-sky-200 hover:bg-sky-500/20"
+                className="font-mono-num flex h-9 items-center justify-center gap-1 text-[10px] font-semibold text-[var(--film-tone)] uppercase hover:bg-[var(--surface-2)] disabled:opacity-40"
               >
-                <Film className="h-3.5 w-3.5" />
-                <span>Filme</span>
+                <Film className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>35MM</span>
               </button>
               <button
                 type="button"
                 onClick={() => lutInputRef.current?.click()}
-                className="flex items-center justify-center gap-1 rounded-lg border border-white/15 bg-white/5 py-2 text-[11px] font-semibold text-zinc-200 hover:bg-white/10"
+                className="font-mono-num flex h-9 items-center justify-center gap-1 text-[10px] font-semibold text-[var(--lut-tone)] uppercase hover:bg-[var(--surface-2)]"
               >
-                <Upload className="h-3.5 w-3.5" />
-                <span>.cube</span>
+                <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>.CUBE</span>
               </button>
             </div>
 
+            {studioMode === 'layers' && addLayerArmed && (
+              <div className="font-mono-num flex items-center justify-between gap-2 bg-[var(--accent-soft)] px-3 py-2 text-[10px] text-[var(--accent)]">
+                <span>
+                  {atMaxLayers
+                    ? `LIMITE DE ${MAX_LAYERS} CAMADAS ATINGIDO — remova ou use TROCAR no dock.`
+                    : `+ EMPILHAR #${recipe.layers.length + 1}: clique em qualquer filtro no dock abaixo`}
+                </span>
+              </div>
+            )}
+
             {recipe.layers.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-white/15 bg-white/[0.02] p-4 text-center text-xs text-zinc-400">
-                Nenhuma camada ativa (foto limpa). Escolha um estilo no dock abaixo ou clique em{' '}
-                <strong className="text-amber-300">+ Efeito / + Filme</strong>.
+              <div className="p-4 text-center text-xs text-[var(--ink-2)]">
+                Nenhuma camada ativa (RAW). Escolha um estilo no dock abaixo ou clique em{' '}
+                <strong className="text-[var(--accent)]">+ EFEITO / + 35MM</strong>.
               </div>
             ) : (
-              <div className="space-y-2">
+              <div className="divide-y divide-[var(--border-subtle)]">
                 {[...recipe.layers].reverse().map((layer, revIdx) => {
                   const actualIdx = recipe.layers.length - 1 - revIdx;
                   const isSel = selectedLayer?.id === layer.id;
                   const isSolo = soloLayerId === layer.id;
                   const kindBadge =
                     layer.kind === 'film' ? '35MM' : layer.kind === 'lut' ? 'LUT' : 'FX';
-                  const badgeTone =
+                  const badgeColor =
                     layer.kind === 'film'
-                      ? 'bg-sky-500/20 text-sky-300'
+                      ? 'text-[var(--film-tone)] border-[var(--film-tone)]/40'
                       : layer.kind === 'lut'
-                        ? 'bg-emerald-500/20 text-emerald-300'
-                        : 'bg-amber-500/20 text-amber-300';
+                        ? 'text-[var(--lut-tone)] border-[var(--lut-tone)]/40'
+                        : 'text-[var(--accent)] border-[var(--accent-border)]';
 
                   return (
                     <div
                       key={layer.id}
-                      className={`rounded-xl border p-2.5 transition ${
-                        isSel
-                          ? 'border-amber-400/70 bg-amber-500/[0.07]'
-                          : 'border-white/10 bg-white/[0.025] hover:border-white/20'
+                      className={`p-3 transition ${
+                        isSel ? 'bg-[var(--accent-soft)]' : 'bg-[var(--surface-1)]'
                       }`}
                     >
                       <div className="flex items-center gap-1.5">
@@ -337,16 +369,12 @@ export function ControlPanel({ luts, onImportLutFile, onDeleteLut, onToast }: Co
                           aria-pressed={layer.enabled}
                           onClick={() => toggleLayerEnabled(layer.id)}
                           aria-label={layer.enabled ? 'Ocultar camada' : 'Mostrar camada'}
-                          className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition ${
-                            layer.enabled
-                              ? 'text-zinc-200 hover:bg-white/10'
-                              : 'text-zinc-600 hover:bg-white/10'
-                          }`}
+                          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[2px] border border-[var(--border-subtle)] text-[var(--ink-2)] hover:text-[var(--ink-1)]"
                         >
                           {layer.enabled ? (
-                            <Eye className="h-3.5 w-3.5" />
+                            <Eye className="h-3.5 w-3.5" aria-hidden="true" />
                           ) : (
-                            <EyeOff className="h-3.5 w-3.5" />
+                            <EyeOff className="h-3.5 w-3.5 text-[var(--ink-3)]" aria-hidden="true" />
                           )}
                         </button>
 
@@ -359,23 +387,25 @@ export function ControlPanel({ luts, onImportLutFile, onDeleteLut, onToast }: Co
                           className="min-w-0 flex-1 text-left"
                         >
                           <div className="flex items-center gap-1.5">
-                            <span className="font-mono-num text-[10px] text-zinc-500">
+                            <span className="font-mono-num text-[10px] text-[var(--ink-3)]">
                               #{actualIdx + 1}
                             </span>
-                            <span className={`rounded px-1 py-0.5 text-[9px] font-bold ${badgeTone}`}>
+                            <span
+                              className={`font-mono-num border px-1 text-[9px] font-bold ${badgeColor}`}
+                            >
                               {kindBadge}
                             </span>
                             <span
                               className={`truncate text-xs font-semibold ${
-                                layer.enabled ? 'text-white' : 'text-zinc-500 line-through'
+                                layer.enabled ? 'text-[var(--ink-1)]' : 'text-[var(--ink-3)] line-through'
                               }`}
                             >
                               {getLayerDisplayName(layer)}
                             </span>
                           </div>
-                          <div className="font-mono-num mt-0.5 text-[10px] text-zinc-500">
+                          <div className="font-mono-num mt-0.5 text-[10px] text-[var(--ink-3)]">
                             {Math.round(layer.opacity * 100)}% · {layer.blendMode}
-                            {layer.mask.mode !== 'none' ? ` · mask:${layer.mask.mode}` : ''}
+                            {layer.mask.mode !== 'none' ? ` · másc:${layer.mask.mode}` : ''}
                           </div>
                         </button>
 
@@ -385,35 +415,35 @@ export function ControlPanel({ luts, onImportLutFile, onDeleteLut, onToast }: Co
                           onClick={() => toggleSoloLayer(layer.id)}
                           title="Solo (isolar esta camada)"
                           aria-label="Isolar camada"
-                          className={`flex h-6 w-6 items-center justify-center rounded text-[10px] font-bold ${
+                          className={`font-mono-num flex h-6 w-6 items-center justify-center rounded-[2px] border text-[10px] font-bold ${
                             isSolo
-                              ? 'bg-amber-500 text-zinc-950'
-                              : 'text-zinc-500 hover:bg-white/10 hover:text-zinc-200'
+                              ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-ink)]'
+                              : 'border-[var(--border-subtle)] text-[var(--ink-3)] hover:text-[var(--ink-1)]'
                           }`}
                         >
                           S
                         </button>
                       </div>
 
-                      <div className="mt-2 flex items-center justify-between border-t border-white/8 pt-1.5">
+                      <div className="mt-2 flex items-center justify-between border-t border-[var(--border-subtle)] pt-1.5">
                         <div className="flex items-center gap-1">
                           <button
                             type="button"
                             disabled={actualIdx === recipe.layers.length - 1}
                             onClick={() => moveLayer(layer.id, 'up')}
                             aria-label="Mover camada para cima"
-                            className="rounded p-1 text-zinc-400 hover:bg-white/10 hover:text-white disabled:opacity-25"
+                            className="flex h-6 w-6 items-center justify-center text-[var(--ink-2)] hover:text-[var(--ink-1)] disabled:opacity-25"
                           >
-                            <ArrowUp className="h-3.5 w-3.5" />
+                            <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
                           </button>
                           <button
                             type="button"
                             disabled={actualIdx === 0}
                             onClick={() => moveLayer(layer.id, 'down')}
                             aria-label="Mover camada para baixo"
-                            className="rounded p-1 text-zinc-400 hover:bg-white/10 hover:text-white disabled:opacity-25"
+                            className="flex h-6 w-6 items-center justify-center text-[var(--ink-2)] hover:text-[var(--ink-1)] disabled:opacity-25"
                           >
-                            <ArrowDown className="h-3.5 w-3.5" />
+                            <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
                           </button>
                         </div>
 
@@ -426,17 +456,17 @@ export function ControlPanel({ luts, onImportLutFile, onDeleteLut, onToast }: Co
                               }
                             }}
                             aria-label="Duplicar camada"
-                            className="rounded p-1 text-zinc-400 hover:bg-white/10 hover:text-white"
+                            className="flex h-6 w-6 items-center justify-center text-[var(--ink-2)] hover:text-[var(--ink-1)]"
                           >
-                            <Copy className="h-3.5 w-3.5" />
+                            <Copy className="h-3.5 w-3.5" aria-hidden="true" />
                           </button>
                           <button
                             type="button"
                             onClick={() => removeLayer(layer.id)}
                             aria-label="Remover camada"
-                            className="rounded p-1 text-zinc-400 hover:bg-red-500/15 hover:text-red-400"
+                            className="flex h-6 w-6 items-center justify-center text-[var(--ink-2)] hover:text-[var(--danger-tone)]"
                           >
-                            <Trash2 className="h-3.5 w-3.5" />
+                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                           </button>
                         </div>
                       </div>
@@ -447,32 +477,29 @@ export function ControlPanel({ luts, onImportLutFile, onDeleteLut, onToast }: Co
             )}
 
             {/* Persistent IndexedDB .cube LUT Library */}
-            <div className="space-y-2 rounded-xl border border-white/10 bg-white/[0.02] p-3">
+            <div className="space-y-2.5 p-3.5">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-zinc-200">
-                  Biblioteca LUT 3D ({luts.length})
+                <span className="font-mono-num text-[10px] font-semibold tracking-wider text-[var(--ink-3)] uppercase">
+                  BIBLIOTECA LUT 3D ({luts.length})
                 </span>
                 <button
                   type="button"
                   onClick={() => lutInputRef.current?.click()}
-                  className="flex items-center gap-1 rounded-md border border-white/15 bg-white/5 px-2 py-1 text-[11px] text-zinc-200 hover:bg-white/10"
+                  className="font-mono-num flex h-7 items-center gap-1 rounded-[2px] border border-[var(--border-strong)] bg-[var(--surface-0)] px-2 text-[10px] text-[var(--ink-1)] uppercase hover:border-[var(--ink-2)]"
                 >
-                  <Upload className="h-3 w-3" />
-                  <span>Importar</span>
+                  <Upload className="h-3 w-3" aria-hidden="true" />
+                  <span>IMPORTAR</span>
                 </button>
               </div>
               {luts.length === 0 ? (
-                <p className="text-[11px] text-zinc-500">
-                  LUTs <code className="text-zinc-400">.cube</code> importadas ficam salvas
-                  localmente no IndexedDB para uso offline.
+                <p className="text-[11px] text-[var(--ink-3)]">
+                  LUTs <code className="font-mono-num text-[var(--ink-2)]">.cube</code> importadas
+                  ficam salvas localmente no IndexedDB para uso offline.
                 </p>
               ) : (
-                <div className="space-y-1.5">
+                <div className="divide-y divide-[var(--border-subtle)] border border-[var(--border-strong)] bg-[var(--surface-0)]">
                   {luts.map((lut) => (
-                    <div
-                      key={lut.id}
-                      className="flex items-center justify-between gap-2 rounded-lg border border-white/8 bg-white/[0.03] px-2.5 py-1.5"
-                    >
+                    <div key={lut.id} className="flex items-center justify-between gap-2 px-2.5 py-2">
                       <button
                         type="button"
                         onClick={() => {
@@ -482,20 +509,20 @@ export function ControlPanel({ luts, onImportLutFile, onDeleteLut, onToast }: Co
                         }}
                         className="min-w-0 flex-1 text-left"
                       >
-                        <div className="truncate text-xs font-medium text-emerald-300">
+                        <div className="truncate text-xs font-medium text-[var(--lut-tone)]">
                           {lut.name}
                         </div>
-                        <div className="font-mono-num text-[10px] text-zinc-500">
-                          {lut.size}³ · toque para empilhar
+                        <div className="font-mono-num text-[10px] text-[var(--ink-3)]">
+                          {lut.size}³ · clique para empilhar
                         </div>
                       </button>
                       <button
                         type="button"
                         onClick={() => onDeleteLut(lut.id)}
                         aria-label={`Excluir LUT ${lut.name}`}
-                        className="rounded p-1 text-zinc-500 hover:bg-red-500/15 hover:text-red-400"
+                        className="flex h-7 w-7 items-center justify-center text-[var(--ink-3)] hover:text-[var(--danger-tone)]"
                       >
-                        <Trash2 className="h-3.5 w-3.5" />
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                       </button>
                     </div>
                   ))}
@@ -510,45 +537,75 @@ export function ControlPanel({ luts, onImportLutFile, onDeleteLut, onToast }: Co
           <>
             {selectedLayer ? (
               <>
-                <div className="flex items-start justify-between gap-2">
+                <div className="flex items-start justify-between gap-2 p-3.5">
                   <div>
-                    <div className="flex items-center gap-1.5">
-                      <h2 className="text-sm font-semibold text-white">
+                    <div className="flex items-center gap-2">
+                      <h2 className="text-xs font-semibold tracking-wide text-[var(--ink-1)] uppercase">
                         {getLayerDisplayName(selectedLayer)}
                       </h2>
-                      <span className="rounded bg-white/10 px-1.5 py-0.5 text-[9px] font-semibold text-zinc-300 uppercase">
+                      <span className="font-mono-num border border-[var(--border-strong)] px-1.5 py-0.5 text-[9px] font-semibold text-[var(--ink-2)] uppercase">
                         {selectedLayer.kind === 'film'
-                          ? 'Película'
+                          ? '35MM'
                           : selectedLayer.kind === 'lut'
                             ? 'LUT 3D'
-                            : 'Efeito'}
+                            : 'FX'}
                       </span>
                     </div>
                     {selectedLayer.kind === 'effect' && selectedLayer.effectId && (
-                      <p className="mt-0.5 text-[11px] leading-relaxed text-zinc-400">
+                      <p className="mt-1 text-[11px] leading-relaxed text-[var(--ink-2)]">
                         {getEffectById(selectedLayer.effectId)?.description}
                       </p>
                     )}
                     {selectedLayer.kind === 'film' && selectedLayer.film && (
-                      <p className="mt-0.5 text-[11px] leading-relaxed text-zinc-400">
+                      <p className="mt-1 text-[11px] leading-relaxed text-[var(--ink-2)]">
                         {getFilmStockById(selectedLayer.film.stock).description}
                       </p>
                     )}
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => resetLayerParams(selectedLayer.id)}
-                    title="Resetar esta camada"
-                    aria-label="Resetar esta camada"
-                    className="rounded-lg border border-white/10 p-1.5 text-zinc-400 hover:bg-white/10 hover:text-white"
-                  >
-                    <RotateCcw className="h-3.5 w-3.5" />
-                  </button>
+                  <div className="flex shrink-0 items-center gap-1">
+                    {selectedLayer.kind === 'film' &&
+                      selectedLayer.film &&
+                      selectedLayer.film.stock !== 'none' && (() => {
+                        const stockId = selectedLayer.film.stock;
+                        const isFav = favoriteFilms.includes(stockId);
+                        return (
+                          <button
+                            type="button"
+                            aria-pressed={isFav}
+                            onClick={() => toggleFavoriteFilm(stockId)}
+                            title={isFav ? 'Remover dos favoritos' : 'Favoritar película'}
+                            aria-label={isFav ? 'Remover dos favoritos' : 'Favoritar película'}
+                            className={`flex h-7 w-7 items-center justify-center rounded-[2px] border transition ${
+                              isFav
+                                ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                                : 'border-[var(--border-strong)] text-[var(--ink-2)] hover:text-[var(--accent)]'
+                            }`}
+                          >
+                            <Star
+                              className="h-3.5 w-3.5"
+                              fill={isFav ? 'currentColor' : 'none'}
+                              aria-hidden="true"
+                            />
+                          </button>
+                        );
+                      })()}
+                    <button
+                      type="button"
+                      onClick={() => resetLayerParams(selectedLayer.id)}
+                      title="Resetar esta camada"
+                      aria-label="Resetar esta camada"
+                      className="flex h-7 w-7 items-center justify-center rounded-[2px] border border-[var(--border-strong)] text-[var(--ink-2)] hover:text-[var(--ink-1)]"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
                 </div>
 
-                <div className="space-y-3 rounded-xl border border-white/8 bg-white/[0.025] p-3">
-                  <SliderRow
-                    label="Opacidade (Mix)"
+                {/* Featured Signature TickDial for Opacity + Blend Mode */}
+                <div className="divide-y divide-[var(--border-subtle)]">
+                  <TickDial
+                    code="MIX"
+                    label="Opacidade da Camada"
                     value={selectedLayer.opacity}
                     min={0}
                     max={1}
@@ -557,300 +614,420 @@ export function ControlPanel({ luts, onImportLutFile, onDeleteLut, onToast }: Co
                     onStartDrag={commitSnapshot}
                     onChange={(opacity) => updateLayer(selectedLayer.id, { opacity })}
                   />
-                  <SelectRow
-                    label="Modo de Mesclagem"
-                    value={selectedLayer.blendMode}
-                    options={BLEND_OPTIONS}
-                    onChange={(v) =>
-                      updateLayer(selectedLayer.id, { blendMode: v as BlendMode }, true)
-                    }
-                  />
+                  <div className="p-3.5">
+                    <SelectRow
+                      label="Modo de Mesclagem"
+                      value={selectedLayer.blendMode}
+                      options={BLEND_OPTIONS}
+                      onChange={(v) =>
+                        updateLayer(selectedLayer.id, { blendMode: v as BlendMode }, true)
+                      }
+                    />
+                  </div>
                 </div>
 
-                {selectedLayer.kind === 'effect' && selectedLayer.effectId && (() => {
-                  const fxDef = getEffectById(selectedLayer.effectId);
-                  if (!fxDef) return null;
-                  const params = selectedLayer.effectParams ?? {};
-                  return (
-                    <div className="space-y-3.5">
-                      {fxDef.params
-                        .filter((p) => !p.visibleWhen || p.visibleWhen(params))
-                        .map((p) => {
-                          const val = params[p.key] ?? p.defaultValue;
-                          if (p.type === 'slider') {
-                            return (
-                              <SliderRow
-                                key={p.key}
-                                label={p.label}
-                                value={Number(val)}
-                                min={p.min ?? 0}
-                                max={p.max ?? 1}
-                                step={p.step ?? 0.01}
-                                unit={p.unit}
-                                defaultValue={Number(p.defaultValue)}
-                                onStartDrag={commitSnapshot}
-                                onChange={(v) => updateLayerParam(selectedLayer.id, p.key, v)}
-                              />
-                            );
-                          }
-                          if (p.type === 'select' && p.options) {
-                            return (
-                              <SelectRow
-                                key={p.key}
-                                label={p.label}
-                                value={String(val)}
-                                options={p.options}
-                                onChange={(v) => {
-                                  commitSnapshot();
-                                  updateLayerParam(selectedLayer.id, p.key, v);
-                                }}
-                              />
-                            );
-                          }
-                          if (p.type === 'toggle') {
-                            return (
-                              <ToggleRow
-                                key={p.key}
-                                label={p.label}
-                                checked={Boolean(val)}
-                                onChange={(checked) => {
-                                  commitSnapshot();
-                                  updateLayerParam(selectedLayer.id, p.key, checked);
-                                }}
-                              />
-                            );
-                          }
-                          if (p.type === 'color') {
-                            return (
-                              <ColorRow
-                                key={p.key}
-                                label={p.label}
-                                value={String(val)}
-                                onStartEdit={commitSnapshot}
-                                onChange={(hex) => updateLayerParam(selectedLayer.id, p.key, hex)}
-                              />
-                            );
-                          }
-                          return null;
-                        })}
-                    </div>
-                  );
-                })()}
+                {selectedLayer.kind === 'effect' &&
+                  selectedLayer.effectId &&
+                  (() => {
+                    const fxDef = getEffectById(selectedLayer.effectId);
+                    if (!fxDef) return null;
+                    const params = selectedLayer.effectParams ?? {};
+                    return (
+                      <div className="space-y-3.5 p-3.5">
+                        {fxDef.params
+                          .filter((p) => !p.visibleWhen || p.visibleWhen(params))
+                          .map((p) => {
+                            const val = params[p.key] ?? p.defaultValue;
+                            if (p.type === 'slider') {
+                              return (
+                                <SliderRow
+                                  key={p.key}
+                                  label={p.label}
+                                  value={Number(val)}
+                                  min={p.min ?? 0}
+                                  max={p.max ?? 1}
+                                  step={p.step ?? 0.01}
+                                  unit={p.unit}
+                                  defaultValue={Number(p.defaultValue)}
+                                  onStartDrag={commitSnapshot}
+                                  onChange={(v) => updateLayerParam(selectedLayer.id, p.key, v)}
+                                />
+                              );
+                            }
+                            if (p.type === 'select' && p.options) {
+                              return (
+                                <SelectRow
+                                  key={p.key}
+                                  label={p.label}
+                                  value={String(val)}
+                                  options={p.options}
+                                  onChange={(v) => {
+                                    commitSnapshot();
+                                    updateLayerParam(selectedLayer.id, p.key, v);
+                                  }}
+                                />
+                              );
+                            }
+                            if (p.type === 'toggle') {
+                              return (
+                                <ToggleRow
+                                  key={p.key}
+                                  label={p.label}
+                                  checked={Boolean(val)}
+                                  onChange={(checked) => {
+                                    commitSnapshot();
+                                    updateLayerParam(selectedLayer.id, p.key, checked);
+                                  }}
+                                />
+                              );
+                            }
+                            if (p.type === 'color') {
+                              return (
+                                <ColorRow
+                                  key={p.key}
+                                  label={p.label}
+                                  value={String(val)}
+                                  onStartEdit={commitSnapshot}
+                                  onChange={(hex) => updateLayerParam(selectedLayer.id, p.key, hex)}
+                                />
+                              );
+                            }
+                            return null;
+                          })}
+                      </div>
+                    );
+                  })()}
 
-                {selectedLayer.kind === 'film' && selectedLayer.film && (() => {
-                  const film = selectedLayer.film;
-                  const stockDef = getFilmStockById(film.stock);
-                  return (
-                    <>
-                      <div className="grid grid-cols-2 gap-1.5">
-                        {FILM_STOCKS.filter((s) => s.id !== 'none').map((stock) => {
-                          const isSel = film.stock === stock.id;
-                          return (
+                {selectedLayer.kind === 'film' &&
+                  selectedLayer.film &&
+                  (() => {
+                    const film = selectedLayer.film;
+                    const stockDef = getFilmStockById(film.stock);
+                    const favSet = new Set(favoriteFilms);
+                    const filteredStocks = filterFilmStocks(
+                      activeFilmFamily,
+                      favoriteFilms,
+                      false,
+                      filmQuery
+                    );
+                    return (
+                      <>
+                        {/* Family Filter Strip + Search inside Inspector */}
+                        <div className="flex items-center justify-between bg-[var(--surface-0)] px-2.5 pt-2 pb-1">
+                          <span className="font-mono-num text-[9.5px] font-semibold tracking-wider text-[var(--ink-3)] uppercase">
+                            TROCAR PELÍCULA · CAMADA #
+                            {recipe.layers.findIndex((l) => l.id === selectedLayer.id) + 1}
+                          </span>
+                          {!atMaxLayers && (
                             <button
-                              key={stock.id}
                               type="button"
-                              aria-pressed={isSel}
-                              onClick={() => changeFilmLayerStock(selectedLayer.id, stock.id)}
-                              className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left transition ${
-                                isSel
-                                  ? 'border-sky-400/70 bg-sky-500/12 text-white'
-                                  : 'border-white/8 bg-white/[0.02] text-zinc-300 hover:bg-white/[0.06]'
-                              }`}
+                              onClick={() => {
+                                setStudioMode('layers');
+                                setAddLayerArmed(true);
+                                setActiveCategory('film');
+                                setActiveTab('layers');
+                                onToast(
+                                  `Escolha outra película no dock abaixo para Camada #${recipe.layers.length + 1}.`
+                                );
+                              }}
+                              className="font-mono-num text-[9.5px] font-semibold text-[var(--film-tone)] uppercase hover:underline"
                             >
-                              <div className="min-w-0">
-                                <div className="truncate text-[11px] font-semibold">
-                                  {stock.shortName}
-                                </div>
-                                <div className="truncate text-[9.5px] text-zinc-500">
-                                  {stock.era}
-                                </div>
-                              </div>
-                              <div className="flex shrink-0 -space-x-1">
-                                {stock.swatch.map((c, i) => (
-                                  <span
-                                    key={i}
-                                    className="h-2.5 w-2.5 rounded-full ring-1 ring-black/60"
-                                    style={{ background: c }}
-                                  />
-                                ))}
-                              </div>
+                              + EMPILHAR OUTRA
                             </button>
-                          );
-                        })}
-                      </div>
+                          )}
+                        </div>
+                        <div className="bg-[var(--surface-0)] px-2.5 pt-1">
+                          <div className="relative flex items-center">
+                            <Search
+                              className="pointer-events-none absolute left-2 h-3 w-3 text-[var(--ink-3)]"
+                              aria-hidden="true"
+                            />
+                            <input
+                              type="search"
+                              value={filmQuery}
+                              onChange={(e) => setFilmQuery(e.target.value)}
+                              placeholder="Buscar película (ex: Portra, Fuji, IR)..."
+                              aria-label="Buscar película no painel"
+                              className="font-mono-num h-7 w-full rounded-[2px] border border-[var(--border-strong)] bg-[var(--surface-1)] pr-6 pl-6 text-[10px] text-[var(--ink-1)] placeholder:text-[var(--ink-3)] focus:border-[var(--accent)] focus:outline-none"
+                            />
+                            {filmQuery && (
+                              <button
+                                type="button"
+                                onClick={() => setFilmQuery('')}
+                                aria-label="Limpar busca de película"
+                                className="absolute right-1.5 flex h-4 w-4 items-center justify-center text-[var(--ink-3)] hover:text-[var(--ink-1)]"
+                              >
+                                <X className="h-3 w-3" aria-hidden="true" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                        <div className="dock-scroll flex items-center gap-1 overflow-x-auto bg-[var(--surface-0)] px-2.5 py-1.5">
+                          {FILM_FAMILIES.map((fam) => {
+                            const active = !filmQuery.trim() && activeFilmFamily === fam.id;
+                            return (
+                              <button
+                                key={fam.id}
+                                type="button"
+                                aria-pressed={active}
+                                onClick={() => {
+                                  setFilmQuery('');
+                                  setActiveFilmFamily(fam.id);
+                                }}
+                                className={`font-mono-num shrink-0 rounded-[2px] border px-2 py-0.5 text-[9.5px] font-semibold tracking-wider uppercase transition ${
+                                  active
+                                    ? 'border-[var(--film-tone)] bg-[#38bdf8]/15 text-[var(--film-tone)]'
+                                    : 'border-transparent text-[var(--ink-2)] hover:border-[var(--border-subtle)] hover:text-[var(--ink-1)]'
+                                }`}
+                              >
+                                {fam.shortLabel}
+                                {fam.id === 'favorites' && favoriteFilms.length > 0
+                                  ? ` ${favoriteFilms.length}`
+                                  : ''}
+                              </button>
+                            );
+                          })}
+                        </div>
 
-                      <div className="space-y-3 rounded-xl border border-white/8 bg-white/[0.025] p-3">
-                        <SliderRow
-                          label="Contraste de Curva S"
-                          value={film.contrast}
-                          min={-0.4}
-                          max={0.85}
-                          step={0.01}
-                          defaultValue={stockDef.defaultContrast}
-                          onStartDrag={commitSnapshot}
-                          onChange={(contrast) => updateLayerFilm(selectedLayer.id, { contrast })}
-                        />
-                        <SliderRow
-                          label="Highlight Roll-off"
-                          value={film.highlightRolloff}
-                          min={0}
-                          max={1}
-                          step={0.02}
-                          defaultValue={stockDef.defaultRolloff}
-                          onStartDrag={commitSnapshot}
-                          onChange={(highlightRolloff) =>
-                            updateLayerFilm(selectedLayer.id, { highlightRolloff })
-                          }
-                        />
-                        <SliderRow
-                          label="Fade (Pretos Levantados)"
-                          value={film.fade}
-                          min={0}
-                          max={0.3}
-                          step={0.005}
-                          defaultValue={stockDef.defaultFade}
-                          onStartDrag={commitSnapshot}
-                          onChange={(fade) => updateLayerFilm(selectedLayer.id, { fade })}
-                        />
-                        <SliderRow
-                          label="Halation da Película"
-                          value={film.halation}
-                          min={0}
-                          max={1.3}
-                          step={0.02}
-                          defaultValue={stockDef.halationHint ?? 0}
-                          onStartDrag={commitSnapshot}
-                          onChange={(halation) => updateLayerFilm(selectedLayer.id, { halation })}
-                        />
-                        <SliderRow
-                          label="Calor / Balanço"
-                          value={film.warmth}
-                          min={-0.6}
-                          max={0.6}
-                          step={0.02}
-                          defaultValue={0}
-                          onStartDrag={commitSnapshot}
-                          onChange={(warmth) => updateLayerFilm(selectedLayer.id, { warmth })}
-                        />
-                        {!stockDef.monochromeWeights && (
-                          <SliderRow
-                            label="Saturação de Emulsão"
-                            value={film.saturation}
-                            min={-0.8}
-                            max={0.8}
-                            step={0.02}
-                            defaultValue={stockDef.defaultSaturation}
-                            onStartDrag={commitSnapshot}
-                            onChange={(saturation) =>
-                              updateLayerFilm(selectedLayer.id, { saturation })
-                            }
-                          />
+                        {filteredStocks.length === 0 ? (
+                          <div className="bg-[var(--surface-0)] p-3.5 text-center text-[11px] text-[var(--ink-2)]">
+                            {filmQuery.trim()
+                              ? `Nenhuma película encontrada para "${filmQuery.trim()}".`
+                              : 'Nenhum filme favoritado ainda. Clique na ★ no topo para salvar esta película.'}
+                          </div>
+                        ) : (
+                          <div className="studio-scroll grid max-h-[256px] grid-cols-2 gap-px overflow-y-auto bg-[var(--border-subtle)]">
+                            {filteredStocks.map((stock) => {
+                              const isSel = film.stock === stock.id;
+                              const isFav = favSet.has(stock.id);
+                              return (
+                                <button
+                                  key={stock.id}
+                                  type="button"
+                                  aria-pressed={isSel}
+                                  onClick={() => changeFilmLayerStock(selectedLayer.id, stock.id)}
+                                  className={`flex items-center justify-between gap-2 px-2.5 py-2 text-left transition ${
+                                    isSel
+                                      ? 'bg-[var(--accent-soft)] text-[var(--ink-1)]'
+                                      : 'bg-[var(--surface-0)] text-[var(--ink-2)] hover:bg-[var(--surface-2)]'
+                                  }`}
+                                >
+                                  <div className="min-w-0">
+                                    <div className="flex items-center gap-1">
+                                      <span
+                                        className={`font-mono-num truncate text-[10.5px] font-semibold uppercase ${
+                                          isSel ? 'text-[var(--accent)]' : 'text-[var(--ink-1)]'
+                                        }`}
+                                      >
+                                        {stock.shortName}
+                                      </span>
+                                      {isFav && (
+                                        <Star
+                                          className="h-2.5 w-2.5 shrink-0 text-[var(--accent)]"
+                                          fill="currentColor"
+                                          aria-hidden="true"
+                                        />
+                                      )}
+                                    </div>
+                                    <div className="truncate text-[9.5px] text-[var(--ink-3)]">
+                                      {stock.era}
+                                    </div>
+                                  </div>
+                                  <div className="flex shrink-0 gap-0.5">
+                                    {stock.swatch.map((c, i) => (
+                                      <span
+                                        key={i}
+                                        className="h-3 w-1.5"
+                                        style={{ background: c }}
+                                      />
+                                    ))}
+                                  </div>
+                                </button>
+                              );
+                            })}
+                          </div>
                         )}
-                      </div>
 
-                      {film.stock === 'split-tone' && (
-                        <div className="space-y-3 rounded-xl border border-sky-500/20 bg-sky-500/5 p-3">
-                          <div className="text-[11px] font-semibold text-sky-300">Split-Tone Lab</div>
+                        <div className="space-y-3 p-3.5">
                           <SliderRow
-                            label="Matiz das Sombras"
-                            value={film.shadowHue}
-                            min={0}
-                            max={360}
-                            step={1}
-                            unit="°"
-                            defaultValue={215}
+                            label="Contraste de Curva S"
+                            value={film.contrast}
+                            min={-0.4}
+                            max={0.85}
+                            step={0.01}
+                            defaultValue={stockDef.defaultContrast}
                             onStartDrag={commitSnapshot}
-                            onChange={(shadowHue) => updateLayerFilm(selectedLayer.id, { shadowHue })}
+                            onChange={(contrast) => updateLayerFilm(selectedLayer.id, { contrast })}
                           />
                           <SliderRow
-                            label="Força nas Sombras"
-                            value={film.shadowStrength}
+                            label="Highlight Roll-off"
+                            value={film.highlightRolloff}
                             min={0}
                             max={1}
                             step={0.02}
-                            defaultValue={0.35}
+                            defaultValue={stockDef.defaultRolloff}
                             onStartDrag={commitSnapshot}
-                            onChange={(shadowStrength) =>
-                              updateLayerFilm(selectedLayer.id, { shadowStrength })
+                            onChange={(highlightRolloff) =>
+                              updateLayerFilm(selectedLayer.id, { highlightRolloff })
                             }
                           />
                           <SliderRow
-                            label="Matiz das Altas Luzes"
-                            value={film.highlightHue}
+                            label="Fade (Pretos Levantados)"
+                            value={film.fade}
                             min={0}
-                            max={360}
-                            step={1}
-                            unit="°"
-                            defaultValue={38}
+                            max={0.3}
+                            step={0.005}
+                            defaultValue={stockDef.defaultFade}
                             onStartDrag={commitSnapshot}
-                            onChange={(highlightHue) =>
-                              updateLayerFilm(selectedLayer.id, { highlightHue })
-                            }
+                            onChange={(fade) => updateLayerFilm(selectedLayer.id, { fade })}
                           />
                           <SliderRow
-                            label="Força nas Altas Luzes"
-                            value={film.highlightStrength}
+                            label="Halation da Película"
+                            value={film.halation}
                             min={0}
-                            max={1}
+                            max={1.3}
                             step={0.02}
-                            defaultValue={0.3}
+                            defaultValue={stockDef.halationHint ?? 0}
                             onStartDrag={commitSnapshot}
-                            onChange={(highlightStrength) =>
-                              updateLayerFilm(selectedLayer.id, { highlightStrength })
-                            }
+                            onChange={(halation) => updateLayerFilm(selectedLayer.id, { halation })}
                           />
+                          <SliderRow
+                            label="Calor / Balanço"
+                            value={film.warmth}
+                            min={-0.6}
+                            max={0.6}
+                            step={0.02}
+                            defaultValue={0}
+                            onStartDrag={commitSnapshot}
+                            onChange={(warmth) => updateLayerFilm(selectedLayer.id, { warmth })}
+                          />
+                          {!stockDef.monochromeWeights && (
+                            <SliderRow
+                              label="Saturação de Emulsão"
+                              value={film.saturation}
+                              min={-0.8}
+                              max={0.8}
+                              step={0.02}
+                              defaultValue={stockDef.defaultSaturation}
+                              onStartDrag={commitSnapshot}
+                              onChange={(saturation) =>
+                                updateLayerFilm(selectedLayer.id, { saturation })
+                              }
+                            />
+                          )}
                         </div>
-                      )}
 
-                      {film.stock === 'digicam-ccd' && (
-                        <div className="space-y-3 rounded-xl border border-amber-500/20 bg-amber-500/5 p-3">
-                          <div className="text-[11px] font-semibold text-amber-300">Sensor CCD 2000s</div>
-                          <SliderRow
-                            label="Micro-Nitidez Digital"
-                            value={film.ccdSharpness}
-                            min={0}
-                            max={1}
-                            step={0.02}
-                            defaultValue={0.45}
-                            onStartDrag={commitSnapshot}
-                            onChange={(ccdSharpness) =>
-                              updateLayerFilm(selectedLayer.id, { ccdSharpness })
-                            }
-                          />
-                          <SliderRow
-                            label="Bloom de Flash CCD"
-                            value={film.ccdBloom}
-                            min={0}
-                            max={1}
-                            step={0.02}
-                            defaultValue={0.35}
-                            onStartDrag={commitSnapshot}
-                            onChange={(ccdBloom) => updateLayerFilm(selectedLayer.id, { ccdBloom })}
-                          />
-                        </div>
-                      )}
-                    </>
-                  );
-                })()}
+                        {film.stock === 'split-tone' && (
+                          <div className="space-y-3 bg-[var(--surface-0)] p-3.5">
+                            <div className="font-mono-num text-[10px] font-semibold tracking-wider text-[var(--film-tone)] uppercase">
+                              SPLIT-TONE LAB
+                            </div>
+                            <SliderRow
+                              label="Matiz das Sombras"
+                              value={film.shadowHue}
+                              min={0}
+                              max={360}
+                              step={1}
+                              unit="°"
+                              defaultValue={215}
+                              onStartDrag={commitSnapshot}
+                              onChange={(shadowHue) => updateLayerFilm(selectedLayer.id, { shadowHue })}
+                            />
+                            <SliderRow
+                              label="Força nas Sombras"
+                              value={film.shadowStrength}
+                              min={0}
+                              max={1}
+                              step={0.02}
+                              defaultValue={0.35}
+                              onStartDrag={commitSnapshot}
+                              onChange={(shadowStrength) =>
+                                updateLayerFilm(selectedLayer.id, { shadowStrength })
+                              }
+                            />
+                            <SliderRow
+                              label="Matiz das Altas Luzes"
+                              value={film.highlightHue}
+                              min={0}
+                              max={360}
+                              step={1}
+                              unit="°"
+                              defaultValue={38}
+                              onStartDrag={commitSnapshot}
+                              onChange={(highlightHue) =>
+                                updateLayerFilm(selectedLayer.id, { highlightHue })
+                              }
+                            />
+                            <SliderRow
+                              label="Força nas Altas Luzes"
+                              value={film.highlightStrength}
+                              min={0}
+                              max={1}
+                              step={0.02}
+                              defaultValue={0.3}
+                              onStartDrag={commitSnapshot}
+                              onChange={(highlightStrength) =>
+                                updateLayerFilm(selectedLayer.id, { highlightStrength })
+                              }
+                            />
+                          </div>
+                        )}
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    setStudioMode('layers');
-                    setAddLayerArmed(true);
-                    setActiveTab('layers');
-                  }}
-                  className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-sky-400/35 bg-sky-500/[0.06] py-2.5 text-xs font-medium text-sky-200 transition hover:bg-sky-500/15"
-                >
-                  <Layers className="h-3.5 w-3.5" />
-                  <span>Empilhar outra camada por cima</span>
-                </button>
+                        {stockDef.isDigicam && (
+                          <div className="space-y-3 bg-[var(--surface-0)] p-3.5">
+                            <div className="font-mono-num text-[10px] font-semibold tracking-wider text-[var(--accent)] uppercase">
+                              SENSOR CCD / LO-FI
+                            </div>
+                            <SliderRow
+                              label="Micro-Nitidez Digital"
+                              value={film.ccdSharpness}
+                              min={0}
+                              max={1}
+                              step={0.02}
+                              defaultValue={stockDef.defaultCcdSharpness ?? 0.45}
+                              onStartDrag={commitSnapshot}
+                              onChange={(ccdSharpness) =>
+                                updateLayerFilm(selectedLayer.id, { ccdSharpness })
+                              }
+                            />
+                            <SliderRow
+                              label="Bloom de Flash CCD"
+                              value={film.ccdBloom}
+                              min={0}
+                              max={1}
+                              step={0.02}
+                              defaultValue={stockDef.defaultCcdBloom ?? 0.35}
+                              onStartDrag={commitSnapshot}
+                              onChange={(ccdBloom) => updateLayerFilm(selectedLayer.id, { ccdBloom })}
+                            />
+                          </div>
+                        )}
+                      </>
+                    );
+                  })()}
+
+                <div className="p-3.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStudioMode('layers');
+                      setAddLayerArmed(true);
+                      setActiveTab('layers');
+                    }}
+                    className="font-mono-num flex h-9 w-full items-center justify-center gap-1.5 rounded-[2px] border border-dashed border-[var(--border-strong)] bg-[var(--surface-0)] text-[10px] font-semibold tracking-wider text-[var(--ink-1)] uppercase transition hover:border-[var(--accent)] hover:text-[var(--accent)]"
+                  >
+                    <Layers className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>+ EMPILHAR OUTRA CAMADA</span>
+                  </button>
+                </div>
               </>
             ) : (
-              <div className="rounded-xl border border-dashed border-white/15 bg-white/[0.02] p-5 text-center">
-                <Sparkles className="mx-auto h-6 w-6 text-zinc-500" />
-                <p className="mt-2 text-xs font-medium text-zinc-200">Foto Limpa (RAW)</p>
-                <p className="mt-1 text-[11px] text-zinc-400">
+              <div className="p-5 text-center">
+                <Sparkles className="mx-auto h-5 w-5 text-[var(--ink-3)]" aria-hidden="true" />
+                <p className="font-mono-num mt-2 text-xs font-semibold text-[var(--ink-1)] uppercase">
+                  FOTO LIMPA (RAW)
+                </p>
+                <p className="mt-1 text-[11px] text-[var(--ink-2)]">
                   Escolha um efeito ou película na barra inferior — ou ative o{' '}
                   <button
                     type="button"
@@ -858,11 +1035,11 @@ export function ControlPanel({ luts, onImportLutFile, onDeleteLut, onToast }: Co
                       setStudioMode('layers');
                       setActiveTab('layers');
                     }}
-                    className="font-semibold text-sky-300 hover:underline"
+                    className="font-semibold text-[var(--accent)] hover:underline"
                   >
                     Modo Camadas
                   </button>{' '}
-                  para combinar vários.
+                  para empilhar vários.
                 </p>
               </div>
             )}
@@ -872,30 +1049,33 @@ export function ControlPanel({ luts, onImportLutFile, onDeleteLut, onToast }: Co
         {/* ─── TAB 3: DARKROOM COLOR ─────────────────────────────────── */}
         {activeTab === 'color' && (
           <>
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-white">Darkroom Base</h2>
+            <div className="flex items-center justify-between p-3.5">
+              <h2 className="text-xs font-semibold tracking-wide text-[var(--ink-1)] uppercase">
+                Darkroom Base
+              </h2>
               <button
                 type="button"
                 onClick={resetPre}
                 aria-label="Resetar ajustes de cor"
-                className="flex items-center gap-1 rounded-lg border border-white/10 px-2 py-1 text-[11px] text-zinc-400 hover:bg-white/10 hover:text-white"
+                className="font-mono-num flex h-7 items-center gap-1 rounded-[2px] border border-[var(--border-strong)] px-2 text-[10px] text-[var(--ink-2)] uppercase hover:text-[var(--ink-1)]"
               >
-                <RotateCcw className="h-3 w-3" />
-                <span>Reset</span>
+                <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                <span>RESET</span>
               </button>
             </div>
-            <div className="space-y-3.5">
-              <SliderRow
-                label="Exposição"
-                value={recipe.pre.exposure}
-                min={-2}
-                max={2}
-                step={0.05}
-                unit=" EV"
-                defaultValue={DEFAULT_PRE.exposure}
-                onStartDrag={commitSnapshot}
-                onChange={(exposure) => updatePre({ exposure })}
-              />
+            <TickDial
+              code="EXP"
+              label="Exposição"
+              value={recipe.pre.exposure}
+              min={-2}
+              max={2}
+              step={0.05}
+              unit=" EV"
+              defaultValue={DEFAULT_PRE.exposure}
+              onStartDrag={commitSnapshot}
+              onChange={(exposure) => updatePre({ exposure })}
+            />
+            <div className="space-y-3.5 p-3.5">
               <SliderRow
                 label="Contraste"
                 value={recipe.pre.contrast}
@@ -1022,20 +1202,22 @@ export function ControlPanel({ luts, onImportLutFile, onDeleteLut, onToast }: Co
         {/* ─── TAB 4: GLOBAL POST-PROCESSING ─────────────────────────── */}
         {activeTab === 'post' && (
           <>
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-white">Acabamento Global</h2>
+            <div className="flex items-center justify-between p-3.5">
+              <h2 className="text-xs font-semibold tracking-wide text-[var(--ink-1)] uppercase">
+                Acabamento Global
+              </h2>
               <button
                 type="button"
                 onClick={resetPost}
                 aria-label="Resetar acabamento global"
-                className="flex items-center gap-1 rounded-lg border border-white/10 px-2 py-1 text-[11px] text-zinc-400 hover:bg-white/10 hover:text-white"
+                className="font-mono-num flex h-7 items-center gap-1 rounded-[2px] border border-[var(--border-strong)] px-2 text-[10px] text-[var(--ink-2)] uppercase hover:text-[var(--ink-1)]"
               >
-                <RotateCcw className="h-3 w-3" />
-                <span>Reset</span>
+                <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                <span>RESET</span>
               </button>
             </div>
 
-            <PostCard
+            <PostSection
               title="Halation 35mm"
               subtitle="Halo avermelhado nas luzes fortes"
               enabled={recipe.post.halationEnabled}
@@ -1074,9 +1256,9 @@ export function ControlPanel({ luts, onImportLutFile, onDeleteLut, onToast }: Co
                 onStartDrag={commitSnapshot}
                 onChange={(halationRadius) => updatePost({ halationRadius })}
               />
-            </PostCard>
+            </PostSection>
 
-            <PostCard
+            <PostSection
               title="Bloom / Glow"
               subtitle="Difusão luminosa cinematográfica"
               enabled={recipe.post.bloomEnabled}
@@ -1115,9 +1297,9 @@ export function ControlPanel({ luts, onImportLutFile, onDeleteLut, onToast }: Co
                 onStartDrag={commitSnapshot}
                 onChange={(bloomRadius) => updatePost({ bloomRadius })}
               />
-            </PostCard>
+            </PostSection>
 
-            <PostCard
+            <PostSection
               title="Grão de Filme"
               subtitle="Textura de prata ponderada por luminância"
               enabled={recipe.post.grainEnabled}
@@ -1164,9 +1346,9 @@ export function ControlPanel({ luts, onImportLutFile, onDeleteLut, onToast }: Co
                   updatePost({ grainColor });
                 }}
               />
-            </PostCard>
+            </PostSection>
 
-            <PostCard
+            <PostSection
               title="Aberração Cromática"
               subtitle="Deslocamento óptico R/G/B"
               enabled={recipe.post.chromaticEnabled}
@@ -1193,9 +1375,9 @@ export function ControlPanel({ luts, onImportLutFile, onDeleteLut, onToast }: Co
                   updatePost({ chromaticRadial });
                 }}
               />
-            </PostCard>
+            </PostSection>
 
-            <PostCard
+            <PostSection
               title="Scanlines & CRT"
               subtitle="Linhas de tubo e curvatura"
               enabled={recipe.post.scanlinesEnabled}
@@ -1234,9 +1416,9 @@ export function ControlPanel({ luts, onImportLutFile, onDeleteLut, onToast }: Co
                 onStartDrag={commitSnapshot}
                 onChange={(crtCurve) => updatePost({ crtCurve })}
               />
-            </PostCard>
+            </PostSection>
 
-            <PostCard
+            <PostSection
               title="Vinheta Óptica"
               subtitle="Escurecimento suave das bordas"
               enabled={recipe.post.vignetteEnabled}
@@ -1265,7 +1447,7 @@ export function ControlPanel({ luts, onImportLutFile, onDeleteLut, onToast }: Co
                 onStartDrag={commitSnapshot}
                 onChange={(vignetteRadius) => updatePost({ vignetteRadius })}
               />
-            </PostCard>
+            </PostSection>
           </>
         )}
 
@@ -1274,13 +1456,13 @@ export function ControlPanel({ luts, onImportLutFile, onDeleteLut, onToast }: Co
           <>
             {selectedLayer ? (
               <>
-                <div className="flex items-center justify-between">
+                <div className="flex items-start justify-between gap-2 p-3.5">
                   <div>
-                    <h2 className="text-sm font-semibold text-white">
+                    <h2 className="text-xs font-semibold tracking-wide text-[var(--ink-1)] uppercase">
                       Máscara · {getLayerDisplayName(selectedLayer)}
                     </h2>
-                    <p className="mt-0.5 text-[11px] text-zinc-400">
-                      Restrinja esta camada por área (arraste a alça na foto!) ou por faixa de luz.
+                    <p className="mt-1 text-[11px] text-[var(--ink-2)]">
+                      Restrinja esta camada por área (arraste a mira + na foto) ou por luz.
                     </p>
                   </div>
                   <button
@@ -1288,19 +1470,19 @@ export function ControlPanel({ luts, onImportLutFile, onDeleteLut, onToast }: Co
                     aria-label="Resetar máscara"
                     title="Resetar máscara"
                     onClick={() => resetLayerMask(selectedLayer.id)}
-                    className="rounded-lg border border-white/10 p-1.5 text-zinc-400 hover:bg-white/10 hover:text-white"
+                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[2px] border border-[var(--border-strong)] text-[var(--ink-2)] hover:text-[var(--ink-1)]"
                   >
-                    <RotateCcw className="h-3.5 w-3.5" />
+                    <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
                 </div>
 
-                <div className="grid grid-cols-4 gap-1.5">
+                <div className="grid grid-cols-4 divide-x divide-[var(--border-subtle)] bg-[var(--surface-0)]">
                   {(
                     [
-                      { id: 'none', label: 'Off' },
-                      { id: 'radial', label: 'Radial' },
-                      { id: 'linear', label: 'Linear' },
-                      { id: 'luma', label: 'Luz' },
+                      { id: 'none', label: 'OFF' },
+                      { id: 'radial', label: 'RADIAL' },
+                      { id: 'linear', label: 'LINEAR' },
+                      { id: 'luma', label: 'LUZ' },
                     ] as const
                   ).map((m) => (
                     <button
@@ -1311,10 +1493,10 @@ export function ControlPanel({ luts, onImportLutFile, onDeleteLut, onToast }: Co
                         commitSnapshot();
                         updateLayerMask(selectedLayer.id, { mode: m.id });
                       }}
-                      className={`rounded-lg border py-2 text-xs font-medium transition ${
+                      className={`font-mono-num h-9 text-[10px] font-semibold uppercase transition ${
                         selectedLayer.mask.mode === m.id
-                          ? 'border-amber-400 bg-amber-500/15 text-amber-200'
-                          : 'border-white/10 bg-white/[0.02] text-zinc-400 hover:bg-white/5'
+                          ? 'bg-[var(--accent)] text-[var(--accent-ink)]'
+                          : 'text-[var(--ink-2)] hover:bg-[var(--surface-2)]'
                       }`}
                     >
                       {m.label}
@@ -1323,7 +1505,7 @@ export function ControlPanel({ luts, onImportLutFile, onDeleteLut, onToast }: Co
                 </div>
 
                 {selectedLayer.mask.mode !== 'none' && (
-                  <div className="space-y-3.5 rounded-xl border border-white/8 bg-white/[0.025] p-3">
+                  <div className="space-y-3.5 p-3.5">
                     <ToggleRow
                       label="Inverter Máscara"
                       description="Troca a área limpa pela área afetada"
@@ -1338,7 +1520,7 @@ export function ControlPanel({ luts, onImportLutFile, onDeleteLut, onToast }: Co
                       selectedLayer.mask.mode === 'linear') && (
                       <>
                         <SliderRow
-                          label="Centro X (ou arraste na foto)"
+                          label="Centro X"
                           value={selectedLayer.mask.centerX}
                           min={0}
                           max={1}
@@ -1426,7 +1608,7 @@ export function ControlPanel({ luts, onImportLutFile, onDeleteLut, onToast }: Co
                 )}
               </>
             ) : (
-              <p className="rounded-xl border border-dashed border-white/15 p-4 text-center text-xs text-zinc-400">
+              <p className="p-5 text-center text-xs text-[var(--ink-2)]">
                 Selecione ou adicione uma camada para aplicar máscara.
               </p>
             )}
@@ -1436,22 +1618,26 @@ export function ControlPanel({ luts, onImportLutFile, onDeleteLut, onToast }: Co
         {/* ─── TAB 6: CROP, ROTATE & PAN ─────────────────────────────── */}
         {activeTab === 'crop' && (
           <>
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-white">Enquadramento</h2>
+            <div className="flex items-center justify-between p-3.5">
+              <h2 className="text-xs font-semibold tracking-wide text-[var(--ink-1)] uppercase">
+                Enquadramento
+              </h2>
               <button
                 type="button"
                 onClick={resetCrop}
                 aria-label="Resetar enquadramento"
-                className="flex items-center gap-1 rounded-lg border border-white/10 px-2 py-1 text-[11px] text-zinc-400 hover:bg-white/10 hover:text-white"
+                className="font-mono-num flex h-7 items-center gap-1 rounded-[2px] border border-[var(--border-strong)] px-2 text-[10px] text-[var(--ink-2)] uppercase hover:text-[var(--ink-1)]"
               >
-                <RotateCcw className="h-3 w-3" />
-                <span>Reset</span>
+                <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                <span>RESET</span>
               </button>
             </div>
 
-            <div className="space-y-2">
-              <span className="text-xs font-medium text-zinc-300">Proporção (Aspect Ratio)</span>
-              <div className="grid grid-cols-4 gap-1.5">
+            <div className="space-y-2 p-3.5">
+              <span className="font-mono-num text-[10px] font-semibold tracking-wider text-[var(--ink-3)] uppercase">
+                PROPORÇÃO
+              </span>
+              <div className="grid grid-cols-4 gap-px bg-[var(--border-subtle)] border border-[var(--border-strong)]">
                 {ASPECT_OPTIONS.map((opt) => (
                   <button
                     key={opt.id}
@@ -1461,10 +1647,10 @@ export function ControlPanel({ luts, onImportLutFile, onDeleteLut, onToast }: Co
                       commitSnapshot();
                       updateCrop({ aspect: opt.id });
                     }}
-                    className={`rounded-lg border py-1.5 text-[11px] font-medium transition ${
+                    className={`font-mono-num py-2 text-[10px] font-semibold uppercase transition ${
                       recipe.crop.aspect === opt.id
-                        ? 'border-amber-400 bg-amber-500/18 text-amber-200'
-                        : 'border-white/10 bg-white/[0.02] text-zinc-400 hover:bg-white/5'
+                        ? 'bg-[var(--accent)] text-[var(--accent-ink)]'
+                        : 'bg-[var(--surface-0)] text-[var(--ink-2)] hover:bg-[var(--surface-2)]'
                     }`}
                   >
                     {opt.label}
@@ -1473,7 +1659,8 @@ export function ControlPanel({ luts, onImportLutFile, onDeleteLut, onToast }: Co
               </div>
             </div>
 
-            <SliderRow
+            <TickDial
+              code="HORIZ"
               label="Endireitar Horizonte"
               value={recipe.crop.rotation}
               min={-45}
@@ -1486,9 +1673,9 @@ export function ControlPanel({ luts, onImportLutFile, onDeleteLut, onToast }: Co
             />
 
             {recipe.crop.aspect !== 'original' && (
-              <div className="space-y-3 rounded-xl border border-white/8 bg-white/[0.025] p-3">
-                <div className="text-[11px] font-medium text-zinc-300">
-                  Posição dentro do recorte (Pan)
+              <div className="space-y-3 p-3.5">
+                <div className="font-mono-num text-[10px] font-semibold tracking-wider text-[var(--ink-3)] uppercase">
+                  POSIÇÃO NO RECORTE (PAN)
                 </div>
                 <SliderRow
                   label="Deslocar Horizontal"
@@ -1513,16 +1700,16 @@ export function ControlPanel({ luts, onImportLutFile, onDeleteLut, onToast }: Co
               </div>
             )}
 
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-3 divide-x divide-[var(--border-subtle)] bg-[var(--surface-0)]">
               <button
                 type="button"
                 onClick={() => {
                   commitSnapshot();
                   updateCrop({ quarterTurns: (recipe.crop.quarterTurns + 1) % 4 });
                 }}
-                className="flex items-center justify-center gap-1.5 rounded-lg border border-white/10 bg-white/5 py-2 text-xs text-zinc-200 hover:bg-white/10"
+                className="font-mono-num flex h-10 items-center justify-center gap-1.5 text-[11px] font-semibold text-[var(--ink-1)] hover:bg-[var(--surface-2)]"
               >
-                <RotateCw className="h-3.5 w-3.5" />
+                <RotateCw className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>90°</span>
               </button>
               <button
@@ -1532,14 +1719,14 @@ export function ControlPanel({ luts, onImportLutFile, onDeleteLut, onToast }: Co
                   commitSnapshot();
                   updateCrop({ flipH: !recipe.crop.flipH });
                 }}
-                className={`flex items-center justify-center gap-1.5 rounded-lg border py-2 text-xs ${
+                className={`font-mono-num flex h-10 items-center justify-center gap-1.5 text-[11px] font-semibold transition ${
                   recipe.crop.flipH
-                    ? 'border-amber-400 bg-amber-500/15 text-amber-200'
-                    : 'border-white/10 bg-white/5 text-zinc-200 hover:bg-white/10'
+                    ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                    : 'text-[var(--ink-2)] hover:bg-[var(--surface-2)]'
                 }`}
               >
-                <FlipHorizontal2 className="h-3.5 w-3.5" />
-                <span>Esp. H</span>
+                <FlipHorizontal2 className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>ESP. H</span>
               </button>
               <button
                 type="button"
@@ -1548,106 +1735,24 @@ export function ControlPanel({ luts, onImportLutFile, onDeleteLut, onToast }: Co
                   commitSnapshot();
                   updateCrop({ flipV: !recipe.crop.flipV });
                 }}
-                className={`flex items-center justify-center gap-1.5 rounded-lg border py-2 text-xs ${
+                className={`font-mono-num flex h-10 items-center justify-center gap-1.5 text-[11px] font-semibold transition ${
                   recipe.crop.flipV
-                    ? 'border-amber-400 bg-amber-500/15 text-amber-200'
-                    : 'border-white/10 bg-white/5 text-zinc-200 hover:bg-white/10'
+                    ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                    : 'text-[var(--ink-2)] hover:bg-[var(--surface-2)]'
                 }`}
               >
-                <FlipVertical2 className="h-3.5 w-3.5" />
-                <span>Esp. V</span>
+                <FlipVertical2 className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>ESP. V</span>
               </button>
             </div>
           </>
         )}
       </div>
-    </div>
-  );
-
-  // Single-mount architecture: ONE hidden file input + EITHER desktop sidebar OR mobile sheet!
-  return (
-    <>
-      <input
-        ref={lutInputRef}
-        type="file"
-        accept=".cube,text/plain"
-        className="hidden"
-        onChange={(e) => {
-          const f = e.target.files?.[0];
-          if (f) onImportLutFile(f);
-          e.target.value = '';
-        }}
-      />
-
-      {isDesktop ? (
-        <aside className="flex w-80 shrink-0 flex-col border-l border-white/10 bg-[#111116] xl:w-[340px]">
-          {panelContent}
-        </aside>
-      ) : mobileSheetOpen ? (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Estúdio de Ajustes"
-          className="fixed inset-0 z-40 flex flex-col justify-end"
-        >
-          <button
-            type="button"
-            aria-label="Fechar painel de ajustes"
-            onClick={() => setMobileSheetOpen(false)}
-            className="flex-1 cursor-default bg-transparent"
-          />
-          <div
-            style={{ transform: `translateY(${sheetDragOffset}px)` }}
-            className={`pb-safe flex h-[56dvh] flex-col rounded-t-2xl border-t border-white/15 bg-[#111116]/96 shadow-[0_-18px_50px_rgba(0,0,0,0.7)] backdrop-blur-xl ${
-              isDraggingSheet ? '' : 'transition-transform'
-            }`}
-          >
-            <div
-              onPointerDown={(e) => {
-                if ((e.target as HTMLElement).closest('button')) return;
-                sheetDragStartY.current = e.clientY;
-                setIsDraggingSheet(true);
-                (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
-              }}
-              onPointerMove={(e) => {
-                if (sheetDragStartY.current === null) return;
-                setSheetDragOffset(Math.max(0, e.clientY - sheetDragStartY.current));
-              }}
-              onPointerUp={() => {
-                if (sheetDragOffset > 70) setMobileSheetOpen(false);
-                sheetDragStartY.current = null;
-                setIsDraggingSheet(false);
-                setSheetDragOffset(0);
-              }}
-              onPointerCancel={() => {
-                sheetDragStartY.current = null;
-                setIsDraggingSheet(false);
-                setSheetDragOffset(0);
-              }}
-              className="flex cursor-grab touch-none items-center justify-between border-b border-white/10 px-4 py-2.5"
-            >
-              <div className="flex items-center gap-2">
-                <div className="h-1 w-9 rounded-full bg-white/25" />
-                <span className="text-xs font-semibold text-zinc-200">Estúdio de Ajustes</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setMobileSheetOpen(false)}
-                aria-label="Fechar ajustes"
-                className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/5 text-zinc-300"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="flex-1 overflow-hidden">{panelContent}</div>
-          </div>
-        </div>
-      ) : null}
-    </>
+    </aside>
   );
 }
 
-function PostCard({
+function PostSection({
   title,
   subtitle,
   enabled,
@@ -1661,13 +1766,11 @@ function PostCard({
   children: React.ReactNode;
 }) {
   return (
-    <div
-      className={`rounded-xl border p-3 transition ${
-        enabled ? 'border-amber-500/35 bg-amber-500/[0.04]' : 'border-white/8 bg-white/[0.02]'
-      }`}
-    >
+    <div className={`p-3.5 transition ${enabled ? 'bg-[var(--surface-0)]' : 'bg-[var(--surface-1)]'}`}>
       <ToggleRow label={title} description={subtitle} checked={enabled} onChange={onToggle} />
-      {enabled && <div className="mt-3 space-y-3 border-t border-white/8 pt-3">{children}</div>}
+      {enabled && (
+        <div className="mt-3 space-y-3 border-t border-[var(--border-subtle)] pt-3">{children}</div>
+      )}
     </div>
   );
 }

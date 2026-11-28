@@ -183,4 +183,59 @@ export const BUILTIN_PRESETS: SavedPreset[] = [
       post: { grainEnabled: true, grainIntensity: 0.3, grainSize: 1.4, grainColor: false, vignetteEnabled: true, vignetteIntensity: 0.32 },
     }
   ),
+  buildPreset(
+    'tokyo-classic-neg',
+    'Tokyo Classic Neg',
+    'Fuji / Cult',
+    [createFilmLayer('fuji-classic-neg', {}, { id: 'p-cneg' })],
+    {
+      post: { grainEnabled: true, grainIntensity: 0.2, grainSize: 1.15, grainColor: true, vignetteEnabled: true, vignetteIntensity: 0.2 },
+    }
+  ),
+  buildPreset(
+    'hollywood-2383',
+    'Hollywood 2383 Print',
+    'Cinema 35mm',
+    [createFilmLayer('kodak-2383', { halation: 0.3 }, { id: 'p-2383' })],
+    {
+      post: { grainEnabled: true, grainIntensity: 0.16, grainSize: 1.05, vignetteEnabled: true, vignetteIntensity: 0.26 },
+    }
+  ),
+  buildPreset(
+    'pastel-400h',
+    'Airy Pro 400H',
+    'Negativo Pastel',
+    [createFilmLayer('pro-400h', {}, { id: 'p-400h' })],
+    {
+      pre: { exposure: 0.2 },
+      post: { grainEnabled: true, grainIntensity: 0.14, grainSize: 1.0, grainColor: true },
+    }
+  ),
+  buildPreset(
+    'rollei-wood-ir',
+    'Rollei Infrared Wood',
+    'Filme P&B IR',
+    [createFilmLayer('rollei-ir-bw', { halation: 0.25 }, { id: 'p-irbw' })],
+    {
+      post: { bloomEnabled: true, bloomIntensity: 0.32, bloomThreshold: 0.72, grainEnabled: true, grainIntensity: 0.24, grainSize: 1.2 },
+    }
+  ),
+  buildPreset(
+    'lomochrome-dream',
+    'LomoChrome Purple',
+    'Falsa Cor',
+    [createFilmLayer('lomochrome-purple', {}, { id: 'p-lpurp' })],
+    {
+      post: { grainEnabled: true, grainIntensity: 0.22, grainSize: 1.2, grainColor: true, vignetteEnabled: true, vignetteIntensity: 0.24 },
+    }
+  ),
+  buildPreset(
+    'se7en-bleach',
+    'Bleach Bypass ENR',
+    'Lab Cinema',
+    [createFilmLayer('bleach-bypass', {}, { id: 'p-bleach' })],
+    {
+      post: { grainEnabled: true, grainIntensity: 0.28, grainSize: 1.35, vignetteEnabled: true, vignetteIntensity: 0.38 },
+    }
+  ),
 ];

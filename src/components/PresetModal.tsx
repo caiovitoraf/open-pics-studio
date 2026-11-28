@@ -8,10 +8,9 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import QRCode from 'qrcode';
 import { useEffect, useRef, useState } from 'react';
 import { BUILTIN_PRESETS } from '../effects/presets';
-import { triggerBlobDownload } from '../engine/ExportPipeline';
+import { triggerBlobDownload } from '../engine/downloadHelper';
 import { buildRecipeShareUrl } from '../store/recipeCodec';
 import { useEditorStore } from '../store/useEditorStore';
 import { StudioDialog } from './StudioDialog';
@@ -21,6 +20,12 @@ interface PresetModalProps {
 }
 
 export function PresetModal({ onToast }: PresetModalProps) {
+  const open = useEditorStore((s) => s.presetModalOpen);
+  if (!open) return null;
+  return <PresetModalInner onToast={onToast} />;
+}
+
+function PresetModalInner({ onToast }: PresetModalProps) {
   const open = useEditorStore((s) => s.presetModalOpen);
   const setOpen = useEditorStore((s) => s.setPresetModalOpen);
   const recipe = useEditorStore((s) => s.recipe);
@@ -50,13 +55,17 @@ export function PresetModal({ onToast }: PresetModalProps) {
     if (!open || !showQr) return;
     let cancelled = false;
     setQrError(false);
+    setQrDataUrl(null);
     const shareUrl = buildRecipeShareUrl(recipe);
-    QRCode.toDataURL(shareUrl, {
-      width: 240,
-      margin: 2,
-      errorCorrectionLevel: 'M',
-      color: { dark: '#000000', light: '#ffffff' },
-    })
+    import('qrcode')
+      .then(({ default: QRCode }) =>
+        QRCode.toDataURL(shareUrl, {
+          width: 280,
+          margin: 2,
+          errorCorrectionLevel: 'L',
+          color: { dark: '#000000', light: '#ffffff' },
+        })
+      )
       .then((url) => {
         if (!cancelled) setQrDataUrl(url);
       })
@@ -71,12 +80,17 @@ export function PresetModal({ onToast }: PresetModalProps) {
     };
   }, [open, showQr, recipe]);
 
+  const handleClose = () => {
+    setShowQr(false);
+    setOpen(false);
+  };
+
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
     if (!nameInput.trim()) return;
     saveCustomPreset(nameInput.trim());
     setNameInput('');
-    onToast('Receita salva nos seus presets!');
+    onToast('Receita salva nos seus presets.');
   };
 
   const handleCopyShareLink = async () => {
@@ -86,8 +100,8 @@ export function PresetModal({ onToast }: PresetModalProps) {
       setCopied(true);
       onToast(
         hasLocalLut
-          ? 'Link copiado! (Arquivos .cube locais não são incluídos no link.)'
-          : 'Link da receita copiado! Abra no celular ou PC para sincronizar.'
+          ? 'Link copiado. (Arquivos .cube locais não são incluídos no link.)'
+          : 'Link da receita copiado. Abra no celular ou PC para sincronizar.'
       );
       if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
       copiedTimerRef.current = window.setTimeout(() => setCopied(false), 2000);
@@ -97,10 +111,10 @@ export function PresetModal({ onToast }: PresetModalProps) {
   };
 
   const handleExportJson = () => {
-    const payload = customPresets.length > 0 ? customPresets : BUILTIN_PRESETS;
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    if (customPresets.length === 0) return;
+    const blob = new Blob([JSON.stringify(customPresets, null, 2)], { type: 'application/json' });
     triggerBlobDownload(blob, 'openpics-presets.json');
-    onToast('Presets exportados em JSON.');
+    onToast(`${customPresets.length} preset(s) exportado(s) em JSON.`);
   };
 
   const handleImportJson = async (file: File | undefined) => {
@@ -108,7 +122,7 @@ export function PresetModal({ onToast }: PresetModalProps) {
     try {
       const text = await file.text();
       const count = importPresetsJson(text);
-      onToast(count > 0 ? `${count} preset(s) importado(s)!` : 'Nenhum preset válido encontrado.');
+      onToast(count > 0 ? `${count} preset(s) importado(s).` : 'Nenhum preset válido encontrado.');
     } catch {
       onToast('Arquivo JSON inválido.');
     }
@@ -117,37 +131,39 @@ export function PresetModal({ onToast }: PresetModalProps) {
   return (
     <StudioDialog
       open={open}
-      onClose={() => setOpen(false)}
+      onClose={handleClose}
       title="Presets & Sincronização"
       subtitle="Salve suas receitas ou sincronize PC ↔ Celular via QR Code sem servidor."
     >
-      <div className="space-y-5">
+      <div className="space-y-4">
         {/* Save Current Recipe */}
-        <form onSubmit={handleSave} className="flex gap-2">
+        <form onSubmit={handleSave} className="flex gap-1.5">
           <input
             type="text"
             aria-label="Nome da receita para salvar como preset"
             value={nameInput}
             onChange={(e) => setNameInput(e.target.value)}
             placeholder="Nome da receita (ex: Noite 800T)"
-            className="flex-1 rounded-xl border border-white/10 bg-[#18181f] px-3 py-2 text-xs text-white placeholder:text-zinc-500 outline-none focus:border-amber-400/60"
+            className="min-h-[44px] flex-1 rounded-[2px] border border-[var(--border-strong)] bg-[var(--surface-0)] px-3 text-xs text-[var(--ink-1)] placeholder:text-[var(--ink-3)] lg:min-h-[40px]"
           />
           <button
             type="submit"
             disabled={!nameInput.trim()}
-            className="flex items-center gap-1.5 rounded-xl bg-amber-500 px-3.5 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-amber-400 disabled:opacity-40"
+            className="font-mono-num flex min-h-[44px] items-center gap-1.5 rounded-[2px] bg-[var(--accent)] px-3.5 text-[11px] font-bold tracking-wider text-[var(--accent-ink)] uppercase transition hover:brightness-110 disabled:opacity-40 lg:min-h-[40px]"
           >
-            <BookmarkPlus className="h-3.5 w-3.5" />
-            <span>Salvar</span>
+            <BookmarkPlus className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>SALVAR</span>
           </button>
         </form>
 
-        {/* PC <-> Mobile Sync Card */}
-        <div className="rounded-xl border border-white/10 bg-white/[0.025] p-3.5">
+        {/* PC <-> Mobile Sync Block */}
+        <div className="border border-[var(--border-strong)] bg-[var(--surface-0)] p-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <div className="text-xs font-semibold text-white">Sync Instantâneo (PC ↔ Celular)</div>
-              <div className="text-[11px] text-zinc-400">
+              <div className="text-xs font-semibold text-[var(--ink-1)]">
+                Sincronização Instantânea (PC ↔ Celular)
+              </div>
+              <div className="text-[11px] text-[var(--ink-2)]">
                 QR compacto só com os parâmetros — sua foto nunca sai do aparelho.
               </div>
             </div>
@@ -155,46 +171,61 @@ export function PresetModal({ onToast }: PresetModalProps) {
               <button
                 type="button"
                 onClick={handleCopyShareLink}
-                className="flex items-center gap-1 rounded-lg border border-white/15 bg-white/5 px-2.5 py-1.5 text-[11px] font-medium text-zinc-200 hover:bg-white/10"
+                className="font-mono-num flex h-10 items-center gap-1 rounded-[2px] border border-[var(--border-strong)] bg-[var(--surface-1)] px-3 text-[10px] font-semibold text-[var(--ink-1)] uppercase hover:border-[var(--ink-2)] lg:h-8 lg:px-2.5"
               >
-                {copied ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
-                <span>{copied ? 'Copiado' : 'Copiar Link'}</span>
+                {copied ? (
+                  <Check className="h-3.5 w-3.5 text-[var(--lut-tone)]" aria-hidden="true" />
+                ) : (
+                  <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                <span>{copied ? 'COPIADO' : 'LINK'}</span>
               </button>
               <button
                 type="button"
+                aria-expanded={showQr}
                 onClick={() => setShowQr((v) => !v)}
-                className={`flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium ${
+                className={`font-mono-num flex h-10 items-center gap-1 rounded-[2px] border px-3 text-[10px] font-semibold uppercase lg:h-8 lg:px-2.5 ${
                   showQr
-                    ? 'border-amber-400 bg-amber-500/15 text-amber-200'
-                    : 'border-white/15 bg-white/5 text-zinc-200 hover:bg-white/10'
+                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                    : 'border-[var(--border-strong)] bg-[var(--surface-1)] text-[var(--ink-1)] hover:border-[var(--ink-2)]'
                 }`}
               >
-                <QrCode className="h-3.5 w-3.5" />
-                <span>QR Code</span>
+                <QrCode className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>QR CODE</span>
               </button>
             </div>
           </div>
 
           {showQr && (
-            <div className="mt-3 flex flex-col items-center gap-2 border-t border-white/10 pt-3">
+            <div className="mt-3 flex flex-col items-center gap-2 border-t border-[var(--border-subtle)] pt-3">
               {qrDataUrl ? (
                 <>
-                  <div className="rounded-xl bg-white p-2 shadow-lg">
+                  <div className="bg-white p-2">
                     <img
                       src={qrDataUrl}
                       alt="QR Code da receita atual"
-                      className="h-44 w-44"
+                      style={{ imageRendering: 'pixelated' }}
+                      className="h-52 w-52"
                     />
                   </div>
-                  <span className="text-[11px] text-zinc-400">
+                  <span className="text-center text-[11px] text-[var(--ink-2)]">
                     Aponte a câmera do celular para abrir esta receita exata.
                   </span>
+                  {hasLocalLut && (
+                    <span className="text-center text-[10.5px] text-[var(--accent)]">
+                      Aviso: arquivos .cube locais não são enviados no QR Code.
+                    </span>
+                  )}
                 </>
               ) : qrError ? (
-                <span className="text-xs text-red-400">
-                  Receita muito grande para QR — use &quot;Copiar Link&quot; ou &quot;JSON&quot;.
+                <span className="text-xs text-[var(--danger-tone)]">
+                  Receita muito grande para QR — use &quot;LINK&quot; ou &quot;JSON&quot;.
                 </span>
-              ) : null}
+              ) : (
+                <span className="font-mono-num py-6 text-[11px] text-[var(--ink-3)]">
+                  Gerando QR Code…
+                </span>
+              )}
             </div>
           )}
         </div>
@@ -202,9 +233,9 @@ export function PresetModal({ onToast }: PresetModalProps) {
         {/* User Custom Presets */}
         <div className="space-y-2">
           <div className="flex items-center justify-between">
-            <h2 className="text-xs font-semibold tracking-wide text-zinc-300 uppercase">
-              Meus Presets ({customPresets.length})
-            </h2>
+            <h3 className="font-mono-num text-[10px] font-semibold tracking-wider text-[var(--ink-3)] uppercase">
+              MEUS PRESETS ({customPresets.length})
+            </h3>
             <div className="flex gap-1.5">
               <input
                 ref={importRef}
@@ -219,52 +250,53 @@ export function PresetModal({ onToast }: PresetModalProps) {
               <button
                 type="button"
                 onClick={() => importRef.current?.click()}
-                className="flex items-center gap-1 rounded-md border border-white/10 px-2 py-1 text-[11px] text-zinc-400 hover:bg-white/5 hover:text-white"
+                className="font-mono-num flex h-9 items-center gap-1 rounded-[2px] border border-[var(--border-strong)] px-2.5 text-[10px] text-[var(--ink-2)] uppercase hover:text-[var(--ink-1)] lg:h-7 lg:px-2"
               >
-                <Upload className="h-3 w-3" />
-                <span>Importar</span>
+                <Upload className="h-3 w-3" aria-hidden="true" />
+                <span>IMPORTAR</span>
               </button>
               <button
                 type="button"
+                disabled={customPresets.length === 0}
                 onClick={handleExportJson}
-                className="flex items-center gap-1 rounded-md border border-white/10 px-2 py-1 text-[11px] text-zinc-400 hover:bg-white/5 hover:text-white"
+                className="font-mono-num flex h-9 items-center gap-1 rounded-[2px] border border-[var(--border-strong)] px-2.5 text-[10px] text-[var(--ink-2)] uppercase hover:text-[var(--ink-1)] disabled:opacity-35 lg:h-7 lg:px-2"
               >
-                <Download className="h-3 w-3" />
+                <Download className="h-3 w-3" aria-hidden="true" />
                 <span>JSON</span>
               </button>
             </div>
           </div>
 
           {customPresets.length === 0 ? (
-            <p className="rounded-xl border border-dashed border-white/10 py-4 text-center text-xs text-zinc-500">
-              Nenhum preset salvo ainda. Crie um ajuste e salve acima!
+            <p className="border border-dashed border-[var(--border-strong)] py-4 text-center text-xs text-[var(--ink-3)]">
+              Nenhum preset salvo ainda. Crie um ajuste e salve acima.
             </p>
           ) : (
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
               {customPresets.map((p) => (
                 <div
                   key={p.id}
-                  className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/[0.03] p-2.5"
+                  className="flex items-center justify-between gap-2 border border-[var(--border-strong)] bg-[var(--surface-0)] p-2.5"
                 >
                   <button
                     type="button"
                     onClick={() => {
                       applyRecipe(p.recipe);
-                      setOpen(false);
+                      handleClose();
                       onToast(`Preset "${p.name}" aplicado.`);
                     }}
                     className="min-w-0 flex-1 text-left"
                   >
-                    <div className="truncate text-xs font-semibold text-white">{p.name}</div>
-                    <div className="text-[10px] text-amber-300/80">{p.tag}</div>
+                    <div className="truncate text-xs font-semibold text-[var(--ink-1)]">{p.name}</div>
+                    <div className="font-mono-num text-[10px] text-[var(--accent)]">{p.tag}</div>
                   </button>
                   <button
                     type="button"
                     onClick={() => deleteCustomPreset(p.id)}
                     aria-label={`Excluir preset ${p.name}`}
-                    className="rounded p-1 text-zinc-500 hover:bg-red-500/15 hover:text-red-400"
+                    className="flex h-10 w-10 items-center justify-center text-[var(--ink-3)] hover:text-[var(--danger-tone)] lg:h-8 lg:w-8"
                   >
-                    <Trash2 className="h-3.5 w-3.5" />
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
                 </div>
               ))}
@@ -274,24 +306,24 @@ export function PresetModal({ onToast }: PresetModalProps) {
 
         {/* Built-in Signature Recipes */}
         <div className="space-y-2">
-          <h2 className="flex items-center gap-1.5 text-xs font-semibold tracking-wide text-zinc-300 uppercase">
-            <Sparkles className="h-3.5 w-3.5 text-amber-400" />
-            <span>Receitas de Fábrica ({BUILTIN_PRESETS.length})</span>
-          </h2>
-          <div className="grid grid-cols-2 gap-2">
+          <h3 className="font-mono-num flex items-center gap-1.5 text-[10px] font-semibold tracking-wider text-[var(--ink-3)] uppercase">
+            <Sparkles className="h-3 w-3 text-[var(--accent)]" aria-hidden="true" />
+            <span>RECEITAS DE FÁBRICA ({BUILTIN_PRESETS.length})</span>
+          </h3>
+          <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
             {BUILTIN_PRESETS.map((p) => (
               <button
                 key={p.id}
                 type="button"
                 onClick={() => {
                   applyRecipe(p.recipe);
-                  setOpen(false);
+                  handleClose();
                   onToast(`Receita "${p.name}" aplicada.`);
                 }}
-                className="rounded-xl border border-white/10 bg-white/[0.02] p-2.5 text-left transition hover:border-amber-400/50 hover:bg-amber-500/[0.06]"
+                className="border border-[var(--border-strong)] bg-[var(--surface-0)] p-2.5 text-left transition hover:border-[var(--accent)] hover:bg-[var(--accent-soft)]"
               >
-                <div className="truncate text-xs font-semibold text-zinc-100">{p.name}</div>
-                <div className="mt-0.5 text-[10px] text-zinc-400">{p.tag}</div>
+                <div className="truncate text-xs font-semibold text-[var(--ink-1)]">{p.name}</div>
+                <div className="font-mono-num mt-0.5 text-[10px] text-[var(--ink-3)]">{p.tag}</div>
               </button>
             ))}
           </div>
@@ -300,3 +332,4 @@ export function PresetModal({ onToast }: PresetModalProps) {
     </StudioDialog>
   );
 }
+export default PresetModal;

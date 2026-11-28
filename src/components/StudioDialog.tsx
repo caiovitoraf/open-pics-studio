@@ -10,11 +10,9 @@ interface StudioDialogProps {
 }
 
 /**
- * Accessible native <dialog> modal adhering to modern-web-guidance (dialog + light-dismiss-a-dialog):
- * - Opens via showModal() for native top-layer, inert background, Esc/back-gesture dismissal
- * - Uses closedby="any" with feature-detected pointer-bounds fallback when closedBy is unsupported
- * - Uses <h1> + aria-labelledby without redundant role="dialog" / aria-modal
- * - Stable event listener registration via ref & lazy body mounting when closed
+ * Accessible flat 1px-hairline native <dialog> modal adhering to modern-web-guidance:
+ * - showModal() top-layer + inert background + Esc/back dismissal
+ * - closedby="any" with feature-detected pointer-bounds fallback
  */
 export function StudioDialog({ open, onClose, title, subtitle, children }: StudioDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -80,23 +78,25 @@ export function StudioDialog({ open, onClose, title, subtitle, children }: Studi
       aria-labelledby={titleId}
       className="studio-dialog"
     >
-      <div className="flex items-start justify-between gap-4 border-b border-white/10 px-5 py-4">
+      <div className="shrink-0 flex items-start justify-between gap-4 border-b border-[var(--border-strong)] bg-[var(--surface-0)] px-4 py-3.5 sm:px-5">
         <div>
-          <h1 id={titleId} className="text-base font-semibold tracking-tight text-white">
+          <h2 id={titleId} className="text-sm font-semibold tracking-tight text-[var(--ink-1)] sm:text-base">
             {title}
-          </h1>
-          {subtitle && <p className="mt-0.5 text-xs text-zinc-400">{subtitle}</p>}
+          </h2>
+          {subtitle && <p className="mt-0.5 text-xs text-[var(--ink-2)]">{subtitle}</p>}
         </div>
         <button
           type="button"
           onClick={() => dialogRef.current?.close()}
           aria-label="Fechar janela"
-          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-white/5 text-zinc-300 transition hover:bg-white/10 hover:text-white"
+          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[2px] border border-[var(--border-strong)] bg-[var(--surface-1)] text-[var(--ink-2)] transition hover:border-[var(--ink-1)] hover:text-[var(--ink-1)] lg:h-9 lg:w-9"
         >
-          <X className="h-4 w-4" />
+          <X className="h-4 w-4" aria-hidden="true" />
         </button>
       </div>
-      <div className="studio-scroll flex-1 overflow-y-auto p-5">{open ? children : null}</div>
+      <div className="studio-scroll min-h-0 flex-initial overflow-y-auto p-4 sm:p-5">
+        {open ? children : null}
+      </div>
     </dialog>
   );
 }

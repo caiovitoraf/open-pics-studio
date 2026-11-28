@@ -14,6 +14,7 @@ coverage/
 
 # Vercel local link metadata
 .vercel/
+.impeccable/
 
 # Environment variables (never commit secrets)
 .env

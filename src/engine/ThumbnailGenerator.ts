@@ -11,17 +11,55 @@ import { WebGLRenderer, type WorkerLayerOutput } from './WebGLRenderer';
 
 export type ThumbnailMap = Record<string, string>;
 
+let cachedThumbMime: 'image/webp' | 'image/jpeg' | null = null;
+function getThumbMime(canvas: HTMLCanvasElement): 'image/webp' | 'image/jpeg' {
+  if (cachedThumbMime) return cachedThumbMime;
+  try {
+    const probe = canvas.toDataURL('image/webp', 0.78);
+    cachedThumbMime = probe.startsWith('data:image/webp') ? 'image/webp' : 'image/jpeg';
+  } catch {
+    cachedThumbMime = 'image/jpeg';
+  }
+  return cachedThumbMime;
+}
+
+/**
+ * Reuses a single offscreen WebGL2 renderer across photo loads so ~32 GLSL shaders
+ * are compiled once per session instead of every time a photo or sample changes.
+ */
 export class ThumbnailGenerator {
   private abortController: AbortController | null = null;
-  private activeRenderer: WebGLRenderer | null = null;
+  private canvas: HTMLCanvasElement | null = null;
+  private renderer: WebGLRenderer | null = null;
 
   cancel(): void {
     this.abortController?.abort();
     this.abortController = null;
-    if (this.activeRenderer) {
-      this.activeRenderer.dispose(true);
-      this.activeRenderer = null;
+  }
+
+  dispose(): void {
+    this.cancel();
+    if (this.renderer) {
+      this.renderer.dispose(true);
+      this.renderer = null;
     }
+    this.canvas = null;
+  }
+
+  private ensureRenderer(tw: number, th: number): WebGLRenderer | null {
+    if (!this.canvas) {
+      this.canvas = document.createElement('canvas');
+    }
+    this.canvas.width = tw;
+    this.canvas.height = th;
+    if (!this.renderer) {
+      try {
+        this.renderer = new WebGLRenderer(this.canvas, true);
+      } catch {
+        return null;
+      }
+    }
+    return this.renderer;
   }
 
   async generateAll(
@@ -32,23 +70,17 @@ export class ThumbnailGenerator {
     const ac = new AbortController();
     this.abortController = ac;
 
-    const canvas = document.createElement('canvas');
     const size = 112;
     const aspect = thumbBitmap.width / Math.max(1, thumbBitmap.height);
     const tw = aspect >= 1 ? size : Math.max(48, Math.round(size * aspect));
     const th = aspect >= 1 ? Math.max(48, Math.round(size / aspect)) : size;
-    canvas.width = tw;
-    canvas.height = th;
 
-    let renderer: WebGLRenderer;
-    try {
-      renderer = new WebGLRenderer(canvas, true);
-      renderer.uploadSourceImage(thumbBitmap);
-      this.activeRenderer = renderer;
-    } catch {
-      return;
-    }
+    const renderer = this.ensureRenderer(tw, th);
+    if (!renderer || !this.canvas) return;
+    const canvas = this.canvas;
+    renderer.uploadSourceImage(thumbBitmap);
 
+    const mime = getThumbMime(canvas);
     const tasks: Array<{ key: string; render: () => void }> = [];
 
     tasks.push({
@@ -62,6 +94,30 @@ export class ThumbnailGenerator {
         });
       },
     });
+
+    // Prioritize featured films first so initial "TODOS" and "FILME 35MM" view fills instantly
+    const prioritizedStocks = [
+      ...FILM_STOCKS.filter((s) => s.id === 'none' || s.featured),
+      ...FILM_STOCKS.filter((s) => s.id !== 'none' && !s.featured),
+    ];
+
+    for (const stock of prioritizedStocks) {
+      tasks.push({
+        key: `film:${stock.id}`,
+        render: () => {
+          const r = createDefaultRecipe();
+          if (stock.id !== 'none') {
+            r.layers = [createFilmLayer(stock.id, {}, { id: `thumb-f-${stock.id}` })];
+          }
+          renderer.render(r, {
+            targetWidth: tw,
+            targetHeight: th,
+            fullWidth: tw,
+            fullHeight: th,
+          });
+        },
+      });
+    }
 
     for (const fx of EFFECTS) {
       tasks.push({
@@ -103,48 +159,23 @@ export class ThumbnailGenerator {
       });
     }
 
-    for (const stock of FILM_STOCKS) {
-      tasks.push({
-        key: `film:${stock.id}`,
-        render: () => {
-          const r = createDefaultRecipe();
-          if (stock.id !== 'none') {
-            r.layers = [createFilmLayer(stock.id, {}, { id: `thumb-f-${stock.id}` })];
-          }
-          renderer.render(r, {
-            targetWidth: tw,
-            targetHeight: th,
-            fullWidth: tw,
-            fullHeight: th,
-          });
-        },
-      });
-    }
-
-    try {
-      const batchSize = 4;
-      for (let i = 0; i < tasks.length; i += batchSize) {
-        if (ac.signal.aborted || this.activeRenderer !== renderer) break;
-        const partial: ThumbnailMap = {};
-        for (let j = i; j < Math.min(tasks.length, i + batchSize); j++) {
-          if (ac.signal.aborted || this.activeRenderer !== renderer) break;
-          const t = tasks[j];
-          try {
-            t.render();
-            partial[t.key] = canvas.toDataURL('image/webp', 0.78);
-          } catch {
-            // Skip single thumbnail failure gracefully
-          }
-        }
-        if (!ac.signal.aborted && this.activeRenderer === renderer) {
-          onBatch(partial);
-          await new Promise((r) => setTimeout(r, 12));
+    const batchSize = 6;
+    for (let i = 0; i < tasks.length; i += batchSize) {
+      if (ac.signal.aborted) break;
+      const partial: ThumbnailMap = {};
+      for (let j = i; j < Math.min(tasks.length, i + batchSize); j++) {
+        if (ac.signal.aborted) break;
+        const t = tasks[j];
+        try {
+          t.render();
+          partial[t.key] = canvas.toDataURL(mime, 0.78);
+        } catch {
+          // Skip single thumbnail failure gracefully
         }
       }
-    } finally {
-      if (this.activeRenderer === renderer) {
-        renderer.dispose(true);
-        this.activeRenderer = null;
+      if (!ac.signal.aborted) {
+        onBatch(partial);
+        await new Promise((r) => setTimeout(r, 8));
       }
     }
   }

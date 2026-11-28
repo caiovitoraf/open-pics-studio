@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { FILM_FAMILIES, FILM_STOCKS, filterFilmStocks } from '../../effects/filmStocks';
 import { BUILTIN_PRESETS } from '../../effects/presets';
-import { DEFAULT_CROP } from '../../effects/registry';
+import { createDefaultRecipe, createFilmLayer, DEFAULT_CROP } from '../../effects/registry';
 import {
   decodeRecipeFromToken,
   encodeRecipeToToken,
@@ -13,7 +14,7 @@ import {
   computeCropGeometry,
   computeResolutionScale,
 } from '../cropMath';
-import { computeExportDimensions } from '../ExportPipeline';
+import { computeExportDimensions, willRecipeUseTiling } from '../ExportPipeline';
 import { parseCubeLut } from '../LutLoader';
 
 describe('OpenPics Studio Core Engine (Code Compliance Verified)', () => {
@@ -164,34 +165,41 @@ describe('OpenPics Studio Core Engine (Code Compliance Verified)', () => {
     expect(withLut.layers[0].lutId).toBe('lut-1');
   });
 
-  it('protects Layer 1 when entering Camadas mode, browsing Layer 2 filters, undoing, or removing soloed film', () => {
+  it('protects Layer 1 across all Camadas workflows (from empty, after inspecting Layer 1, stacking 3+, replacing explicitly, undo, solo)', () => {
     const store = useEditorStore.getState();
     store.resetAll();
-    store.setStudioMode('single');
-    store.selectFilmFromDock('gold-200');
-    const layer1Id = useEditorStore.getState().recipe.layers[0].id;
 
-    // Entering Camadas with 1 layer auto-arms Layer 2 creation so browsing never overwrites Layer 1!
-    useEditorStore.getState().setStudioMode('layers');
+    // Case 1: Starting from empty in Camadas mode -> Layer 1 MUST survive when picking Layer 2!
+    store.setStudioMode('layers');
+    expect(useEditorStore.getState().addLayerArmed).toBe(true);
+    expect(useEditorStore.getState().selectFilmFromDock('gold-200')).toBe('added');
+    const layer1Id = useEditorStore.getState().recipe.layers[0].id;
     expect(useEditorStore.getState().addLayerArmed).toBe(true);
 
-    // Pick first candidate for Layer 2 (even same-kind film OR effect) -> appends Layer 2!
-    useEditorStore.getState().selectFilmFromDock('cinestill-800t');
-    expect(useEditorStore.getState().recipe.layers.length).toBe(2);
-    expect(useEditorStore.getState().recipe.layers[0].id).toBe(layer1Id);
+    // Selecting Layer 1 to adjust sliders must NOT silently disarm stacking!
+    useEditorStore.getState().selectLayer(layer1Id);
+    expect(useEditorStore.getState().addLayerArmed).toBe(true);
 
-    // Browsing other filters replaces ONLY Layer 2 while Layer 1 stays untouched!
-    useEditorStore.getState().selectEffectFromDock('vhs');
-    useEditorStore.getState().selectEffectFromDock('halftone');
-    expect(useEditorStore.getState().recipe.layers.length).toBe(2);
+    // Picking Layer 2 (film) and Layer 3 (effect) stacks cleanly without losing Layer 1 or Layer 2!
+    expect(useEditorStore.getState().selectFilmFromDock('cinestill-800t')).toBe('added');
+    expect(useEditorStore.getState().selectEffectFromDock('vhs')).toBe('added');
+    expect(useEditorStore.getState().recipe.layers.length).toBe(3);
     expect(useEditorStore.getState().recipe.layers[0].id).toBe(layer1Id);
-    expect(useEditorStore.getState().recipe.layers[1].effectId).toBe('halftone');
+    expect(useEditorStore.getState().recipe.layers[1].film?.stock).toBe('cinestill-800t');
+    expect(useEditorStore.getState().recipe.layers[2].effectId).toBe('vhs');
 
-    // Switching to Simples then Undoing MUST restore studioMode: 'layers' (never leave 2 layers in 'single'!)
+    // Explicit "TROCAR #3" mode (addLayerArmed = false) replaces ONLY the selected layer!
+    useEditorStore.getState().setAddLayerArmed(false);
+    expect(useEditorStore.getState().selectEffectFromDock('halftone')).toBe('replaced');
+    expect(useEditorStore.getState().recipe.layers.length).toBe(3);
+    expect(useEditorStore.getState().recipe.layers[0].id).toBe(layer1Id);
+    expect(useEditorStore.getState().recipe.layers[2].effectId).toBe('halftone');
+
+    // Switching to Simples then Undoing MUST restore studioMode: 'layers' (never leave 2+ layers in 'single'!)
     useEditorStore.getState().setStudioMode('single');
     expect(useEditorStore.getState().recipe.layers.length).toBe(1);
     useEditorStore.getState().undo();
-    expect(useEditorStore.getState().recipe.layers.length).toBe(2);
+    expect(useEditorStore.getState().recipe.layers.length).toBe(3);
     expect(useEditorStore.getState().studioMode).toBe('layers');
 
     // Soloing a film layer then clicking stockId='none' must clear soloLayerId cleanly
@@ -218,5 +226,183 @@ describe('OpenPics Studio Core Engine (Code Compliance Verified)', () => {
     const dithered = runErrorDiffusion(input, w, h, toErrorDiffusionParams({ algorithm: 'atkinson' }), 1);
     expect(dithered.length).toBe(input.length);
     expect(dithered[3]).toBe(255);
+  });
+
+  it('validates all 68 film stocks, family filtering, favorites, and URL recipe round-trips', () => {
+    const ids = new Set(FILM_STOCKS.map((s) => s.id));
+    expect(ids.size).toBe(FILM_STOCKS.length);
+    expect(FILM_STOCKS.length).toBeGreaterThanOrEqual(68);
+
+    const validFamilies = new Set(
+      FILM_FAMILIES.map((f) => f.id).filter((id) => id !== 'all' && id !== 'favorites')
+    );
+
+    for (const stock of FILM_STOCKS) {
+      expect(validFamilies.has(stock.family)).toBe(true);
+      expect(stock.colorMatrix).toHaveLength(9);
+      expect(stock.colorMatrix.every(Number.isFinite)).toBe(true);
+      expect(stock.swatch).toHaveLength(3);
+      if (stock.channelGamma) {
+        expect(stock.channelGamma.every((g) => Number.isFinite(g) && g > 0)).toBe(true);
+      }
+      if (stock.monochromeWeights) {
+        expect(stock.monochromeWeights.every(Number.isFinite)).toBe(true);
+      }
+    }
+
+    // Family filtering & favorites
+    const bwStocks = filterFilmStocks('bw', [], false);
+    expect(bwStocks.length).toBeGreaterThanOrEqual(10);
+    expect(bwStocks.every((s) => s.family === 'bw')).toBe(true);
+
+    const store = useEditorStore.getState();
+    store.toggleFavoriteFilm('fuji-classic-neg');
+    store.toggleFavoriteFilm('kodak-2383');
+    store.toggleFavoriteFilm('none'); // ignored
+    const favs = useEditorStore.getState().favoriteFilms;
+    expect(favs).toContain('fuji-classic-neg');
+    expect(favs).toContain('kodak-2383');
+    expect(favs).not.toContain('none');
+    expect(filterFilmStocks('favorites', favs, false).map((s) => s.id)).toEqual(
+      expect.arrayContaining(['fuji-classic-neg', 'kodak-2383'])
+    );
+
+    // Compact URL token round-trip with newly added emulsions
+    const recipe = {
+      ...createDefaultRecipe(),
+      layers: [
+        createFilmLayer('fuji-classic-neg'),
+        createFilmLayer('rollei-ir-bw', { contrast: 0.5 }),
+      ],
+    };
+    const token = encodeRecipeToToken(recipe);
+    const decoded = decodeRecipeFromToken(token);
+    expect(decoded?.layers).toHaveLength(2);
+    expect(decoded?.layers[0].film?.stock).toBe('fuji-classic-neg');
+    expect(decoded?.layers[1].film?.stock).toBe('rollei-ir-bw');
+    expect(decoded?.layers[1].film?.contrast).toBeCloseTo(0.5, 5);
+  });
+
+  it('hardens recipeCodec against invalid enums, extreme loop params, stock bypass, and duplicate layer IDs', () => {
+    const hostile = normalizeRecipe({
+      version: 2,
+      layers: [
+        { id: 'dup', kind: 'film', film: { stock: 'gold-200', contrast: 99, fade: -5 } },
+        {
+          id: 'dup',
+          kind: 'effect',
+          effectId: 'kuwahara',
+          effectParams: { radius: 500, sharpness: -99 },
+        },
+      ],
+      pre: { gamma: -10, exposure: 50 },
+      crop: { aspect: 'invalid-aspect', quarterTurns: 1.7, rotation: 999 },
+    });
+
+    expect(hostile.layers).toHaveLength(2);
+    expect(hostile.layers[0].id).not.toBe(hostile.layers[1].id);
+    expect(hostile.layers[0].film?.contrast).toBeLessThanOrEqual(0.85);
+    expect(hostile.layers[0].film?.fade).toBeGreaterThanOrEqual(0);
+    expect(hostile.layers[1].effectParams?.radius).toBe(6);
+    expect(hostile.pre.gamma).toBeGreaterThanOrEqual(0.36);
+    expect(hostile.crop.aspect).toBe('original');
+    expect(Number.isInteger(hostile.crop.quarterTurns)).toBe(true);
+
+    // Crafted compact token attempting fp.stock bypass must preserve validated cl.s
+    const craftedJson = JSON.stringify({
+      v: 2,
+      l: [{ k: 'f', s: 'gold-200', fp: { stock: 'none', contrast: 99 } }],
+    });
+    const craftedToken = btoa(craftedJson).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    const decoded = decodeRecipeFromToken(craftedToken);
+    expect(decoded?.layers[0].film?.stock).toBe('gold-200');
+    expect(decoded?.layers[0].film?.contrast).toBeLessThanOrEqual(0.85);
+  });
+
+  it('parses .cube DOMAIN_MIN/MAX as input domain, handles inline comments, and rejects 1D+3D LUTs', () => {
+    const cubeWithDomain = [
+      'title "Cinema Legal" # trailing comment',
+      'domain_min 0.0625 0.0625 0.0625',
+      'domain_max 0.918 0.918 0.918',
+      'lut_3d_size 2 # small test cube',
+      '0.0 0.0 0.0 # black',
+      '1.0 0.0 0.0',
+      '0.0 1.0 0.0',
+      '1.0 1.0 0.0',
+      '0.0 0.0 1.0',
+      '1.0 0.0 1.0',
+      '0.0 1.0 1.0',
+      '1.0 1.0 1.0',
+    ].join('\n');
+
+    const lut = parseCubeLut(cubeWithDomain, 'legal.cube');
+    expect(lut.name).toBe('Cinema Legal');
+    expect(lut.domainMin).toEqual([0.0625, 0.0625, 0.0625]);
+    expect(lut.domainMax).toEqual([0.918, 0.918, 0.918]);
+    // Output triplet (0,0,0) stays 0 and (1,1,1) stays 255 (not re-scaled by input domain)
+    expect(lut.data[0]).toBe(0);
+    expect(lut.data[lut.data.length - 2]).toBe(255);
+
+    const combined1d3d = ['LUT_1D_SIZE 2', 'LUT_3D_SIZE 2', '0 0 0', '1 1 1'].join('\n');
+    expect(() => parseCubeLut(combined1d3d, 'combo.cube')).toThrow(/1D/i);
+  });
+
+  it('keeps mono duotone CPU dithering luminance-accurate and disables tiling for vhs/glass/voronoi', () => {
+    const w = 16;
+    const h = 16;
+    const redBright = new Uint8ClampedArray(w * h * 4);
+    for (let i = 0; i < w * h; i++) {
+      redBright[i * 4] = 255;
+      redBright[i * 4 + 1] = 210;
+      redBright[i * 4 + 2] = 190;
+      redBright[i * 4 + 3] = 255;
+    }
+    // Bright warm image with green fgColor on dark bgColor must map mostly to fgColor (not collapse to bg!)
+    const out = runErrorDiffusion(
+      redBright,
+      w,
+      h,
+      toErrorDiffusionParams({
+        algorithm: 'floyd',
+        colorMode: 'mono',
+        scale: 1,
+        fgColor: '#39ff88',
+        bgColor: '#0d0d12',
+      }),
+      1
+    );
+    let fgPixels = 0;
+    for (let i = 0; i < w * h; i++) {
+      if (out[i * 4 + 1] > 200) fgPixels++;
+    }
+    expect(fgPixels).toBeGreaterThan(w * h * 0.7);
+
+    // Export tiling must be disabled for vhs, glass-refraction, and voronoi to prevent seams
+    const vhsRecipe = {
+      ...createDefaultRecipe(),
+      layers: [
+        {
+          id: 'l-vhs',
+          kind: 'effect' as const,
+          enabled: true,
+          opacity: 1,
+          blendMode: 'normal' as const,
+          mask: {
+            mode: 'none' as const,
+            invert: false,
+            centerX: 0.5,
+            centerY: 0.5,
+            radius: 0.45,
+            angle: 0,
+            feather: 0.25,
+            lumaMin: 0.5,
+            lumaMax: 1,
+          },
+          effectId: 'vhs' as const,
+          effectParams: {},
+        },
+      ],
+    };
+    expect(willRecipeUseTiling(6000, 4000, vhsRecipe, 3072)).toBe(false);
   });
 });

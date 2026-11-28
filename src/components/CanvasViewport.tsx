@@ -78,10 +78,24 @@ export function CanvasViewport({
 
   const selectedLayer = getSelectedLayer(layers, selectedLayerId);
   const stageRef = useRef<HTMLDivElement>(null);
+  const [stageSize, setStageSize] = useState({ width: 0, height: 0 });
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [isInteracting, setIsInteracting] = useState(false);
   const [isDragOver, setIsDragOver] = useState(false);
+
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    const measure = () => {
+      const rect = el.getBoundingClientRect();
+      setStageSize({ width: rect.width, height: rect.height });
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   const pointers = useRef(new Map<number, { x: number; y: number }>());
   const pinchStartDist = useRef<number | null>(null);
@@ -91,6 +105,7 @@ export function CanvasViewport({
   const draggingSplit = useRef(false);
   const draggingMask = useRef(false);
   const maskCommittedThisDrag = useRef(false);
+  const maskKeyCommitted = useRef(false);
 
   const resetView = () => {
     setZoom(1);
@@ -113,7 +128,6 @@ export function CanvasViewport({
     return () => el.removeEventListener('wheel', onWheel);
   }, []);
 
-  // Keyboard shortcuts (ignored while any native <dialog> is open or form control is focused)
   useEffect(() => {
     const isInteractiveTarget = (t: EventTarget | null) => {
       const el = t as HTMLElement | null;
@@ -126,10 +140,11 @@ export function CanvasViewport({
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (isModalOpen() || isInteractiveTarget(e.target)) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.code === 'Space' && !e.repeat) {
         e.preventDefault();
         setComparingHold(true);
-      } else if (e.key.toLowerCase() === 'h' && !e.ctrlKey && !e.metaKey) {
+      } else if (e.key.toLowerCase() === 'h') {
         toggleHistogram();
       } else if (e.key === '\\') {
         toggleSplitCompare();
@@ -205,6 +220,21 @@ export function CanvasViewport({
   };
 
   const outDims = imageMeta ? computeCropGeometry(imageMeta.width, imageMeta.height, crop) : null;
+  const fittedFrame = (() => {
+    if (!outDims || stageSize.width <= 32 || stageSize.height <= 32) return null;
+    const pad = stageSize.width < 640 ? 20 : 32;
+    const availW = Math.max(64, stageSize.width - pad);
+    const availH = Math.max(64, stageSize.height - pad);
+    const ratio = outDims.outWidth / Math.max(1, outDims.outHeight);
+    let w = availW;
+    let h = w / ratio;
+    if (h > availH) {
+      h = availH;
+      w = h * ratio;
+    }
+    return { width: Math.floor(w), height: Math.floor(h) };
+  })();
+
   const activeLayers = soloLayerId
     ? layers.filter((l) => l.id === soloLayerId)
     : layers.filter((l) => l.enabled);
@@ -217,402 +247,452 @@ export function CanvasViewport({
   const showCropOverlay = activeTab === 'crop';
 
   return (
-    <div
-      ref={stageRef}
-      onPointerDown={handlePointerDown}
-      onPointerMove={handlePointerMove}
-      onPointerUp={handlePointerUp}
-      onPointerCancel={handlePointerUp}
-      onDragOver={(e) => {
-        e.preventDefault();
-        setIsDragOver(true);
-      }}
-      onDragLeave={() => setIsDragOver(false)}
-      onDrop={(e) => {
-        e.preventDefault();
-        setIsDragOver(false);
-        const file = e.dataTransfer.files?.[0];
-        if (file && file.type.startsWith('image/')) onFileDrop(file);
-      }}
-      className="relative flex flex-1 touch-none select-none items-center justify-center overflow-hidden bg-[radial-gradient(circle_at_50%_40%,#171720_0%,#0a0a0d_72%)] p-3 sm:p-5"
-    >
-      {isDragOver && (
-        <div className="pointer-events-none absolute inset-3 z-30 flex items-center justify-center rounded-2xl border-2 border-dashed border-amber-400/80 bg-amber-500/10 backdrop-blur-xs">
-          <span className="rounded-full bg-[#0a0a0d]/90 px-4 py-2 text-sm font-medium text-amber-200">
-            Solte a foto para abrir em resolução original
-          </span>
-        </div>
-      )}
-
-      {/* Top-Left Status Pill */}
-      <div className="pointer-events-none absolute top-3 left-3 z-20 flex max-w-[58%] flex-wrap items-center gap-1.5">
-        <div className="flex items-center gap-1.5 rounded-full border border-white/10 bg-[#0d0d12]/85 px-2.5 py-1 text-[11px] text-zinc-300 backdrop-blur-md">
-          <span className={`h-1.5 w-1.5 rounded-full ${activeLayers.length > 0 ? 'bg-amber-400' : 'bg-zinc-500'}`} />
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--surface-0)]">
+      {/* ─── DEDICATED HAIRLINE TELEMETRY BAR (sits ABOVE photo, never covers pixels) ─── */}
+      <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--surface-0)] px-2 sm:px-3 lg:h-9">
+        <div className="flex min-w-0 items-center gap-2">
+          <span
+            aria-hidden="true"
+            className={`h-2 w-2 shrink-0 ${
+              activeLayers.length > 0 ? 'bg-[var(--accent)]' : 'bg-[var(--border-strong)]'
+            }`}
+          />
           {studioMode === 'layers' && (
-            <span className="flex items-center gap-0.5 text-[10px] font-semibold text-sky-300">
-              <Layers className="h-3 w-3" />
+            <span className="font-mono-num flex shrink-0 items-center gap-0.5 text-[10px] font-semibold text-[var(--film-tone)]">
+              <Layers className="h-3 w-3" aria-hidden="true" />
               {activeLayers.length}
             </span>
           )}
-          <span className="truncate">
+          <span className="font-mono-num truncate text-[10px] font-medium tracking-wide text-[var(--ink-2)] uppercase">
             {activeLayers.length === 0
-              ? 'RAW Limpo'
+              ? 'RAW LIMPO'
               : activeLayers.map((l) => getLayerDisplayName(l)).join(' → ')}
           </span>
           {soloLayerId && (
-            <span className="rounded bg-amber-500/25 px-1 text-[9px] font-bold text-amber-300">SOLO</span>
+            <span className="font-mono-num shrink-0 bg-[var(--accent)] px-1 text-[9px] font-bold text-[var(--accent-ink)]">
+              SOLO
+            </span>
+          )}
+          {outDims && (
+            <span className="font-mono-num hidden shrink-0 text-[10px] text-[var(--ink-3)] md:inline">
+              · {outDims.outWidth}×{outDims.outHeight} · {supportsFloatFbo ? 'GL2 16F' : 'GL2'}
+            </span>
+          )}
+          {isWorkerBusy && (
+            <span className="font-mono-num flex shrink-0 items-center gap-1 text-[10px] text-[var(--accent)]">
+              <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+              <span className="hidden sm:inline">CPU</span>
+            </span>
           )}
         </div>
 
-        {outDims && (
-          <div className="font-mono-num hidden items-center gap-1.5 rounded-full border border-white/10 bg-[#0d0d12]/80 px-2.5 py-1 text-[10px] text-zinc-400 backdrop-blur-md sm:flex">
-            <span>
-              {outDims.outWidth}×{outDims.outHeight}
-            </span>
-            <span className="text-zinc-600">·</span>
-            <span>{supportsFloatFbo ? 'GL2 16F' : 'GL2'}</span>
-          </div>
-        )}
-
-        {isWorkerBusy && (
-          <div className="flex items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/15 px-2.5 py-1 text-[11px] text-amber-200 backdrop-blur-md">
-            <Loader2 className="h-3 w-3 animate-spin" />
-            <span>Processando…</span>
-          </div>
-        )}
-      </div>
-
-      {/* Top-Right Utility Controls */}
-      <div
-        onPointerDown={(e) => e.stopPropagation()}
-        className="absolute top-3 right-3 z-20 flex items-center gap-1.5"
-      >
-        <button
-          type="button"
-          onPointerDown={() => setComparingHold(true)}
-          onPointerUp={() => setComparingHold(false)}
-          onPointerCancel={() => setComparingHold(false)}
-          onPointerLeave={() => setComparingHold(false)}
-          onKeyDown={(e) => {
-            if (e.code === 'Space' || e.key === 'Enter') {
-              e.preventDefault();
-              setComparingHold(true);
-            }
-          }}
-          onKeyUp={(e) => {
-            if (e.code === 'Space' || e.key === 'Enter') setComparingHold(false);
-          }}
-          onBlur={() => setComparingHold(false)}
-          title="Segurar para ver foto original intacta (Espaço)"
-          aria-label="Segurar para comparar com original"
-          aria-pressed={isComparingHold}
-          className={`flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium backdrop-blur-md transition sm:h-8 ${
-            isComparingHold
-              ? 'border-amber-400 bg-amber-500/25 text-amber-200'
-              : 'border-white/10 bg-[#0d0d12]/85 text-zinc-300 hover:bg-white/10 hover:text-white'
-          }`}
-        >
-          <Eye className="h-3.5 w-3.5" />
-          <span className="hidden sm:inline">Original</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={toggleSplitCompare}
-          title="Comparação cortina Antes/Depois (\)"
-          aria-label="Alternar comparação antes e depois"
-          aria-pressed={splitCompareEnabled}
-          className={`flex h-9 w-9 items-center justify-center rounded-lg border backdrop-blur-md transition sm:h-8 sm:w-8 ${
-            splitCompareEnabled
-              ? 'border-amber-400 bg-amber-500/25 text-amber-200'
-              : 'border-white/10 bg-[#0d0d12]/85 text-zinc-300 hover:bg-white/10 hover:text-white'
-          }`}
-        >
-          {splitAxis === 0 ? (
-            <SplitSquareHorizontal className="h-3.5 w-3.5" />
-          ) : (
-            <SplitSquareVertical className="h-3.5 w-3.5" />
+        {/* Viewfinder Utility Controls (never overlap photo!) */}
+        <div className="flex shrink-0 items-center gap-1">
+          {Math.abs(zoom - 1) > 0.02 && (
+            <button
+              type="button"
+              onClick={resetView}
+              aria-label="Resetar zoom para 100%"
+              className="font-mono-num flex h-9 items-center gap-1 rounded-[2px] border border-[var(--accent-border)] bg-[var(--accent-soft)] px-2 text-[10px] font-semibold text-[var(--accent)] lg:hidden"
+            >
+              <span>{Math.round(zoom * 100)}%</span>
+              <Maximize2 className="h-3 w-3" aria-hidden="true" />
+            </button>
           )}
-        </button>
 
-        {splitCompareEnabled && (
           <button
             type="button"
-            onClick={toggleSplitAxis}
-            title="Alternar cortina Vertical / Horizontal"
-            aria-label="Alternar direção da cortina de comparação"
-            aria-pressed={splitAxis === 1}
-            className="flex h-9 items-center justify-center rounded-lg border border-amber-400/40 bg-amber-500/15 px-2 text-[10px] font-semibold text-amber-200 backdrop-blur-md sm:h-8"
-          >
-            {splitAxis === 0 ? 'V' : 'H'}
-          </button>
-        )}
-
-        <button
-          type="button"
-          onClick={toggleHistogram}
-          title="Histograma RGB (H)"
-          aria-label="Alternar histograma RGB"
-          aria-pressed={showHistogram}
-          className={`flex h-9 w-9 items-center justify-center rounded-lg border backdrop-blur-md transition sm:h-8 sm:w-8 ${
-            showHistogram
-              ? 'border-amber-400 bg-amber-500/25 text-amber-200'
-              : 'border-white/10 bg-[#0d0d12]/85 text-zinc-300 hover:bg-white/10 hover:text-white'
-          }`}
-        >
-          <BarChart3 className="h-3.5 w-3.5" />
-        </button>
-      </div>
-
-      {/* Live WebGL2 Canvas + Interactive Overlays */}
-      <div
-        className="relative flex max-h-full max-w-full items-center justify-center will-change-transform"
-        style={{
-          transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
-          transition: isInteracting ? 'none' : 'transform 120ms ease-out',
-        }}
-      >
-        <canvas
-          ref={canvasRef}
-          className="block max-h-[calc(100dvh-268px)] max-w-full rounded-lg object-contain shadow-[0_18px_60px_rgba(0,0,0,0.7)] ring-1 ring-white/10 lg:max-h-[calc(100dvh-215px)]"
-        />
-
-        {showCropOverlay && (
-          <div className="pointer-events-none absolute inset-0 rounded-lg ring-1 ring-amber-400/60">
-            <div className="absolute inset-y-0 left-1/3 w-px bg-white/30" />
-            <div className="absolute inset-y-0 left-2/3 w-px bg-white/30" />
-            <div className="absolute inset-x-0 top-1/3 h-px bg-white/30" />
-            <div className="absolute inset-x-0 top-2/3 h-px bg-white/30" />
-          </div>
-        )}
-
-        {/* Keyboard & pointer accessible Spatial Mask center handle */}
-        {showMaskHandle && selectedLayer && (
-          <div
-            role="slider"
-            tabIndex={0}
-            aria-label="Centro da máscara espacial"
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={Math.round(selectedLayer.mask.centerX * 100)}
+            onPointerDown={() => setComparingHold(true)}
+            onPointerUp={() => setComparingHold(false)}
+            onPointerCancel={() => setComparingHold(false)}
+            onPointerLeave={() => setComparingHold(false)}
             onKeyDown={(e) => {
-              const step = 0.03;
-              if (e.key === 'ArrowLeft') {
+              if (e.code === 'Space' || e.key === 'Enter') {
                 e.preventDefault();
-                commitSnapshot();
-                updateLayerMask(selectedLayer.id, {
-                  centerX: Math.max(0, Number((selectedLayer.mask.centerX - step).toFixed(2))),
-                });
-              } else if (e.key === 'ArrowRight') {
-                e.preventDefault();
-                commitSnapshot();
-                updateLayerMask(selectedLayer.id, {
-                  centerX: Math.min(1, Number((selectedLayer.mask.centerX + step).toFixed(2))),
-                });
-              } else if (e.key === 'ArrowUp') {
-                e.preventDefault();
-                commitSnapshot();
-                updateLayerMask(selectedLayer.id, {
-                  centerY: Math.min(1, Number((selectedLayer.mask.centerY + step).toFixed(2))),
-                });
-              } else if (e.key === 'ArrowDown') {
-                e.preventDefault();
-                commitSnapshot();
-                updateLayerMask(selectedLayer.id, {
-                  centerY: Math.max(0, Number((selectedLayer.mask.centerY - step).toFixed(2))),
-                });
+                setComparingHold(true);
               }
             }}
-            onPointerDown={(e) => {
-              e.stopPropagation();
-              draggingMask.current = true;
-              maskCommittedThisDrag.current = false;
-              (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
+            onKeyUp={(e) => {
+              if (e.code === 'Space' || e.key === 'Enter') setComparingHold(false);
             }}
-            onPointerMove={(e) => {
-              if (!draggingMask.current || !canvasRef.current) return;
-              e.stopPropagation();
-              if (!maskCommittedThisDrag.current) {
-                maskCommittedThisDrag.current = true;
-                commitSnapshot();
-              }
-              const rect = canvasRef.current.getBoundingClientRect();
-              const cx = Math.min(1, Math.max(0, (e.clientX - rect.left) / Math.max(1, rect.width)));
-              const cy = Math.min(1, Math.max(0, 1 - (e.clientY - rect.top) / Math.max(1, rect.height)));
-              updateLayerMask(selectedLayer.id, {
-                centerX: Number(cx.toFixed(2)),
-                centerY: Number(cy.toFixed(2)),
-              });
-            }}
-            onPointerUp={(e) => {
-              e.stopPropagation();
-              draggingMask.current = false;
-              maskCommittedThisDrag.current = false;
-            }}
-            onPointerCancel={() => {
-              draggingMask.current = false;
-              maskCommittedThisDrag.current = false;
-            }}
-            style={{
-              left: `${selectedLayer.mask.centerX * 100}%`,
-              top: `${(1 - selectedLayer.mask.centerY) * 100}%`,
-            }}
-            title="Arraste ou use as setas para mover o centro da máscara"
-            className="absolute z-20 -mt-4 -ml-4 flex h-8 w-8 cursor-move items-center justify-center rounded-full border-2 border-amber-400 bg-amber-500/30 shadow-[0_0_16px_rgba(245,158,11,0.7)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+            onBlur={() => setComparingHold(false)}
+            title="Segurar para ver foto original intacta (Espaço)"
+            aria-label="Segurar para comparar com original"
+            aria-pressed={isComparingHold}
+            className={`font-mono-num flex h-9 items-center gap-1 rounded-[2px] border px-2.5 text-[10px] font-semibold tracking-wider uppercase transition lg:h-7 lg:px-2 ${
+              isComparingHold
+                ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-ink)]'
+                : 'border-[var(--border-strong)] bg-[var(--surface-1)] text-[var(--ink-2)] hover:text-[var(--ink-1)]'
+            }`}
           >
-            <div className="h-2 w-2 rounded-full bg-white" />
-          </div>
-        )}
+            <Eye className="h-3.5 w-3.5 lg:h-3 lg:w-3" aria-hidden="true" />
+            <span>ORIG</span>
+          </button>
 
-        {/* Accessible Split-Screen Divider Handle */}
-        {splitCompareEnabled && !isComparingHold && (
-          <>
-            <span className="pointer-events-none absolute top-3 left-3 z-10 rounded bg-black/70 px-2 py-0.5 text-[10px] font-semibold tracking-wider text-zinc-200 uppercase backdrop-blur-xs">
-              Antes
-            </span>
-            <span className="pointer-events-none absolute right-3 bottom-3 z-10 rounded bg-amber-500/85 px-2 py-0.5 text-[10px] font-semibold tracking-wider text-zinc-950 uppercase backdrop-blur-xs">
-              Depois
-            </span>
-            <div
-              role="slider"
-              tabIndex={0}
-              aria-label="Divisor de comparação Antes e Depois"
-              aria-valuemin={2}
-              aria-valuemax={98}
-              aria-valuenow={Math.round(splitComparePos * 100)}
-              onKeyDown={(e) => {
-                if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
-                  e.preventDefault();
-                  setSplitComparePos(splitComparePos - 0.04);
-                } else if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
-                  e.preventDefault();
-                  setSplitComparePos(splitComparePos + 0.04);
-                }
-              }}
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                draggingSplit.current = true;
-                (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
-              }}
-              onPointerMove={(e) => {
-                if (!draggingSplit.current || !canvasRef.current) return;
-                e.stopPropagation();
-                const rect = canvasRef.current.getBoundingClientRect();
-                const rel =
-                  splitAxis === 0
-                    ? (e.clientX - rect.left) / Math.max(1, rect.width)
-                    : (e.clientY - rect.top) / Math.max(1, rect.height);
-                setSplitComparePos(rel);
-              }}
-              onPointerUp={(e) => {
-                e.stopPropagation();
-                draggingSplit.current = false;
-              }}
-              onPointerCancel={() => {
-                draggingSplit.current = false;
-              }}
-              style={
-                splitAxis === 0
-                  ? { left: `${splitComparePos * 100}%` }
-                  : { top: `${splitComparePos * 100}%` }
-              }
-              className={
-                splitAxis === 0
-                  ? 'absolute inset-y-0 z-20 -ml-4 flex w-8 cursor-ew-resize items-center justify-center focus-visible:outline-none'
-                  : 'absolute inset-x-0 z-20 -mt-4 flex h-8 cursor-ns-resize items-center justify-center focus-visible:outline-none'
-              }
+          <button
+            type="button"
+            onClick={toggleSplitCompare}
+            title="Comparação cortina Antes/Depois (\)"
+            aria-label="Alternar comparação antes e depois"
+            aria-pressed={splitCompareEnabled}
+            className={`flex h-9 w-9 items-center justify-center rounded-[2px] border transition lg:h-7 lg:w-7 ${
+              splitCompareEnabled
+                ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                : 'border-[var(--border-strong)] bg-[var(--surface-1)] text-[var(--ink-2)] hover:text-[var(--ink-1)]'
+            }`}
+          >
+            {splitAxis === 0 ? (
+              <SplitSquareHorizontal className="h-4 w-4 lg:h-3.5 lg:w-3.5" aria-hidden="true" />
+            ) : (
+              <SplitSquareVertical className="h-4 w-4 lg:h-3.5 lg:w-3.5" aria-hidden="true" />
+            )}
+          </button>
+
+          {splitCompareEnabled && (
+            <button
+              type="button"
+              onClick={toggleSplitAxis}
+              title="Alternar cortina Vertical / Horizontal"
+              aria-label="Alternar direção da cortina de comparação"
+              aria-pressed={splitAxis === 1}
+              className="font-mono-num flex h-9 w-9 items-center justify-center rounded-[2px] border border-[var(--accent-border)] bg-[var(--accent-soft)] text-[10px] font-bold text-[var(--accent)] lg:h-7 lg:w-7"
             >
-              <div
-                className={
-                  splitAxis === 0
-                    ? 'h-full w-0.5 bg-amber-400 shadow-[0_0_12px_rgba(245,158,11,0.9)]'
-                    : 'h-0.5 w-full bg-amber-400 shadow-[0_0_12px_rgba(245,158,11,0.9)]'
-                }
-              />
-              <div className="absolute flex h-8 w-8 items-center justify-center rounded-full border border-amber-300 bg-[#0a0a0d] text-[11px] font-bold text-amber-300 shadow-lg">
-                {splitAxis === 0 ? '⇄' : '⇅'}
-              </div>
-            </div>
-          </>
-        )}
+              {splitAxis === 0 ? 'V' : 'H'}
+            </button>
+          )}
 
-        {isComparingHold && (
-          <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 rounded-full bg-black/80 px-3 py-1 text-[11px] font-semibold tracking-wider text-amber-300 uppercase backdrop-blur-sm">
-            Original Intacto
-          </div>
-        )}
+          <button
+            type="button"
+            onClick={toggleHistogram}
+            title="Histograma RGB (H)"
+            aria-label="Alternar histograma RGB"
+            aria-pressed={showHistogram}
+            className={`flex h-9 w-9 items-center justify-center rounded-[2px] border transition lg:h-7 lg:w-7 ${
+              showHistogram
+                ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                : 'border-[var(--border-strong)] bg-[var(--surface-1)] text-[var(--ink-2)] hover:text-[var(--ink-1)]'
+            }`}
+          >
+            <BarChart3 className="h-4 w-4 lg:h-3.5 lg:w-3.5" aria-hidden="true" />
+          </button>
+        </div>
       </div>
 
-      {/* Floating RGB Histogram Overlay */}
-      {showHistogram && histogram && (
+      {/* ─── PURE BLACK UNOBSTRUCTED PHOTO STAGE ─── */}
+      <div
+        ref={stageRef}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerUp}
+        onDragOver={(e) => {
+          e.preventDefault();
+          setIsDragOver(true);
+        }}
+        onDragLeave={() => setIsDragOver(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setIsDragOver(false);
+          const file = e.dataTransfer.files?.[0];
+          if (file && file.type.startsWith('image/')) onFileDrop(file);
+        }}
+        className="relative flex min-h-0 flex-1 touch-none items-center justify-center overflow-hidden bg-[var(--surface-0)] p-2.5 select-none sm:p-4"
+      >
+        {isDragOver && (
+          <div className="pointer-events-none absolute inset-3 z-30 flex items-center justify-center border border-dashed border-[var(--accent)] bg-black/85">
+            <span className="font-mono-num border border-[var(--accent)] bg-[var(--surface-1)] px-4 py-2 text-xs font-semibold tracking-wider text-[var(--accent)] uppercase">
+              SOLTE A FOTO PARA ABRIR EM RESOLUÇÃO NATIVA
+            </span>
+          </div>
+        )}
+
+        {/* Live WebGL2 Canvas + Precision Interactive Overlays */}
+        <div
+          className="relative flex h-full w-full items-center justify-center will-change-transform"
+          style={{
+            transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
+            transition: isInteracting ? 'none' : 'transform 120ms ease-out',
+          }}
+        >
+          <div
+            className="relative flex items-center justify-center"
+            style={
+              fittedFrame
+                ? { width: `${fittedFrame.width}px`, height: `${fittedFrame.height}px` }
+                : { maxWidth: '100%', maxHeight: '100%' }
+            }
+          >
+            <canvas
+              ref={canvasRef}
+              className="block h-full w-full border border-[var(--border-subtle)] object-contain"
+            />
+
+            {showCropOverlay && (
+              <div className="pointer-events-none absolute inset-0 border border-[var(--accent)]">
+                <div className="absolute inset-y-0 left-1/3 w-px bg-white/35" />
+                <div className="absolute inset-y-0 left-2/3 w-px bg-white/35" />
+                <div className="absolute inset-x-0 top-1/3 h-px bg-white/35" />
+                <div className="absolute inset-x-0 top-2/3 h-px bg-white/35" />
+              </div>
+            )}
+
+            {/* Spatial Mask Center Crosshair Handle (counter-scaled to stay crisp at any zoom) */}
+            {showMaskHandle && selectedLayer && (
+              <div
+                role="slider"
+                tabIndex={0}
+                aria-label="Centro da máscara espacial"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={Math.round(selectedLayer.mask.centerX * 100)}
+                aria-valuetext={`X ${Math.round(selectedLayer.mask.centerX * 100)}%, Y ${Math.round(selectedLayer.mask.centerY * 100)}%`}
+                onKeyUp={() => {
+                  maskKeyCommitted.current = false;
+                }}
+                onBlur={() => {
+                  maskKeyCommitted.current = false;
+                }}
+                onKeyDown={(e) => {
+                  const step = 0.03;
+                  const commitOnce = () => {
+                    if (!maskKeyCommitted.current) {
+                      maskKeyCommitted.current = true;
+                      commitSnapshot();
+                    }
+                  };
+                  if (e.key === 'ArrowLeft') {
+                    e.preventDefault();
+                    commitOnce();
+                    updateLayerMask(selectedLayer.id, {
+                      centerX: Math.max(0, Number((selectedLayer.mask.centerX - step).toFixed(2))),
+                    });
+                  } else if (e.key === 'ArrowRight') {
+                    e.preventDefault();
+                    commitOnce();
+                    updateLayerMask(selectedLayer.id, {
+                      centerX: Math.min(1, Number((selectedLayer.mask.centerX + step).toFixed(2))),
+                    });
+                  } else if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    commitOnce();
+                    updateLayerMask(selectedLayer.id, {
+                      centerY: Math.min(1, Number((selectedLayer.mask.centerY + step).toFixed(2))),
+                    });
+                  } else if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    commitOnce();
+                    updateLayerMask(selectedLayer.id, {
+                      centerY: Math.max(0, Number((selectedLayer.mask.centerY - step).toFixed(2))),
+                    });
+                  }
+                }}
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  draggingMask.current = true;
+                  maskCommittedThisDrag.current = false;
+                  (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
+                }}
+                onPointerMove={(e) => {
+                  if (!draggingMask.current || !canvasRef.current) return;
+                  e.stopPropagation();
+                  if (!maskCommittedThisDrag.current) {
+                    maskCommittedThisDrag.current = true;
+                    commitSnapshot();
+                  }
+                  const rect = canvasRef.current.getBoundingClientRect();
+                  const cx = Math.min(1, Math.max(0, (e.clientX - rect.left) / Math.max(1, rect.width)));
+                  const cy = Math.min(1, Math.max(0, 1 - (e.clientY - rect.top) / Math.max(1, rect.height)));
+                  updateLayerMask(selectedLayer.id, {
+                    centerX: Number(cx.toFixed(2)),
+                    centerY: Number(cy.toFixed(2)),
+                  });
+                }}
+                onPointerUp={(e) => {
+                  e.stopPropagation();
+                  draggingMask.current = false;
+                  maskCommittedThisDrag.current = false;
+                }}
+                onPointerCancel={() => {
+                  draggingMask.current = false;
+                  maskCommittedThisDrag.current = false;
+                }}
+                style={{
+                  left: `${selectedLayer.mask.centerX * 100}%`,
+                  top: `${(1 - selectedLayer.mask.centerY) * 100}%`,
+                  transform: `translate(-50%, -50%) scale(${(1 / zoom).toFixed(3)})`,
+                }}
+                title="Arraste ou use as setas para mover o centro da máscara"
+                className="absolute z-20 flex h-11 w-11 cursor-move items-center justify-center border border-[var(--accent)] bg-black/65"
+              >
+                <span aria-hidden="true" className="font-mono-num text-sm font-bold text-[var(--accent)]">
+                  +
+                </span>
+              </div>
+            )}
+
+            {/* Split-Screen Curtain Divider */}
+            {splitCompareEnabled && !isComparingHold && (
+              <>
+                <span
+                  style={{ transform: `scale(${(1 / zoom).toFixed(3)})`, transformOrigin: 'top left' }}
+                  className="font-mono-num pointer-events-none absolute top-2 left-2 z-10 border border-[var(--border-strong)] bg-black/85 px-1.5 py-0.5 text-[9px] font-semibold tracking-widest text-[var(--ink-1)] uppercase"
+                >
+                  ANTES
+                </span>
+                <span
+                  style={{ transform: `scale(${(1 / zoom).toFixed(3)})`, transformOrigin: 'bottom right' }}
+                  className="font-mono-num pointer-events-none absolute right-2 bottom-2 z-10 bg-[var(--accent)] px-1.5 py-0.5 text-[9px] font-bold tracking-widest text-[var(--accent-ink)] uppercase"
+                >
+                  DEPOIS
+                </span>
+                <div
+                  role="slider"
+                  tabIndex={0}
+                  aria-label="Divisor de comparação Antes e Depois"
+                  aria-valuemin={2}
+                  aria-valuemax={98}
+                  aria-valuenow={Math.round(splitComparePos * 100)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+                      e.preventDefault();
+                      setSplitComparePos(splitComparePos - 0.04);
+                    } else if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+                      e.preventDefault();
+                      setSplitComparePos(splitComparePos + 0.04);
+                    }
+                  }}
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    draggingSplit.current = true;
+                    (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
+                  }}
+                  onPointerMove={(e) => {
+                    if (!draggingSplit.current || !canvasRef.current) return;
+                    e.stopPropagation();
+                    const rect = canvasRef.current.getBoundingClientRect();
+                    const rel =
+                      splitAxis === 0
+                        ? (e.clientX - rect.left) / Math.max(1, rect.width)
+                        : (e.clientY - rect.top) / Math.max(1, rect.height);
+                    setSplitComparePos(rel);
+                  }}
+                  onPointerUp={(e) => {
+                    e.stopPropagation();
+                    draggingSplit.current = false;
+                  }}
+                  onPointerCancel={() => {
+                    draggingSplit.current = false;
+                  }}
+                  style={
+                    splitAxis === 0
+                      ? { left: `${splitComparePos * 100}%` }
+                      : { top: `${splitComparePos * 100}%` }
+                  }
+                  className={
+                    splitAxis === 0
+                      ? 'absolute inset-y-0 z-20 -ml-[22px] flex w-11 cursor-ew-resize items-center justify-center'
+                      : 'absolute inset-x-0 z-20 -mt-[22px] flex h-11 cursor-ns-resize items-center justify-center'
+                  }
+                >
+                  <div
+                    className={
+                      splitAxis === 0
+                        ? 'h-full w-px bg-[var(--accent)]'
+                        : 'h-px w-full bg-[var(--accent)]'
+                    }
+                  />
+                  <div
+                    style={{ transform: `scale(${(1 / zoom).toFixed(3)})` }}
+                    className="font-mono-num absolute flex h-9 w-9 items-center justify-center border border-[var(--accent)] bg-black text-[11px] font-bold text-[var(--accent)]"
+                  >
+                    {splitAxis === 0 ? '⇄' : '⇅'}
+                  </div>
+                </div>
+              </>
+            )}
+
+            {isComparingHold && (
+              <div
+                style={{ transform: `translateX(-50%) scale(${(1 / zoom).toFixed(3)})`, transformOrigin: 'top center' }}
+                className="font-mono-num pointer-events-none absolute top-2 left-1/2 border border-[var(--accent)] bg-black/90 px-2.5 py-0.5 text-[10px] font-bold tracking-widest text-[var(--accent)] uppercase"
+              >
+                ORIGINAL RAW
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Crisp Flat RGB Histogram Overlay */}
+        {showHistogram && histogram && (
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            className="absolute bottom-2.5 left-2.5 z-20 w-40 border border-[var(--border-strong)] bg-black/92 p-2 sm:w-44"
+          >
+            <div className="font-mono-num mb-1 flex items-center justify-between text-[9px] font-semibold tracking-wider text-[var(--ink-3)] uppercase">
+              <span>RGB HIST</span>
+              <span>0–255</span>
+            </div>
+            <svg
+              role="img"
+              aria-label="Histograma RGB dos canais vermelho, verde, azul e luminância"
+              viewBox="0 0 64 32"
+              className="h-11 w-full overflow-visible"
+              preserveAspectRatio="none"
+            >
+              <HistogramPath values={histogram.r} color="rgba(248,113,113,0.48)" />
+              <HistogramPath values={histogram.g} color="rgba(74,222,128,0.48)" />
+              <HistogramPath values={histogram.b} color="rgba(96,165,250,0.48)" />
+              <HistogramPath values={histogram.luma} color="rgba(255,255,255,0.45)" stroke />
+            </svg>
+          </div>
+        )}
+
+        {/* Desktop-only Zoom Controls (mobile uses native pinch & double-tap!) */}
         <div
           onPointerDown={(e) => e.stopPropagation()}
-          className="absolute bottom-3 left-3 z-20 w-40 rounded-xl border border-white/10 bg-[#0d0d12]/90 p-2.5 backdrop-blur-md sm:w-44"
+          className="absolute right-3 bottom-3 z-20 hidden items-center divide-x divide-[var(--border-subtle)] border border-[var(--border-strong)] bg-[var(--surface-1)] lg:flex"
         >
-          <div className="mb-1 flex items-center justify-between text-[10px] font-medium text-zinc-400">
-            <span>HISTOGRAMA RGB</span>
-            <span className="font-mono-num text-[9px] text-zinc-500">0–255</span>
-          </div>
-          <svg
-            role="img"
-            aria-label="Histograma RGB dos canais vermelho, verde, azul e luminância"
-            viewBox="0 0 64 32"
-            className="h-12 w-full overflow-visible"
-            preserveAspectRatio="none"
+          <button
+            type="button"
+            onClick={() =>
+              setZoom((z) => {
+                const next = Math.max(0.5, Number((z / 1.25).toFixed(2)));
+                if (next <= 1.02) setPan({ x: 0, y: 0 });
+                return next;
+              })
+            }
+            aria-label="Diminuir zoom"
+            className="flex h-7 w-7 items-center justify-center text-[var(--ink-2)] hover:bg-[var(--surface-2)] hover:text-[var(--ink-1)]"
           >
-            <HistogramPath values={histogram.r} color="rgba(248,113,113,0.45)" />
-            <HistogramPath values={histogram.g} color="rgba(74,222,128,0.45)" />
-            <HistogramPath values={histogram.b} color="rgba(96,165,250,0.45)" />
-            <HistogramPath values={histogram.luma} color="rgba(255,255,255,0.4)" stroke />
-          </svg>
-        </div>
-      )}
-
-      {/* Bottom-right Zoom Controls */}
-      <div
-        onPointerDown={(e) => e.stopPropagation()}
-        className="absolute right-3 bottom-3 z-20 flex items-center gap-0.5 rounded-lg border border-white/10 bg-[#0d0d12]/88 p-1 backdrop-blur-md"
-      >
-        <button
-          type="button"
-          onClick={() =>
-            setZoom((z) => {
-              const next = Math.max(0.5, Number((z / 1.25).toFixed(2)));
-              if (next <= 1.02) setPan({ x: 0, y: 0 });
-              return next;
-            })
-          }
-          aria-label="Diminuir zoom"
-          className="flex h-8 w-8 items-center justify-center rounded text-zinc-300 hover:bg-white/10 hover:text-white sm:h-7 sm:w-7"
-        >
-          <Minus className="h-3.5 w-3.5" />
-        </button>
-        <button
-          type="button"
-          onClick={resetView}
-          aria-label="Resetar zoom para 100%"
-          className="font-mono-num min-w-[3rem] px-1 text-center text-[11px] text-zinc-300 hover:text-white"
-        >
-          {Math.round(zoom * 100)}%
-        </button>
-        <button
-          type="button"
-          onClick={() => setZoom((z) => Math.min(5, Number((z * 1.25).toFixed(2))))}
-          aria-label="Aumentar zoom"
-          className="flex h-8 w-8 items-center justify-center rounded text-zinc-300 hover:bg-white/10 hover:text-white sm:h-7 sm:w-7"
-        >
-          <Plus className="h-3.5 w-3.5" />
-        </button>
-        {Math.abs(zoom - 1) > 0.02 && (
+            <Minus className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
           <button
             type="button"
             onClick={resetView}
-            aria-label="Ajustar à tela"
-            className="flex h-8 w-8 items-center justify-center rounded text-zinc-400 hover:bg-white/10 hover:text-white sm:h-7 sm:w-7"
+            aria-label="Resetar zoom para 100%"
+            className="font-mono-num min-w-[3.2rem] px-2 text-center text-[10px] font-semibold text-[var(--ink-1)] hover:text-[var(--accent)]"
           >
-            <Maximize2 className="h-3 w-3" />
+            {Math.round(zoom * 100)}%
           </button>
-        )}
+          <button
+            type="button"
+            onClick={() => setZoom((z) => Math.min(5, Number((z * 1.25).toFixed(2))))}
+            aria-label="Aumentar zoom"
+            className="flex h-7 w-7 items-center justify-center text-[var(--ink-2)] hover:bg-[var(--surface-2)] hover:text-[var(--ink-1)]"
+          >
+            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+          {Math.abs(zoom - 1) > 0.02 && (
+            <button
+              type="button"
+              onClick={resetView}
+              aria-label="Ajustar à tela"
+              className="flex h-7 w-7 items-center justify-center text-[var(--accent)] hover:bg-[var(--surface-2)]"
+            >
+              <Maximize2 className="h-3 w-3" aria-hidden="true" />
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );

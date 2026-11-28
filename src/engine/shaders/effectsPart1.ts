@@ -241,11 +241,13 @@ void main() {
   float bestGlow = 0.0;
   vec3 bestCol = vec3(0.0);
 
-  // Check nearby scanline bands below current Y that could be displaced upward into fullUv.y
+  // Check nearby scanline bands below & slightly above current Y that could be displaced into fullUv.y
   int searchRange = int(ceil(u_displacement / spacing)) + 2;
+  int negRange = min(12, int(ceil(0.15 * u_displacement / spacing)) + 1);
   int baseLine = int(floor(fullUv.y * lineCount));
 
-  for (int i = -1; i <= 48; i++) {
+  for (int i = -12; i <= 48; i++) {
+    if (i < -negRange) continue;
     if (i > searchRange) break;
     int idx = baseLine - i;
     if (idx < 0 || idx >= int(lineCount)) continue;
@@ -253,7 +255,7 @@ void main() {
     vec2 sampleFullUv = vec2(fullUv.x, clamp(lineY, 0.0, 1.0));
     vec2 sampleLocalUv = clamp((sampleFullUv - u_tileOffset) / u_tileScale, 0.0, 1.0);
     vec3 sCol = texture(u_tex, sampleLocalUv).rgb;
-    float lum = luma(sCol);
+    float lum = clamp(luma(sCol), 0.0, 1.0);
 
     float displacedY = lineY + (lum - 0.15) * u_displacement;
     float dist = abs(fullUv.y - displacedY) / spacing;
@@ -642,7 +644,8 @@ void main() {
   } else {
     vec2 d = p - 0.5;
     float r = length(d);
-    normal = normalize(d + 0.0001) * sin(r * u_density * 3.0) * 0.45;
+    vec2 dir = r > 1e-5 ? d / r : vec2(0.0);
+    normal = dir * sin(r * u_density * 3.0) * 0.45;
     edgeSpec = pow(abs(cos(r * u_density * 3.0)), 8.0) * 0.08;
   }
 
@@ -878,8 +881,10 @@ void main() {
     step(u_gridGap * 0.5, f.y) * step(f.y, 1.0 - u_gridGap * 0.5);
 
   vec3 fx;
+  vec3 cCol = clamp(col, 0.0, 1.0);
+  float steps = max(1.0, u_levels - 1.0);
   if (u_tone == 3) {
-    vec3 q = floor(col * u_levels + 0.5) / u_levels;
+    vec3 q = floor(cCol * steps + 0.5) / steps;
     vec3 sub = vec3(
       step(f.x, 0.34),
       step(0.33, f.x) * step(f.x, 0.67),
@@ -887,7 +892,7 @@ void main() {
     );
     fx = mix(vec3(0.05), q * mix(vec3(1.0), sub * 1.45, 0.65), inPixel);
   } else {
-    float lum = floor(luma(col) * (u_levels - 0.01)) / max(1.0, u_levels - 1.0);
+    float lum = clamp(floor(clamp(luma(cCol), 0.0, 1.0) * (u_levels - 0.01)) / steps, 0.0, 1.0);
     vec3 dark = vec3(0.06, 0.22, 0.06);
     vec3 light = vec3(0.61, 0.74, 0.06);
     if (u_tone == 1) {
@@ -947,8 +952,9 @@ void main() {
   float freq = max(2.0, u_dotSize * u_resScale);
 
   vec3 fx;
+  vec3 clampedBase = clamp(base, 0.0, 1.0);
   if (u_mode == 0) {
-    vec3 col = base;
+    vec3 col = clampedBase;
     float k = 1.0 - max(max(col.r, col.g), col.b);
     float invK = max(0.001, 1.0 - k);
     float c = (1.0 - col.r - k) / invK;
@@ -968,10 +974,10 @@ void main() {
       * mix(vec3(1.0), vec3(0.12, 0.12, 0.14), dK);
   } else {
     float p = patternVal(pxPos, u_angle, freq, u_shape);
-    float lum = luma(base);
-    float ink = step(p, sqrt(1.0 - lum));
+    float lum = clamp(luma(clampedBase), 0.0, 1.0);
+    float ink = step(p, sqrt(max(0.0, 1.0 - lum)));
     if (u_mode == 2) fx = mix(u_bgColor, u_fgColor, ink);
-    else fx = mix(vec3(0.95, 0.94, 0.91), base * 0.92, ink);
+    else fx = mix(vec3(0.95, 0.94, 0.91), clampedBase * 0.92, ink);
   }
 
   fragColor = finishEffect(base, fx, fullUv, u_fullRes);
@@ -1010,9 +1016,9 @@ void main() {
   vec2 centerFullUv = (cell + 0.5) * stepPx / u_fullRes;
   vec2 centerLocalUv = clamp((centerFullUv - u_tileOffset) / u_tileScale, 0.0, 1.0);
 
-  vec3 col = texture(u_tex, centerLocalUv).rgb;
-  float levels = max(2.0, u_colorDepth);
-  col = floor(col * levels + 0.5) / levels;
+  vec3 col = clamp(texture(u_tex, centerLocalUv).rgb, 0.0, 1.0);
+  float steps = max(1.0, u_colorDepth - 1.0);
+  col = floor(col * steps + 0.5) / steps;
 
   vec3 fx = col;
   float edge = min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y));

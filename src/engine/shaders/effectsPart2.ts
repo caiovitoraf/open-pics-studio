@@ -171,9 +171,9 @@ void main() {
   vec2 px = 1.0 / max(u_res, vec2(1.0));
 
   float stepPx = u_thickness * u_resScale;
-  float c = sampleSmoothLuma(v_uv, px);
-  float rx = sampleSmoothLuma(v_uv + vec2(stepPx, 0.0) * px, px);
-  float ry = sampleSmoothLuma(v_uv + vec2(0.0, stepPx) * px, px);
+  float c = clamp(sampleSmoothLuma(v_uv, px), 0.0, 0.9999);
+  float rx = clamp(sampleSmoothLuma(v_uv + vec2(stepPx, 0.0) * px, px), 0.0, 0.9999);
+  float ry = clamp(sampleSmoothLuma(v_uv + vec2(0.0, stepPx) * px, px), 0.0, 0.9999);
 
   float bandC = floor(c * u_levels);
   float bandX = floor(rx * u_levels);
@@ -182,7 +182,7 @@ void main() {
 
   vec3 fx;
   if (u_fillMode == 1) {
-    float q = bandC / max(1.0, u_levels - 1.0);
+    float q = clamp(bandC / max(1.0, u_levels - 1.0), 0.0, 1.0);
     fx = mix(u_bgColor, u_lineColor, q);
     fx = mix(fx, u_bgColor, isEdge * 0.55);
   } else if (u_fillMode == 2) {

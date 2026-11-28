@@ -146,10 +146,11 @@ float computeSpatialMask(
     float dist = length(d);
     m = smoothstep(radius - f * 0.5, radius + f * 0.5, dist);
   } else if (maskMode == 2) {
-    // Linear gradient plane
+    // Linear gradient plane (aspect-corrected so angles & feather match visual geometry)
     float rad = radians(angleDeg);
     vec2 dir = vec2(cos(rad), sin(rad));
-    float proj = dot(uv - center, dir);
+    vec2 d = (uv - center) * vec2(aspect, 1.0);
+    float proj = dot(d, dir);
     m = smoothstep(-f * 0.5, f * 0.5, proj);
   } else if (maskMode == 3) {
     // Luminance range mask (bypass outer ramps at 0.0 / 1.0 so pure black/white stay at 1.0!)

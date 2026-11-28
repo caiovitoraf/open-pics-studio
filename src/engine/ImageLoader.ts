@@ -59,11 +59,12 @@ async function createScaledBitmap(
     canvas.width = tw;
     canvas.height = th;
     const ctx = canvas.getContext('2d');
-    if (ctx) {
-      ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = 'high';
-      ctx.drawImage(source, 0, 0, tw, th);
+    if (!ctx) {
+      throw new Error('Contexto 2D indisponível para redimensionar a imagem.');
     }
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(source, 0, 0, tw, th);
     return createImageBitmap(canvas);
   }
 }
@@ -73,6 +74,9 @@ async function createScaledBitmap(
  * so we don't waste RAM/time building unused proxy or thumbnail bitmaps).
  */
 export async function decodeFullBitmapOnly(file: Blob): Promise<ImageBitmap> {
+  const isHeic =
+    /heic|heif/i.test(file.type) ||
+    ('name' in file && typeof file.name === 'string' && /\.hei[cf]$/i.test(file.name));
   try {
     return await createImageBitmap(file, {
       imageOrientation: 'from-image',
@@ -84,7 +88,14 @@ export async function decodeFullBitmapOnly(file: Blob): Promise<ImageBitmap> {
       const img = await new Promise<HTMLImageElement>((resolve, reject) => {
         const el = new Image();
         el.onload = () => resolve(el);
-        el.onerror = () => reject(new Error('Não foi possível decodificar a imagem.'));
+        el.onerror = () =>
+          reject(
+            new Error(
+              isHeic
+                ? 'Este navegador não suporta arquivos HEIC nativamente. Converta para JPG/PNG ou abra no Safari.'
+                : 'Não foi possível decodificar a imagem.'
+            )
+          );
         el.src = url;
       });
       return await createImageBitmap(img);

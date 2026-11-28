@@ -1,17 +1,124 @@
 @import "tailwindcss";
 
+/* ─── Self-Hosted Typography (Schibsted Grotesk + IBM Plex Mono) ────────── */
+@font-face {
+  font-family: "Schibsted Grotesk";
+  font-style: normal;
+  font-weight: 400 900;
+  font-display: swap;
+  src: url("/fonts/schibsted-grotesk-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "Schibsted Grotesk";
+  font-style: normal;
+  font-weight: 400 900;
+  font-display: swap;
+  src: url("/fonts/schibsted-grotesk-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/fonts/ibm-plex-mono-400-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/fonts/ibm-plex-mono-400-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("/fonts/ibm-plex-mono-700-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("/fonts/ibm-plex-mono-700-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+/* ─── MBL Grid Deck Darkroom Design Tokens ──────────────────────────────── */
 :root {
   color-scheme: dark;
-  --brand-accent: #f59e0b;
-  --brand-accent-soft: rgba(245, 158, 11, 0.18);
-  --surface-0: #0a0a0d;
-  --surface-1: #111116;
-  --surface-2: #18181f;
-  --surface-3: #23232d;
-  --border-subtle: rgba(255, 255, 255, 0.08);
-  --border-strong: rgba(255, 255, 255, 0.16);
-  --scrollbar-thumb: #525263;
-  --scrollbar-track: #111116;
+  --surface-0: #000000;
+  --surface-1: #09090b;
+  --surface-2: #121215;
+  --surface-3: #1b1b20;
+  --border-subtle: #1f1f24;
+  --border-strong: #32323a;
+  --ink-1: #f2f2f4;
+  --ink-2: #a6a6b0;
+  --ink-3: #7c7c88;
+
+  /* Default darkroom accent (Amber Industrial) */
+  --accent: #e8a838;
+  --accent-ink: #09090b;
+  --accent-soft: rgba(232, 168, 56, 0.14);
+  --accent-border: rgba(232, 168, 56, 0.62);
+
+  --film-tone: #38bdf8;
+  --lut-tone: #34d399;
+  --danger-tone: #f87171;
+
+  --scrollbar-thumb: #565664;
+  --scrollbar-track: #09090b;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+:root[data-accent="safelight"] {
+  --accent: #e5482b;
+  --accent-ink: #ffffff;
+  --accent-soft: rgba(229, 72, 43, 0.16);
+  --accent-border: rgba(229, 72, 43, 0.68);
+}
+
+:root[data-accent="lime"] {
+  --accent: #bfe453;
+  --accent-ink: #09090b;
+  --accent-soft: rgba(191, 228, 83, 0.14);
+  --accent-border: rgba(191, 228, 83, 0.65);
+}
+
+:root[data-accent="silver"] {
+  --accent: #ececef;
+  --accent-ink: #09090b;
+  --accent-soft: rgba(236, 236, 239, 0.14);
+  --accent-border: rgba(236, 236, 239, 0.62);
+}
+
+:root[data-accent="cyan"] {
+  --accent: #38bdf8;
+  --accent-ink: #09090b;
+  --accent-soft: rgba(56, 189, 248, 0.15);
+  --accent-border: rgba(56, 189, 248, 0.65);
 }
 
 @layer base {
@@ -28,63 +135,93 @@
     margin: 0;
     padding: 0;
     background-color: var(--surface-0);
-    color: #f3f3f6;
-    font-family: 'Inter', system-ui, -apple-system, sans-serif;
-    overflow: hidden;
-    accent-color: var(--brand-accent);
+    color: var(--ink-1);
+    font-family: "Schibsted Grotesk", system-ui, -apple-system, sans-serif;
+    font-feature-settings: "kern", "liga", "ss01";
+    accent-color: var(--accent);
+    caret-color: var(--accent);
+  }
+
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+
+  p,
+  li {
+    text-wrap: pretty;
+  }
+
+  ::selection {
+    background-color: var(--accent);
+    color: var(--accent-ink);
+  }
+
+  :focus:not(:focus-visible) {
+    outline: none;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
   }
 }
 
 .font-mono-num {
-  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
   font-variant-numeric: tabular-nums;
 }
 
-/* Standard scrollbars with WCAG >= 3:1 thumb contrast */
+/* ─── Scrollbars (browser-ui-theming: auto width + >=3:1 thumb contrast) ── */
 .studio-scroll {
-  scrollbar-width: thin;
+  scrollbar-width: auto;
   scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
-}
-
-@supports not (scrollbar-color: auto) {
-  .studio-scroll {
-    scrollbar-width: auto;
-  }
-
-  .studio-scroll::-webkit-scrollbar {
-    width: 6px;
-    height: 6px;
-  }
-
-  .studio-scroll::-webkit-scrollbar-thumb {
-    background: var(--scrollbar-thumb);
-    border-radius: 999px;
-  }
-
-  .studio-scroll::-webkit-scrollbar-track {
-    background: var(--scrollbar-track);
-  }
+  overscroll-behavior: contain;
 }
 
 .dock-scroll {
   scrollbar-width: none;
+  overscroll-behavior-x: contain;
 }
+
 .dock-scroll::-webkit-scrollbar {
   display: none;
 }
 
-/* Native modal dialog rules (modern-web-guidance: dialog + light-dismiss) */
+/* ─── Mechanical Tick Ruler (Measuring Scale Surface) ───────────────────── */
+.tick-ruler-track {
+  background-image:
+    repeating-linear-gradient(
+      to right,
+      rgba(242, 242, 244, 0.36) 0px,
+      rgba(242, 242, 244, 0.36) 1px,
+      transparent 1px,
+      transparent 24px
+    ),
+    repeating-linear-gradient(
+      to right,
+      rgba(242, 242, 244, 0.14) 0px,
+      rgba(242, 242, 244, 0.14) 1px,
+      transparent 1px,
+      transparent 6px
+    );
+  background-size: 100% 100%, 100% 52%;
+  background-position: left bottom, left bottom;
+  background-repeat: no-repeat;
+}
+
+/* ─── Flat Hairline Native <dialog> ─────────────────────────────────────── */
 dialog.studio-dialog {
   padding: 0;
   border: 1px solid var(--border-strong);
-  border-radius: 1rem;
+  border-radius: 2px;
   background: var(--surface-1);
-  color: #f3f3f6;
+  color: var(--ink-1);
   max-width: min(94vw, 560px);
   width: 100%;
-  max-height: min(90dvh, 760px);
+  max-height: min(86dvh, 760px);
   margin: auto;
-  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.72);
   overflow: hidden;
 }
 
@@ -98,41 +235,189 @@ dialog.studio-dialog:modal {
 }
 
 dialog.studio-dialog::backdrop {
-  background: rgba(5, 5, 8, 0.76);
-  backdrop-filter: blur(6px);
+  background: rgba(0, 0, 0, 0.84);
   overflow: hidden;
   overscroll-behavior: contain;
 }
 
-/* Form control fallback when accent-color is unsupported */
-@supports not (accent-color: #f59e0b) {
-  input[type='range'].studio-range {
-    -webkit-appearance: none;
-    appearance: none;
-    background: transparent;
-  }
-  input[type='range'].studio-range::-webkit-slider-runnable-track {
-    height: 6px;
-    border-radius: 999px;
-    background: #272733;
-  }
-  input[type='range'].studio-range::-webkit-slider-thumb {
-    -webkit-appearance: none;
-    height: 16px;
-    width: 16px;
-    border-radius: 999px;
-    background: var(--brand-accent);
-    margin-top: -5px;
-  }
+/* ─── Engineered Hairline Range Slider ──────────────────────────────────── */
+input[type="range"].studio-range {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 28px;
+  background: transparent;
+  cursor: pointer;
+  margin: 0;
 }
 
-input[type='range'].studio-range {
+input[type="range"].studio-range::-webkit-slider-runnable-track {
+  height: 2px;
+  background: var(--border-strong);
+  border-radius: 0;
+}
+
+input[type="range"].studio-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 8px;
+  height: 16px;
+  border-radius: 1px;
+  background: var(--accent);
+  border: 1px solid var(--surface-0);
+  margin-top: -7px;
+  transition: transform 120ms ease-out;
+}
+
+input[type="range"].studio-range:hover::-webkit-slider-thumb,
+input[type="range"].studio-range:focus-visible::-webkit-slider-thumb {
+  transform: scaleY(1.18);
+}
+
+input[type="range"].studio-range::-moz-range-track {
+  height: 2px;
+  background: var(--border-strong);
+  border-radius: 0;
+}
+
+input[type="range"].studio-range::-moz-range-thumb {
+  width: 8px;
+  height: 16px;
+  border-radius: 1px;
+  background: var(--accent);
+  border: 1px solid var(--surface-0);
+}
+
+/* ─── Hardware Rectangular Switch (accessible native checkbox) ──────────── */
+input[type="checkbox"].studio-switch {
+  -webkit-appearance: none;
+  appearance: none;
+  position: relative;
+  width: 36px;
+  height: 20px;
+  flex-shrink: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 2px;
+  background: var(--surface-0);
+  cursor: pointer;
+  margin: 0;
+  transition: background-color 140ms ease-out, border-color 140ms ease-out;
+}
+
+input[type="checkbox"].studio-switch::before {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 1px;
+  background: var(--ink-3);
+  transition: transform 140ms ease-out, background-color 140ms ease-out;
+}
+
+input[type="checkbox"].studio-switch:checked {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+input[type="checkbox"].studio-switch:checked::before {
+  transform: translateX(16px);
+  background: var(--accent);
+}
+
+/* ─── Branded Native Select (modern-web-guidance: base-select + fallback) ─ */
+select.studio-select {
   width: 100%;
-  height: 22px;
+  min-height: 36px;
+  border: 1px solid var(--border-strong);
+  border-radius: 2px;
+  background-color: var(--surface-0);
+  color: var(--ink-1);
+  padding: 0.45rem 0.625rem;
+  font-size: 0.75rem;
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
   cursor: pointer;
 }
 
-/* Safe area padding for mobile (Galaxy S25 FE gesture bar) */
+select.studio-select:hover {
+  border-color: var(--ink-2);
+}
+
+@supports (appearance: base-select) {
+  select.studio-select,
+  select.studio-select::picker(select) {
+    appearance: base-select;
+  }
+
+  select.studio-select::picker(select) {
+    border: 1px solid var(--border-strong);
+    border-radius: 2px;
+    background-color: var(--surface-1);
+    color: var(--ink-1);
+    padding: 0.25rem;
+  }
+
+  select.studio-select::picker-icon {
+    color: var(--ink-2);
+    margin-inline-start: auto;
+  }
+
+  select.studio-select option {
+    padding: 0.45rem 0.5rem;
+    border-radius: 1px;
+    color: var(--ink-1);
+    background: transparent;
+    cursor: pointer;
+  }
+
+  select.studio-select option:hover,
+  select.studio-select option:focus-visible {
+    background-color: var(--surface-3);
+  }
+
+  select.studio-select option:checked {
+    background-color: var(--accent-soft);
+    color: var(--accent);
+  }
+
+  select.studio-select option::checkmark {
+    color: var(--accent);
+  }
+}
+
+/* ─── Native Progress Bar ───────────────────────────────────────────────── */
+progress.studio-progress {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  width: 100%;
+  border: none;
+  background: var(--surface-3);
+}
+
+progress.studio-progress::-webkit-progress-bar {
+  background: var(--surface-3);
+}
+
+progress.studio-progress::-webkit-progress-value {
+  background: var(--accent);
+}
+
+progress.studio-progress::-moz-progress-bar {
+  background: var(--accent);
+}
+
+/* ─── Safe Area Insets (mobile notches & gesture bars) ──────────────────── */
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
 .pb-safe {
-  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+  padding-bottom: max(0.35rem, env(safe-area-inset-bottom, 0px));
+}
+
+.px-safe {
+  padding-left: max(0.5rem, env(safe-area-inset-left, 0px));
+  padding-right: max(0.5rem, env(safe-area-inset-right, 0px));
 }

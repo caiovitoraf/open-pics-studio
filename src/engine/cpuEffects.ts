@@ -195,37 +195,115 @@ export function runErrorDiffusion(
   params: ErrorDiffusionParams,
   resScale: number
 ): Uint8ClampedArray {
-  const step = Math.max(1, Math.round(params.scale * resScale));
-  const gw = Math.max(1, Math.ceil(width / step));
-  const gh = Math.max(1, Math.ceil(height / step));
+  const cellSpan = Math.max(1, params.scale * resScale);
+  const gw = Math.max(1, Math.round(width / cellSpan));
+  const gh = Math.max(1, Math.round(height / cellSpan));
+  const scaleX = width / gw;
+  const scaleY = height / gh;
 
-  // Downsample into float RGB working buffer
+  // Box-average downsample into float RGB working buffer (consistent dot density across preview & 4K export)
   const bufR = new Float32Array(gw * gh);
   const bufG = new Float32Array(gw * gh);
   const bufB = new Float32Array(gw * gh);
 
   for (let gy = 0; gy < gh; gy++) {
-    const sy = Math.min(height - 1, gy * step + (step >> 1));
+    const y0 = Math.floor(gy * scaleY);
+    const y1 = Math.max(y0 + 1, Math.min(height, Math.floor((gy + 1) * scaleY)));
     for (let gx = 0; gx < gw; gx++) {
-      const sx = Math.min(width - 1, gx * step + (step >> 1));
-      const off = (sy * width + sx) * 4;
+      const x0 = Math.floor(gx * scaleX);
+      const x1 = Math.max(x0 + 1, Math.min(width, Math.floor((gx + 1) * scaleX)));
+      let sr = 0;
+      let sg = 0;
+      let sb = 0;
+      let cnt = 0;
+      for (let sy = y0; sy < y1; sy++) {
+        const rowOff = sy * width;
+        for (let sx = x0; sx < x1; sx++) {
+          const off = (rowOff + sx) * 4;
+          sr += input[off];
+          sg += input[off + 1];
+          sb += input[off + 2];
+          cnt++;
+        }
+      }
+      const inv = 1 / (255 * Math.max(1, cnt));
       const gi = gy * gw + gx;
-      bufR[gi] = input[off] / 255;
-      bufG[gi] = input[off + 1] / 255;
-      bufB[gi] = input[off + 2] / 255;
+      bufR[gi] = sr * inv;
+      bufG[gi] = sg * inv;
+      bufB[gi] = sb * inv;
     }
+  }
+
+  const strength = Math.min(1.35, Math.max(0.1, params.intensity));
+  const isAtkinson = params.algorithm === 'atkinson';
+
+  // Mono / Duotone Custom mode: 1D luminance error diffusion (matches GPU DITHERING_FRAG)
+  if (params.colorMode === 'mono') {
+    const bg = hexToRgbNorm(params.bgColor);
+    const fg = hexToRgbNorm(params.fgColor);
+    const lumBuf = new Float32Array(gw * gh);
+    for (let i = 0; i < gw * gh; i++) {
+      lumBuf[i] = 0.2126 * bufR[i] + 0.7152 * bufG[i] + 0.0722 * bufB[i];
+    }
+
+    const addLumErr = (x: number, y: number, err: number, w: number) => {
+      if (x < 0 || x >= gw || y < 0 || y >= gh) return;
+      lumBuf[y * gw + x] += err * w;
+    };
+
+    for (let y = 0; y < gh; y++) {
+      for (let x = 0; x < gw; x++) {
+        const i = y * gw + x;
+        const oldL = lumBuf[i];
+        const newL = oldL >= 0.5 ? 1 : 0;
+        lumBuf[i] = newL;
+        const err = (oldL - newL) * strength;
+        if (isAtkinson) {
+          const f = 1 / 8;
+          addLumErr(x + 1, y, err, f);
+          addLumErr(x + 2, y, err, f);
+          addLumErr(x - 1, y + 1, err, f);
+          addLumErr(x, y + 1, err, f);
+          addLumErr(x + 1, y + 1, err, f);
+          addLumErr(x, y + 2, err, f);
+        } else {
+          addLumErr(x + 1, y, err, 7 / 16);
+          addLumErr(x - 1, y + 1, err, 3 / 16);
+          addLumErr(x, y + 1, err, 5 / 16);
+          addLumErr(x + 1, y + 1, err, 1 / 16);
+        }
+      }
+    }
+
+    const out = new Uint8ClampedArray(width * height * 4);
+    const bgR = Math.round(bg[0] * 255);
+    const bgG = Math.round(bg[1] * 255);
+    const bgB = Math.round(bg[2] * 255);
+    const fgR = Math.round(fg[0] * 255);
+    const fgG = Math.round(fg[1] * 255);
+    const fgB = Math.round(fg[2] * 255);
+
+    for (let y = 0; y < height; y++) {
+      const gy = Math.min(gh - 1, Math.floor(y / scaleY));
+      for (let x = 0; x < width; x++) {
+        const gx = Math.min(gw - 1, Math.floor(x / scaleX));
+        const on = lumBuf[gy * gw + gx] >= 0.5;
+        const off = (y * width + x) * 4;
+        out[off] = on ? fgR : bgR;
+        out[off + 1] = on ? fgG : bgG;
+        out[off + 2] = on ? fgB : bgB;
+        out[off + 3] = 255;
+      }
+    }
+    return out;
   }
 
   const pal =
     params.colorMode === 'palette'
       ? getPaletteById(params.palette).colors.map(hexToRgbNorm)
-      : params.colorMode === 'mono'
-        ? [hexToRgbNorm(params.bgColor), hexToRgbNorm(params.fgColor)]
-        : null;
+      : null;
 
   const levels = Math.max(2, Math.round(params.levels));
-  const strength = Math.min(1.35, Math.max(0.1, params.intensity));
-  const isAtkinson = params.algorithm === 'atkinson';
 
   const quantize = (r: number, g: number, b: number): [number, number, number] => {
     const cr = Math.min(1, Math.max(0, r));
@@ -297,9 +375,9 @@ export function runErrorDiffusion(
   // Expand back cleanly with nearest-neighbor crispness
   const out = new Uint8ClampedArray(width * height * 4);
   for (let y = 0; y < height; y++) {
-    const gy = Math.min(gh - 1, Math.floor(y / step));
+    const gy = Math.min(gh - 1, Math.floor(y / scaleY));
     for (let x = 0; x < width; x++) {
-      const gx = Math.min(gw - 1, Math.floor(x / step));
+      const gx = Math.min(gw - 1, Math.floor(x / scaleX));
       const gi = gy * gw + gx;
       const off = (y * width + x) * 4;
       out[off] = Math.round(Math.min(1, Math.max(0, bufR[gi])) * 255);

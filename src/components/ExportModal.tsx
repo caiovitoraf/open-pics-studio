@@ -1,7 +1,7 @@
 import {
+  ArrowUpRight,
   Check,
   ClipboardCopy,
-  Download,
   FolderArchive,
   Image as ImageIcon,
   Loader2,
@@ -32,6 +32,12 @@ interface ExportModalProps {
 }
 
 export function ExportModal({ imageSource, luts, onToast }: ExportModalProps) {
+  const open = useEditorStore((s) => s.exportModalOpen);
+  if (!open) return null;
+  return <ExportModalInner imageSource={imageSource} luts={luts} onToast={onToast} />;
+}
+
+function ExportModalInner({ imageSource, luts, onToast }: ExportModalProps) {
   const open = useEditorStore((s) => s.exportModalOpen);
   const setOpen = useEditorStore((s) => s.setExportModalOpen);
   const recipe = useEditorStore((s) => s.recipe);
@@ -70,6 +76,9 @@ export function ExportModal({ imageSource, luts, onToast }: ExportModalProps) {
     setProgress(5);
     setLastInfo(null);
     try {
+      if (options.borderEnabled && options.borderCaption && typeof document !== 'undefined') {
+        await document.fonts?.ready;
+      }
       const res = await renderFullResolutionExport(
         imageSource.fullBitmap,
         imageSource.meta.name,
@@ -80,19 +89,19 @@ export function ExportModal({ imageSource, luts, onToast }: ExportModalProps) {
       );
       const mb = (res.blob.size / (1024 * 1024)).toFixed(2);
       setLastInfo(
-        `${res.width}×${res.height}px · ${mb} MB${res.usedTiling ? ' (Tiled Full-Res)' : ''}`
+        `${res.width}×${res.height}px · ${mb} MB${res.usedTiling ? ' (Full-Res em blocos)' : ''}`
       );
 
       if (mode === 'copy') {
         const ok = await copyBlobToClipboard(res.blob);
-        onToast(ok ? 'Imagem copiada em alta resolução!' : 'Clipboard indisponível neste navegador.');
+        onToast(ok ? 'Imagem copiada em alta resolução.' : 'Clipboard indisponível neste navegador.');
       } else if (mode === 'share') {
         const shared = await shareExportedBlob(res.blob, res.filename);
         if (!shared) {
           triggerBlobDownload(res.blob, res.filename);
           onToast(`Baixado em alta resolução (${res.width}×${res.height}px)`);
         } else {
-          onToast('Compartilhado em resolução máxima!');
+          onToast('Compartilhado em resolução máxima.');
         }
       } else {
         triggerBlobDownload(res.blob, res.filename);
@@ -116,7 +125,7 @@ export function ExportModal({ imageSource, luts, onToast }: ExportModalProps) {
         setProgress(Math.round((idx / total) * 100));
       });
       triggerBlobDownload(zipBlob, `openpics-lote-${arr.length}-fotos.zip`);
-      onToast(`Lote de ${arr.length} fotos exportado em resolução original!`);
+      onToast(`Lote de ${arr.length} fotos exportado em resolução original.`);
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Erro no processamento em lote.');
     } finally {
@@ -133,35 +142,37 @@ export function ExportModal({ imageSource, luts, onToast }: ExportModalProps) {
       title="Exportar em Alta Resolução"
       subtitle="Renderização dedicada na resolução nativa — 100% local, sem compressão forçada."
     >
-      <div className="space-y-5">
-        {/* Output Diagnostics Banner */}
-        <div className="flex items-center justify-between gap-3 rounded-xl border border-amber-500/25 bg-amber-500/[0.06] px-3.5 py-3">
+      <div className="space-y-4">
+        {/* Spec Diagnostics Row */}
+        <div className="flex items-center justify-between gap-3 border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3.5 py-2.5">
           <div className="flex items-center gap-2.5">
-            <ImageIcon className="h-4 w-4 text-amber-400" />
+            <ImageIcon className="h-4 w-4 shrink-0 text-[var(--accent)]" aria-hidden="true" />
             <div>
-              <div className="font-mono-num text-xs font-semibold text-white">
-                {dims.finalWidth} × {dims.finalHeight} px · ~{estMb} MB
+              <div className="font-mono-num text-xs font-semibold text-[var(--ink-1)]">
+                {dims.finalWidth} × {dims.finalHeight} PX · ~{estMb} MB
               </div>
-              <div className="text-[11px] text-zinc-400">
+              <div className="text-[11px] text-[var(--ink-2)]">
                 {soloLayerId
-                  ? 'Nota: modo Solo ativo no preview — o export inclui todas as camadas visíveis.'
+                  ? 'Modo Solo ativo no preview — a exportação inclui todas as camadas visíveis.'
                   : willUseTiling
-                    ? 'Tiled Full-Res automático (sem emendas p/ fotos gigantes)'
-                    : 'Renderização Single-Pass GPU nativa'}
+                    ? 'Full-Res em blocos automático (sem emendas p/ fotos grandes)'
+                    : 'Renderização GPU nativa em passo único'}
               </div>
             </div>
           </div>
           {options.format === 'image/png' && (
-            <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+            <span className="font-mono-num shrink-0 border border-[var(--lut-tone)] px-1.5 py-0.5 text-[9px] font-bold text-[var(--lut-tone)]">
               LOSSLESS
             </span>
           )}
         </div>
 
-        {/* Format Selection */}
-        <div className="space-y-2">
-          <span className="text-xs font-medium text-zinc-300">Formato</span>
-          <div className="grid grid-cols-3 gap-2">
+        {/* Format Selection Grid */}
+        <div className="space-y-1.5">
+          <span className="font-mono-num text-[10px] font-semibold tracking-wider text-[var(--ink-3)] uppercase">
+            FORMATO
+          </span>
+          <div className="grid grid-cols-3 divide-x divide-[var(--border-strong)] border border-[var(--border-strong)]">
             {(
               [
                 { id: 'image/png', label: 'PNG', sub: 'Sem perdas' },
@@ -172,15 +183,16 @@ export function ExportModal({ imageSource, luts, onToast }: ExportModalProps) {
               <button
                 key={f.id}
                 type="button"
+                aria-pressed={options.format === f.id}
                 onClick={() => updateOptions({ format: f.id })}
-                className={`rounded-xl border px-3 py-2 text-left transition ${
+                className={`px-3 py-2 text-left transition ${
                   options.format === f.id
-                    ? 'border-amber-400 bg-amber-500/15 text-white'
-                    : 'border-white/10 bg-white/[0.02] text-zinc-300 hover:bg-white/5'
+                    ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                    : 'bg-[var(--surface-0)] text-[var(--ink-2)] hover:bg-[var(--surface-2)]'
                 }`}
               >
-                <div className="text-xs font-semibold">{f.label}</div>
-                <div className="text-[10px] text-zinc-400">{f.sub}</div>
+                <div className="font-mono-num text-xs font-semibold">{f.label}</div>
+                <div className="text-[10px] opacity-80">{f.sub}</div>
               </button>
             ))}
           </div>
@@ -199,29 +211,32 @@ export function ExportModal({ imageSource, luts, onToast }: ExportModalProps) {
           />
         )}
 
-        {/* Scale Mode */}
-        <div className="space-y-2">
-          <span className="text-xs font-medium text-zinc-300">Resolução / Escala</span>
-          <div className="grid grid-cols-3 gap-2">
+        {/* Scale Mode Grid */}
+        <div className="space-y-1.5">
+          <span className="font-mono-num text-[10px] font-semibold tracking-wider text-[var(--ink-3)] uppercase">
+            ESCALA / RESOLUÇÃO
+          </span>
+          <div className="grid grid-cols-3 divide-x divide-[var(--border-strong)] border border-[var(--border-strong)]">
             {(
               [
-                { id: '1x', label: '1× Original', sub: 'Tamanho nativo' },
-                { id: '2x-crisp', label: '2× Crisp', sub: 'Ideal p/ Dither' },
-                { id: 'custom', label: 'Custom', sub: 'Largura fixa' },
+                { id: '1x', label: '1× NATIVO', sub: 'Tamanho real' },
+                { id: '2x-crisp', label: '2× CRISP', sub: 'Ideal p/ Dither' },
+                { id: 'custom', label: 'CUSTOM', sub: 'Largura fixa' },
               ] as const
             ).map((s) => (
               <button
                 key={s.id}
                 type="button"
+                aria-pressed={options.scaleMode === s.id}
                 onClick={() => updateOptions({ scaleMode: s.id })}
-                className={`rounded-xl border px-3 py-2 text-left transition ${
+                className={`px-3 py-2 text-left transition ${
                   options.scaleMode === s.id
-                    ? 'border-amber-400 bg-amber-500/15 text-white'
-                    : 'border-white/10 bg-white/[0.02] text-zinc-300 hover:bg-white/5'
+                    ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                    : 'bg-[var(--surface-0)] text-[var(--ink-2)] hover:bg-[var(--surface-2)]'
                 }`}
               >
-                <div className="text-xs font-semibold">{s.label}</div>
-                <div className="text-[10px] text-zinc-400">{s.sub}</div>
+                <div className="font-mono-num text-[11px] font-semibold">{s.label}</div>
+                <div className="text-[10px] opacity-80">{s.sub}</div>
               </button>
             ))}
           </div>
@@ -241,17 +256,16 @@ export function ExportModal({ imageSource, luts, onToast }: ExportModalProps) {
           )}
         </div>
 
-        {/* Optional Studio Gallery Border with Live Preview */}
-        <div className="space-y-3 rounded-xl border border-white/10 bg-white/[0.02] p-3.5">
+        {/* Gallery Border */}
+        <div className="space-y-3 border border-[var(--border-strong)] bg-[var(--surface-0)] p-3">
           <ToggleRow
             label="Moldura de Galeria (Passe-partout)"
-            description="Adiciona margem limpa ao redor da foto (opcional)"
+            description="Adiciona margem limpa ao redor da foto"
             checked={options.borderEnabled}
             onChange={(borderEnabled) => updateOptions({ borderEnabled })}
           />
           {options.borderEnabled && (
-            <div className="space-y-3 border-t border-white/10 pt-3">
-              {/* Mini live schematic preview of the border */}
+            <div className="space-y-3 border-t border-[var(--border-subtle)] pt-3">
               <div className="flex justify-center">
                 <div
                   style={{
@@ -264,9 +278,9 @@ export function ExportModal({ imageSource, luts, onToast }: ExportModalProps) {
                           ? '4 / 5'
                           : `${dims.width || 4} / ${dims.height || 5}`,
                   }}
-                  className="flex h-28 flex-col items-center justify-center rounded border border-white/20 shadow-md"
+                  className="flex h-28 flex-col items-center justify-center border border-[var(--border-strong)]"
                 >
-                  <div className="h-full w-full rounded-[2px] bg-gradient-to-br from-zinc-700 to-zinc-900" />
+                  <div className="h-full w-full bg-zinc-800" />
                   {options.borderCaption && (
                     <span
                       className={`font-mono-num mt-1 max-w-full truncate text-[6px] tracking-wider ${
@@ -280,9 +294,9 @@ export function ExportModal({ imageSource, luts, onToast }: ExportModalProps) {
                 </div>
               </div>
 
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs text-zinc-300">Cor do Papel</span>
-                <div className="flex gap-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs text-[var(--ink-2)]">Papel</span>
+                <div className="flex gap-1">
                   {(
                     [
                       { c: '#ffffff', label: 'Branco' },
@@ -293,15 +307,16 @@ export function ExportModal({ imageSource, luts, onToast }: ExportModalProps) {
                     <button
                       key={item.c}
                       type="button"
+                      aria-pressed={options.borderColor === item.c}
                       onClick={() => updateOptions({ borderColor: item.c })}
-                      className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] ${
+                      className={`flex min-h-[38px] items-center gap-1.5 rounded-[2px] border px-2.5 py-1 text-[11px] lg:min-h-[30px] lg:px-2 ${
                         options.borderColor === item.c
-                          ? 'border-amber-400 bg-amber-500/15 text-white'
-                          : 'border-white/10 text-zinc-400'
+                          ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink-1)]'
+                          : 'border-[var(--border-subtle)] text-[var(--ink-2)]'
                       }`}
                     >
                       <span
-                        className="h-3 w-3 rounded-full border border-white/25"
+                        className="h-2.5 w-2.5 border border-white/30"
                         style={{ background: item.c }}
                       />
                       {item.label}
@@ -310,21 +325,22 @@ export function ExportModal({ imageSource, luts, onToast }: ExportModalProps) {
                 </div>
               </div>
 
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs text-zinc-300">Proporção do Quadro</span>
-                <div className="flex gap-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs text-[var(--ink-2)]">Quadro</span>
+                <div className="flex gap-1">
                   {(['auto', '4:5', '1:1'] as const).map((r) => (
                     <button
                       key={r}
                       type="button"
+                      aria-pressed={options.borderRatio === r}
                       onClick={() => updateOptions({ borderRatio: r })}
-                      className={`rounded-lg border px-2.5 py-1 text-[11px] ${
+                      className={`font-mono-num min-h-[38px] rounded-[2px] border px-3 py-1 text-[10px] uppercase lg:min-h-[30px] lg:px-2.5 ${
                         options.borderRatio === r
-                          ? 'border-amber-400 bg-amber-500/15 text-white'
-                          : 'border-white/10 text-zinc-400'
+                          ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                          : 'border-[var(--border-subtle)] text-[var(--ink-2)]'
                       }`}
                     >
-                      {r === 'auto' ? 'Auto' : r}
+                      {r === 'auto' ? 'AUTO' : r}
                     </button>
                   ))}
                 </div>
@@ -352,7 +368,7 @@ export function ExportModal({ imageSource, luts, onToast }: ExportModalProps) {
                   value={options.customCaption ?? ''}
                   onChange={(e) => updateOptions({ customCaption: e.target.value })}
                   placeholder={buildDefaultGalleryCaption(recipe, dims.width, dims.height)}
-                  className="font-mono-num w-full rounded-lg border border-white/10 bg-[#18181f] px-2.5 py-1.5 text-[11px] text-zinc-200 placeholder:text-zinc-500 outline-none focus:border-amber-400/60"
+                  className="font-mono-num w-full rounded-[2px] border border-[var(--border-strong)] bg-[var(--surface-1)] px-2.5 py-2 text-[11px] text-[var(--ink-1)] placeholder:text-[var(--ink-3)]"
                 />
               )}
             </div>
@@ -362,9 +378,9 @@ export function ExportModal({ imageSource, luts, onToast }: ExportModalProps) {
         {/* Progress Indicator */}
         {busy && (
           <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-xs text-amber-200">
+            <div className="flex items-center justify-between text-xs text-[var(--accent)]">
               <span className="flex items-center gap-1.5">
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
                 {batchStatus ?? 'Renderizando em resolução máxima…'}
               </span>
               <span className="font-mono-num">{progress}%</span>
@@ -373,15 +389,15 @@ export function ExportModal({ imageSource, luts, onToast }: ExportModalProps) {
               aria-label="Progresso da exportação"
               value={progress}
               max={100}
-              className="h-2 w-full overflow-hidden rounded-full"
+              className="studio-progress"
             />
           </div>
         )}
 
         {lastInfo && !busy && (
-          <div className="flex items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-200">
-            <Check className="h-4 w-4 shrink-0" />
-            <span>Último export: {lastInfo}</span>
+          <div className="font-mono-num flex items-center gap-2 border border-[var(--lut-tone)] bg-[#34d399]/10 px-3 py-2 text-[11px] text-[var(--lut-tone)]">
+            <Check className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>{lastInfo}</span>
           </div>
         )}
 
@@ -391,10 +407,10 @@ export function ExportModal({ imageSource, luts, onToast }: ExportModalProps) {
             type="button"
             disabled={busy || !imageSource}
             onClick={() => handleExport('download')}
-            className="flex min-w-[170px] flex-1 items-center justify-center gap-2 rounded-xl bg-amber-500 px-4 py-3 text-sm font-semibold text-zinc-950 transition hover:bg-amber-400 disabled:opacity-50"
+            className="font-mono-num flex min-h-[44px] min-w-[170px] flex-1 items-center justify-center gap-1.5 rounded-[2px] bg-[var(--accent)] px-4 py-2.5 text-xs font-bold tracking-wider text-[var(--accent-ink)] uppercase transition hover:brightness-110 disabled:opacity-50"
           >
-            <Download className="h-4 w-4" />
-            <span>Baixar Alta Resolução</span>
+            <span>BAIXAR ALTA RESOLUÇÃO</span>
+            <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
           </button>
 
           {canCopyClipboard && (
@@ -403,10 +419,10 @@ export function ExportModal({ imageSource, luts, onToast }: ExportModalProps) {
               disabled={busy || !imageSource}
               onClick={() => handleExport('copy')}
               title="Copiar imagem final para a área de transferência"
-              className="flex items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-3.5 py-3 text-xs font-medium text-white transition hover:bg-white/10 disabled:opacity-50"
+              className="font-mono-num flex min-h-[44px] items-center justify-center gap-1.5 rounded-[2px] border border-[var(--border-strong)] bg-[var(--surface-0)] px-3.5 text-[11px] font-semibold text-[var(--ink-1)] uppercase transition hover:border-[var(--ink-2)] disabled:opacity-50"
             >
-              <ClipboardCopy className="h-4 w-4" />
-              <span>Copiar</span>
+              <ClipboardCopy className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>COPIAR</span>
             </button>
           )}
 
@@ -415,16 +431,16 @@ export function ExportModal({ imageSource, luts, onToast }: ExportModalProps) {
               type="button"
               disabled={busy || !imageSource}
               onClick={() => handleExport('share')}
-              className="flex items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-3.5 py-3 text-xs font-medium text-white transition hover:bg-white/10 disabled:opacity-50"
+              className="font-mono-num flex min-h-[44px] items-center justify-center gap-1.5 rounded-[2px] border border-[var(--border-strong)] bg-[var(--surface-0)] px-3.5 text-[11px] font-semibold text-[var(--ink-1)] uppercase transition hover:border-[var(--ink-2)] disabled:opacity-50"
             >
-              <Share2 className="h-4 w-4" />
-              <span>Enviar</span>
+              <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>ENVIAR</span>
             </button>
           )}
         </div>
 
-        {/* Batch Export Section */}
-        <div className="border-t border-white/10 pt-4">
+        {/* Batch Export */}
+        <div className="border-t border-[var(--border-subtle)] pt-4">
           <input
             ref={batchInputRef}
             type="file"
@@ -440,21 +456,21 @@ export function ExportModal({ imageSource, luts, onToast }: ExportModalProps) {
             type="button"
             disabled={busy}
             onClick={() => batchInputRef.current?.click()}
-            className="flex w-full items-center justify-between rounded-xl border border-dashed border-white/15 bg-white/[0.02] px-4 py-3 text-left transition hover:border-amber-400/50 hover:bg-white/[0.04] disabled:opacity-50"
+            className="flex w-full items-center justify-between gap-3 border border-dashed border-[var(--border-strong)] bg-[var(--surface-0)] px-3.5 py-3 text-left transition hover:border-[var(--accent)] disabled:opacity-50"
           >
             <div className="flex items-center gap-3">
-              <FolderArchive className="h-5 w-5 text-zinc-400" />
+              <FolderArchive className="h-4 w-4 shrink-0 text-[var(--ink-2)]" aria-hidden="true" />
               <div>
-                <div className="text-xs font-semibold text-zinc-200">
-                  Aplicar receita em lote (Batch → ZIP)
+                <div className="text-xs font-semibold text-[var(--ink-1)]">
+                  Aplicar receita em lote (Lote → ZIP)
                 </div>
-                <div className="text-[11px] text-zinc-500">
-                  Selecione várias fotos e exporte todas em resolução original
+                <div className="text-[11px] text-[var(--ink-3)]">
+                  Selecione várias fotos e exporte em resolução original
                 </div>
               </div>
             </div>
-            <span className="rounded-lg bg-white/5 px-2.5 py-1 text-[11px] font-medium text-zinc-300">
-              Selecionar
+            <span className="font-mono-num shrink-0 border border-[var(--border-strong)] px-2 py-1 text-[10px] font-semibold text-[var(--ink-2)] uppercase">
+              ABRIR
             </span>
           </button>
         </div>
@@ -462,3 +478,4 @@ export function ExportModal({ imageSource, luts, onToast }: ExportModalProps) {
     </StudioDialog>
   );
 }
+export default ExportModal;

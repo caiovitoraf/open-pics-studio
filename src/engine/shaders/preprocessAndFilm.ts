@@ -89,18 +89,29 @@ void main() {
   vec2 px = 1.0 / max(u_outRes, vec2(1.0));
   vec3 col = sampleSrc(fullUv);
 
-  // Optional pre-blur (9-tap weighted)
+  // Optional pre-blur (2-ring 17-tap Gaussian-weighted to prevent 8-way ghosting on 4K exports)
   if (u_blur > 0.05) {
     float r = u_blur * (max(u_outRes.x, u_outRes.y) / 1000.0);
-    vec3 acc = col * 0.25;
-    acc += sampleSrc(fullUv + vec2(r, 0.0) * px) * 0.125;
-    acc += sampleSrc(fullUv - vec2(r, 0.0) * px) * 0.125;
-    acc += sampleSrc(fullUv + vec2(0.0, r) * px) * 0.125;
-    acc += sampleSrc(fullUv - vec2(0.0, r) * px) * 0.125;
-    acc += sampleSrc(fullUv + vec2(r, r) * 0.707 * px) * 0.0625;
-    acc += sampleSrc(fullUv + vec2(-r, r) * 0.707 * px) * 0.0625;
-    acc += sampleSrc(fullUv + vec2(r, -r) * 0.707 * px) * 0.0625;
-    acc += sampleSrc(fullUv + vec2(-r, -r) * 0.707 * px) * 0.0625;
+    float rIn = r * 0.5;
+    vec3 acc = col * 0.16;
+    // Inner ring (8 taps, weight 0.48)
+    acc += sampleSrc(fullUv + vec2(rIn, 0.0) * px) * 0.07;
+    acc += sampleSrc(fullUv - vec2(rIn, 0.0) * px) * 0.07;
+    acc += sampleSrc(fullUv + vec2(0.0, rIn) * px) * 0.07;
+    acc += sampleSrc(fullUv - vec2(0.0, rIn) * px) * 0.07;
+    acc += sampleSrc(fullUv + vec2(rIn, rIn) * 0.707 * px) * 0.05;
+    acc += sampleSrc(fullUv + vec2(-rIn, rIn) * 0.707 * px) * 0.05;
+    acc += sampleSrc(fullUv + vec2(rIn, -rIn) * 0.707 * px) * 0.05;
+    acc += sampleSrc(fullUv + vec2(-rIn, -rIn) * 0.707 * px) * 0.05;
+    // Outer ring (8 taps, weight 0.36)
+    acc += sampleSrc(fullUv + vec2(r, 0.0) * px) * 0.055;
+    acc += sampleSrc(fullUv - vec2(r, 0.0) * px) * 0.055;
+    acc += sampleSrc(fullUv + vec2(0.0, r) * px) * 0.055;
+    acc += sampleSrc(fullUv - vec2(0.0, r) * px) * 0.055;
+    acc += sampleSrc(fullUv + vec2(r, r) * 0.707 * px) * 0.035;
+    acc += sampleSrc(fullUv + vec2(-r, r) * 0.707 * px) * 0.035;
+    acc += sampleSrc(fullUv + vec2(r, -r) * 0.707 * px) * 0.035;
+    acc += sampleSrc(fullUv + vec2(-r, -r) * 0.707 * px) * 0.035;
     col = acc;
   }
 
@@ -140,9 +151,9 @@ void main() {
   contrastFactor *= contrastFactor;
   col = (col - 0.5) * contrastFactor + 0.5;
 
-  // Gamma
+  // Gamma (epsilon-guarded against pow(0.0, y) NaN on mobile GPUs)
   col = max(col, 0.0);
-  col = pow(col, vec3(1.0 / max(0.05, u_gamma)));
+  col = pow(max(col, vec3(1e-5)), vec3(1.0 / max(0.05, u_gamma))) * step(vec3(1e-5), col);
 
   // Vibrance (boosts muted tones while protecting already-saturated colors & skin)
   if (abs(u_vibrance) > 0.5) {
@@ -193,9 +204,17 @@ uniform vec2 u_tileScale;
 uniform float u_resScale;
 
 uniform mat3 u_colorMatrix;
+uniform vec3 u_channelGamma;
 uniform vec3 u_shadowTint;
 uniform vec3 u_midtoneTint;
 uniform vec3 u_highlightTint;
+uniform vec3 u_fadeColor;
+uniform float u_colorDepth;
+uniform float u_bleachBypass;
+uniform int u_hasHslAdjust;
+uniform vec3 u_hueShift;
+uniform vec3 u_hueSat;
+uniform vec3 u_hueLuma;
 uniform int u_isMono;
 uniform vec3 u_monoWeights;
 
@@ -224,6 +243,12 @@ vec3 filmSCurve(vec3 x, float strength) {
   return mix(x, s, clamp(strength, -0.5, 1.0));
 }
 
+float hueBandWeight(float hDeg, float centerDeg, float widthDeg) {
+  float d = abs(mod(hDeg - centerDeg + 540.0, 360.0) - 180.0);
+  float t = clamp(1.0 - d / widthDeg, 0.0, 1.0);
+  return t * t * (3.0 - 2.0 * t);
+}
+
 void main() {
   vec2 fullUv = u_tileOffset + v_uv * u_tileScale;
   vec3 base = texture(u_tex, v_uv).rgb;
@@ -244,12 +269,37 @@ void main() {
     col += n * bright * u_ccdBloom * 0.45;
   }
 
+  // 1b. Selective 3-band spectral HSL response (R/Skin, G/Foliage, B/Sky)
+  // Runs BEFORE monochrome conversion so B&W IR (Wood Effect) & Ortho work authentically!
+  if (u_hasHslAdjust == 1) {
+    vec3 excess = max(col - 1.0, 0.0);
+    vec3 clamped = clamp(col, 0.0, 1.0);
+    vec3 hsl = rgb2hsl(clamped);
+    float chromaGate = smoothstep(0.05, 0.26, hsl.y);
+    if (chromaGate > 0.001) {
+      float hDeg = hsl.x * 360.0;
+      float wR = hueBandWeight(hDeg, 12.0, 56.0);
+      float wG = hueBandWeight(hDeg, 112.0, 68.0);
+      float wB = hueBandWeight(hDeg, 215.0, 74.0);
+      float dHue = (wR * u_hueShift.r + wG * u_hueShift.g + wB * u_hueShift.b) * chromaGate;
+      float dSat = (wR * u_hueSat.r + wG * u_hueSat.g + wB * u_hueSat.b) * chromaGate;
+      float dLum = (wR * u_hueLuma.r + wG * u_hueLuma.g + wB * u_hueLuma.b) * chromaGate;
+      hsl.x = fract(hsl.x + dHue / 360.0);
+      hsl.y = clamp(hsl.y * (1.0 + dSat), 0.0, 1.0);
+      hsl.z = clamp(hsl.z + dLum * (0.25 + 0.75 * hsl.z) * (1.0 - hsl.z * 0.35), 0.0, 1.0);
+      col = hsl2rgb(hsl) + excess;
+    }
+  }
+
   // 2. Emulsion 3x3 color matrix (or monochrome silver response)
   if (u_isMono == 1) {
-    col = vec3(dot(col, u_monoWeights));
+    col = vec3(max(0.0, dot(col, u_monoWeights)));
   } else {
     col = max(u_colorMatrix * col, 0.0);
   }
+
+  // 2b. Per-channel emulsion cross-curves (R/G/B independent gamma)
+  col = pow(max(col, vec3(1e-5)), u_channelGamma) * step(vec3(1e-5), col);
 
   // 3. Tonal split weighting (shadows / midtones / highlights)
   float y = clamp(luma(col), 0.0, 1.0);
@@ -283,15 +333,32 @@ void main() {
   col = clamp(col, 0.0, 1.0);
   col = filmSCurve(col, u_filmContrast);
 
+  // 7b. Color Chrome dye depth (deepens heavily saturated colors like Velvia / Classic Neg / Ektar)
+  if (u_isMono == 0 && abs(u_colorDepth) > 0.005) {
+    float maxC = max(max(col.r, col.g), col.b);
+    float minC = min(min(col.r, col.g), col.b);
+    float chroma = clamp(maxC - minC, 0.0, 1.0);
+    col = clamp(col * (1.0 - u_colorDepth * chroma * chroma * 0.48), 0.0, 1.0);
+  }
+
+  // 7c. Chemical Bleach Bypass (silver retention overlay + partial desaturation)
+  if (u_bleachBypass > 0.005) {
+    float lum = clamp(luma(col), 0.0, 1.0);
+    vec3 silver = filmSCurve(vec3(lum), 0.85);
+    vec3 over = mix(2.0 * col * silver, 1.0 - 2.0 * (1.0 - col) * (1.0 - silver), step(0.5, col));
+    vec3 desat = mix(col, vec3(lum), 0.52 * u_bleachBypass);
+    col = clamp(mix(col, mix(desat, over, 0.62), u_bleachBypass), 0.0, 1.0);
+  }
+
   // 8. Saturation adjustment
   if (u_isMono == 0 && abs(u_filmSaturation) > 0.005) {
     float l = luma(col);
     col = mix(vec3(l), col, 1.0 + u_filmSaturation);
   }
 
-  // 9. Analog Lifted Blacks (Fade)
+  // 9. Analog Lifted Blacks (Fade with per-emulsion base color)
   if (u_fade > 0.001) {
-    col = mix(vec3(u_fade * 0.85, u_fade * 0.88, u_fade * 0.92), vec3(1.0 - u_fade * 0.12), col);
+    col = mix(u_fade * u_fadeColor, vec3(1.0 - u_fade * 0.12), col);
   }
 
   // 10. Self-contained per-layer 35mm Halation (e.g. CineStill 800T — never leaks when layer changes!)
@@ -317,6 +384,8 @@ out vec4 fragColor;
 uniform sampler2D u_tex;
 uniform sampler2D u_lutTex;
 uniform float u_lutSize;
+uniform vec3 u_domainMin;
+uniform vec3 u_domainMax;
 uniform vec2 u_fullRes;
 uniform vec2 u_tileOffset;
 uniform vec2 u_tileScale;
@@ -326,7 +395,8 @@ ${COMPOSITE_EFFECT_FOOTER}
 
 vec3 sampleLut3D(vec3 color) {
   float size = u_lutSize;
-  vec3 c = clamp(color, 0.0, 1.0);
+  vec3 span = max(u_domainMax - u_domainMin, vec3(1e-5));
+  vec3 c = clamp((color - u_domainMin) / span, 0.0, 1.0);
   float bCoord = c.b * (size - 1.0);
   float b0 = floor(bCoord);
   float b1 = min(size - 1.0, b0 + 1.0);

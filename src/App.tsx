@@ -1,20 +1,38 @@
 import {
+  ArrowUpRight,
   Bookmark,
   Dices,
-  Download,
   ImagePlus,
   Images,
+  MoreHorizontal,
   Redo2,
   RotateCcw,
   Undo2,
+  X,
 } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { CanvasViewport } from './components/CanvasViewport';
 import { ControlPanel } from './components/ControlPanel';
 import { EffectDock } from './components/EffectDock';
-import { ExportModal } from './components/ExportModal';
-import { PresetModal } from './components/PresetModal';
+import { MobileGridDeck } from './components/MobileGridDeck';
 import { toErrorDiffusionParams, toPixelSortParams } from './engine/cpuEffects';
+
+const ExportModal = lazy(() => import('./components/ExportModal'));
+const PresetModal = lazy(() => import('./components/PresetModal'));
+
+function useIsDesktop(): boolean {
+  const [isDesktop, setIsDesktop] = useState(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(min-width: 1024px)').matches : true
+  );
+  useEffect(() => {
+    const mq = window.matchMedia('(min-width: 1024px)');
+    const onChange = (e: MediaQueryListEvent) => setIsDesktop(e.matches);
+    setIsDesktop(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+  return isDesktop;
+}
 import { clampProportional, computeCropGeometry } from './engine/cropMath';
 import type { WorkerRequest, WorkerResponse } from './engine/effectWorker';
 import {
@@ -39,7 +57,7 @@ import {
   type WorkerLayerOutput,
 } from './engine/WebGLRenderer';
 import { readRecipeFromCurrentUrl } from './store/recipeCodec';
-import { MAX_LAYERS, useEditorStore } from './store/useEditorStore';
+import { MAX_LAYERS, UI_ACCENTS, useEditorStore } from './store/useEditorStore';
 
 interface CachedCpuLayer {
   cacheKey: string;
@@ -56,6 +74,10 @@ export function App() {
   const splitComparePos = useEditorStore((s) => s.splitComparePos);
   const splitAxis = useEditorStore((s) => s.splitAxis);
   const showHistogram = useEditorStore((s) => s.showHistogram);
+  const uiAccent = useEditorStore((s) => s.uiAccent);
+  const exportModalOpen = useEditorStore((s) => s.exportModalOpen);
+  const presetModalOpen = useEditorStore((s) => s.presetModalOpen);
+  const isDesktop = useIsDesktop();
 
   const undo = useEditorStore((s) => s.undo);
   const redo = useEditorStore((s) => s.redo);
@@ -66,11 +88,13 @@ export function App() {
   const addLutLayer = useEditorStore((s) => s.addLutLayer);
   const removeLayersByLutId = useEditorStore((s) => s.removeLayersByLutId);
   const applyRecipe = useEditorStore((s) => s.applyRecipe);
+  const setUiAccent = useEditorStore((s) => s.setUiAccent);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const rendererRef = useRef<WebGLRenderer | null>(null);
   const workerRef = useRef<Worker | null>(null);
   const workerReqIdRef = useRef(0);
+  const workerLastPostedIdRef = useRef(0);
   const workerBusyRef = useRef(false);
   const workerPendingResolveRef = useRef<((resp: WorkerResponse | null) => void) | null>(null);
   const workerCacheRef = useRef(new Map<string, CachedCpuLayer>());
@@ -78,6 +102,7 @@ export function App() {
   const histLastTimeRef = useRef(0);
   const thumbGenRef = useRef(new ThumbnailGenerator());
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const headerRef = useRef<HTMLElement>(null);
 
   const [imageSource, setImageSource] = useState<LoadedImageSource | null>(null);
   const [sampleIndex, setSampleIndex] = useState(0);
@@ -88,6 +113,7 @@ export function App() {
   const [supportsFloatFbo, setSupportsFloatFbo] = useState(false);
   const [renderNonce, setRenderNonce] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -117,17 +143,37 @@ export function App() {
     };
   }, []);
 
-  // Apply recipe from URL hash if user scanned a PC <-> Phone QR code
+  // Apply recipe from URL hash on mount AND on hashchange (PC <-> Phone QR sync)
   useEffect(() => {
-    const fromUrl = readRecipeFromCurrentUrl();
-    if (fromUrl) {
-      applyRecipe(fromUrl);
-      showToast('Receita carregada pelo link compartilhado!');
+    const syncFromHash = () => {
+      const { found, recipe: fromUrl } = readRecipeFromCurrentUrl();
+      if (!found) return;
+      if (fromUrl) {
+        applyRecipe(fromUrl);
+        showToast('Receita carregada pelo link compartilhado.');
+      } else {
+        showToast('Link de receita inválido ou corrompido.');
+      }
       window.history.replaceState(null, '', window.location.pathname + window.location.search);
-    }
+    };
+    syncFromHash();
+    window.addEventListener('hashchange', syncFromHash);
+    return () => window.removeEventListener('hashchange', syncFromHash);
   }, [applyRecipe, showToast]);
 
-  // Initialize WebGL2 Renderer & Single Persistent Worker (with coalescing + clean error settlement)
+  // Dismiss mobile overflow menu when clicking outside header
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (headerRef.current && !headerRef.current.contains(e.target as Node)) {
+        setMobileMenuOpen(false);
+      }
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    return () => window.removeEventListener('pointerdown', onPointerDown);
+  }, [mobileMenuOpen]);
+
+  // Initialize WebGL2 Renderer & Single Persistent Worker
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -142,15 +188,13 @@ export function App() {
       workerBusyRef.current = false;
       const resolve = workerPendingResolveRef.current;
       workerPendingResolveRef.current = null;
-      if (resolve) {
-        if (ev.data.error) {
-          showToast(ev.data.error);
-          resolve(null);
-        } else {
-          resolve(ev.data);
-        }
+      if (ev.data.error) {
+        setIsWorkerBusy(false);
+        showToast(ev.data.error);
+        resolve?.(null);
+        return;
       }
-      // If a newer render was deferred while worker was busy, kick it now!
+      resolve?.(ev.data);
       if (ev.data.id !== workerReqIdRef.current) {
         setRenderNonce((n) => n + 1);
       }
@@ -162,15 +206,19 @@ export function App() {
       setIsWorkerBusy(false);
       showToast('Erro ao processar efeito na CPU.');
       resolve?.(null);
+      if (workerLastPostedIdRef.current !== workerReqIdRef.current) {
+        setRenderNonce((n) => n + 1);
+      }
     };
     workerRef.current = worker;
 
     return () => {
-      thumbGenRef.current.cancel();
+      thumbGenRef.current.dispose();
       workerPendingResolveRef.current = null;
       workerBusyRef.current = false;
       worker.terminate();
-      renderer.dispose(true);
+      // Pass false so React StrictMode / Vite HMR remounts on the same <canvas> keep a live WebGL2 context
+      renderer.dispose(false);
       rendererRef.current = null;
     };
   }, [showToast]);
@@ -193,7 +241,7 @@ export function App() {
     });
   }, []);
 
-  // Load initial sample photo on startup with error handling
+  // Load initial sample photo on startup
   useEffect(() => {
     let active = true;
     const seq = ++sampleLoadSeqRef.current;
@@ -255,7 +303,9 @@ export function App() {
       const added = addLutLayer(record.id, record.name, true);
       showToast(
         added
-          ? `LUT 3D "${record.name}" (${record.size}³) salva e empilhada!`
+          ? record.persisted === false
+            ? `LUT "${record.name}" empilhada (apenas nesta sessão — armazenamento local bloqueado).`
+            : `LUT 3D "${record.name}" (${record.size}³) salva e empilhada.`
           : `LUT salva na biblioteca (limite de ${MAX_LAYERS} camadas atingido).`
       );
     } catch (err) {
@@ -270,9 +320,13 @@ export function App() {
     showToast('LUT removida da biblioteca local.');
   };
 
-  // Global keyboard shortcuts (disabled while any modal <dialog> is open or editing inputs)
+  // Global keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && mobileMenuOpen) {
+        setMobileMenuOpen(false);
+        return;
+      }
       if (document.querySelector('dialog[open]')) return;
       const el = e.target as HTMLElement | null;
       if (el?.isContentEditable) return;
@@ -288,6 +342,9 @@ export function App() {
       }
     };
     const onPaste = (e: ClipboardEvent) => {
+      if (document.querySelector('dialog[open]')) return;
+      const el = e.target as HTMLElement | null;
+      if (el?.isContentEditable || el?.tagName === 'INPUT' || el?.tagName === 'TEXTAREA') return;
       const items = e.clipboardData?.items;
       if (!items) return;
       for (const item of items) {
@@ -306,9 +363,9 @@ export function App() {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('paste', onPaste);
     };
-  }, [undo, redo, handleFileLoad]);
+  }, [undo, redo, handleFileLoad, mobileMenuOpen]);
 
-  // Restore textures & force re-render if WebGL context is ever lost on mobile resume
+  // Restore WebGL textures on mobile resume
   useEffect(() => {
     const renderer = rendererRef.current;
     if (!renderer) return;
@@ -319,12 +376,11 @@ export function App() {
     });
   }, [imageSource, luts]);
 
-  // Real-time GPU Ping-Pong + Coalesced, Leak-Free CPU Worker Render Loop
+  // Real-time GPU Ping-Pong + Coalesced CPU Worker Render Loop
   useEffect(() => {
     const renderer = rendererRef.current;
     if (!renderer || !imageSource) return;
 
-    // Prune stale CPU cache entries for deleted/replaced layers (eliminates ~4MB/layer RAM leak!)
     const liveIds = new Set(recipe.layers.map((l) => l.id));
     for (const key of workerCacheRef.current.keys()) {
       if (!liveIds.has(key)) workerCacheRef.current.delete(key);
@@ -357,6 +413,9 @@ export function App() {
           splitAxis,
           soloLayerId,
         });
+        setSupportsFloatFbo((prev) =>
+          prev === renderer.supportsFloatFbo ? prev : renderer.supportsFloatFbo
+        );
         updateHistogramThrottled();
       });
       return () => cancelAnimationFrame(raf);
@@ -400,7 +459,6 @@ export function App() {
       return () => cancelAnimationFrame(raf);
     }
 
-    // Coalescing guard: if worker is currently executing an older job, wait for its onmessage to re-trigger renderNonce!
     if (workerBusyRef.current) {
       setIsWorkerBusy(true);
       return;
@@ -447,6 +505,7 @@ export function App() {
 
         const resp = await new Promise<WorkerResponse | null>((resolve) => {
           workerBusyRef.current = true;
+          workerLastPostedIdRef.current = currentRunId;
           workerPendingResolveRef.current = resolve;
           const buf = upstream.data.buffer as ArrayBuffer;
           const req: WorkerRequest =
@@ -469,10 +528,22 @@ export function App() {
                   buffer: buf,
                   params: toErrorDiffusionParams(layer.effectParams),
                 };
-          worker.postMessage(req, [buf]);
+          try {
+            worker.postMessage(req, [buf]);
+          } catch {
+            workerBusyRef.current = false;
+            workerPendingResolveRef.current = null;
+            setIsWorkerBusy(false);
+            resolve(null);
+          }
         });
 
-        if (cancelled || !resp || currentRunId !== workerReqIdRef.current) return;
+        if (!resp) {
+          setIsWorkerBusy(false);
+          return;
+        }
+        // Always cache valid completed CPU outputs BEFORE checking cancellation/newer viewport runs
+        // (e.g., dragging split-compare curtain while worker finishes will hit cache immediately!)
         const output: WorkerLayerOutput = {
           data: new Uint8ClampedArray(resp.buffer),
           width: resp.width,
@@ -481,6 +552,8 @@ export function App() {
         };
         workerCacheRef.current.set(layer.id, { cacheKey, output });
         resolvedOutputs.set(layer.id, output);
+
+        if (cancelled || currentRunId !== workerReqIdRef.current) return;
       }
 
       if (cancelled || currentRunId !== workerReqIdRef.current) return;
@@ -519,7 +592,7 @@ export function App() {
   }, [showHistogram]);
 
   return (
-    <div className="flex h-[100dvh] w-screen flex-col overflow-hidden bg-[#0a0a0d] text-[#f3f3f6]">
+    <div className="flex h-[100dvh] w-full flex-col overflow-hidden bg-[var(--surface-0)] text-[var(--ink-1)]">
       <input
         ref={fileInputRef}
         type="file"
@@ -532,107 +605,258 @@ export function App() {
         }}
       />
 
-      <header className="z-30 flex h-12 shrink-0 items-center justify-between gap-1.5 border-b border-white/10 bg-[#0d0d12]/95 px-2.5 backdrop-blur-xl sm:gap-2 sm:px-3">
-        <div className="flex items-center gap-1.5 sm:gap-2">
-          <div className="flex items-center gap-2">
-            <img src="/icon.svg" alt="" className="h-6 w-6 rounded-md" />
-            <h1 className="hidden text-xs font-bold tracking-wider text-white uppercase md:block">
-              OpenPics
-            </h1>
+      {/* ─── TOP INSTRUMENT BAR (44px, flat 1px hairline) ─── */}
+      <header
+        ref={headerRef}
+        className="pt-safe z-30 shrink-0 border-b border-[var(--border-strong)] bg-[var(--surface-0)]"
+      >
+        <div className="flex h-11 items-center justify-between gap-2 px-2.5 sm:px-3">
+          {/* Left: Brand Lockup + Open Photo */}
+          <div className="flex min-w-0 items-center gap-2">
+            <div className="flex shrink-0 items-center gap-1.5">
+              <img src="/icon.svg" alt="" className="h-5 w-5" />
+              <h1 className="font-mono-num text-[11px] font-bold tracking-[0.14em] text-[var(--ink-1)] uppercase">
+                OPENPICS <span className="text-[var(--accent)]">┼</span>
+              </h1>
+            </div>
+
+            <div className="hidden h-4 w-px bg-[var(--border-strong)] sm:block" />
+
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="font-mono-num flex h-9 shrink-0 items-center gap-1.5 rounded-[2px] border border-[var(--border-strong)] bg-[var(--surface-1)] px-2.5 text-[11px] font-semibold tracking-wider text-[var(--ink-1)] uppercase transition hover:border-[var(--ink-2)] hover:bg-[var(--surface-2)] lg:h-8"
+            >
+              <ImagePlus className="h-3.5 w-3.5 text-[var(--accent)]" aria-hidden="true" />
+              <span className="sm:hidden">FOTO</span>
+              <span className="hidden sm:inline">ABRIR FOTO</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleCycleSample}
+              title="Trocar imagem de exemplo"
+              aria-label="Trocar imagem de exemplo"
+              className="font-mono-num hidden h-8 shrink-0 items-center gap-1.5 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--surface-1)] px-2.5 text-[10px] font-medium tracking-wider text-[var(--ink-2)] uppercase transition hover:border-[var(--border-strong)] hover:text-[var(--ink-1)] lg:flex"
+            >
+              <Images className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>EXEMPLO</span>
+            </button>
           </div>
 
-          <div className="hidden h-4 w-px bg-white/10 sm:block" />
+          {/* Right: Clean Mobile 3-action group / Full Desktop Console Bar */}
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              disabled={pastLen === 0}
+              onClick={undo}
+              title="Desfazer (Ctrl+Z)"
+              aria-label="Desfazer"
+              className="flex h-9 w-9 items-center justify-center rounded-[2px] border border-[var(--border-strong)] bg-[var(--surface-1)] text-[var(--ink-2)] transition hover:text-[var(--ink-1)] disabled:opacity-30 lg:h-8 lg:w-8"
+            >
+              <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
 
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            className="flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-white/15 bg-white/[0.06] px-2.5 text-xs font-medium text-white transition hover:bg-white/12 sm:h-8"
-          >
-            <ImagePlus className="h-3.5 w-3.5 text-amber-400" />
-            <span className="sm:hidden">Foto</span>
-            <span className="hidden sm:inline">Abrir Foto</span>
-          </button>
+            <button
+              type="button"
+              disabled={futureLen === 0}
+              onClick={redo}
+              title="Refazer (Ctrl+Shift+Z)"
+              aria-label="Refazer"
+              className="hidden h-8 w-8 items-center justify-center rounded-[2px] border border-[var(--border-strong)] bg-[var(--surface-1)] text-[var(--ink-2)] transition hover:text-[var(--ink-1)] disabled:opacity-30 lg:flex"
+            >
+              <Redo2 className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
 
-          <button
-            type="button"
-            onClick={handleCycleSample}
-            title="Trocar imagem de exemplo"
-            aria-label="Trocar imagem de exemplo"
-            className="flex h-9 w-9 shrink-0 items-center justify-center gap-1 rounded-lg border border-white/10 bg-white/[0.02] text-xs text-zinc-400 transition hover:bg-white/10 hover:text-white sm:h-8 sm:w-auto sm:px-2"
-          >
-            <Images className="h-3.5 w-3.5" />
-            <span className="hidden md:inline">Exemplo</span>
-          </button>
+            {/* Desktop secondary actions */}
+            <button
+              type="button"
+              onClick={randomizeCreative}
+              title="Explorar combinação aleatória (Filme + Efeito)"
+              aria-label="Explorar combinação aleatória"
+              className="font-mono-num hidden h-8 items-center gap-1.5 rounded-[2px] border border-[var(--border-strong)] bg-[var(--surface-1)] px-2.5 text-[10px] font-semibold tracking-wider text-[var(--ink-1)] uppercase transition hover:border-[var(--accent-border)] lg:flex"
+            >
+              <Dices className="h-3.5 w-3.5 text-[var(--accent)]" aria-hidden="true" />
+              <span>EXPLORAR</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setPresetModalOpen(true)}
+              title="Presets e Sincronização QR Code"
+              aria-label="Presets e Sincronização QR Code"
+              className="font-mono-num hidden h-8 items-center gap-1.5 rounded-[2px] border border-[var(--border-strong)] bg-[var(--surface-1)] px-2.5 text-[10px] font-semibold tracking-wider text-[var(--ink-1)] uppercase transition hover:border-[var(--ink-2)] lg:flex"
+            >
+              <Bookmark className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>PRESETS</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={resetAll}
+              title="Limpar todos os ajustes"
+              aria-label="Limpar todos os ajustes"
+              className="hidden h-8 w-8 items-center justify-center rounded-[2px] border border-[var(--border-strong)] bg-[var(--surface-1)] text-[var(--ink-2)] transition hover:text-[var(--ink-1)] lg:flex"
+            >
+              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+
+            {/* Desktop UI Accent Swatch Selector */}
+            <div
+              role="group"
+              aria-label="Cor de acento da interface"
+              className="hidden h-8 items-center gap-1.5 rounded-[2px] border border-[var(--border-subtle)] bg-[var(--surface-1)] px-2 xl:flex"
+            >
+              {UI_ACCENTS.map((a) => {
+                const active = uiAccent === a.id;
+                return (
+                  <button
+                    key={a.id}
+                    type="button"
+                    onClick={() => setUiAccent(a.id)}
+                    title={`Acento: ${a.label}`}
+                    aria-label={`Acento de interface ${a.label}`}
+                    aria-pressed={active}
+                    className={`h-3.5 w-3.5 rounded-[1px] border transition ${
+                      active ? 'scale-110 border-white' : 'border-black/60 opacity-65 hover:opacity-100'
+                    }`}
+                    style={{ backgroundColor: a.hex }}
+                  />
+                );
+              })}
+            </div>
+
+            {/* Mobile Overflow Menu Button (keeps mobile header to 4 uncluttered controls!) */}
+            <button
+              type="button"
+              aria-expanded={mobileMenuOpen}
+              aria-label="Mais ferramentas do estúdio"
+              onClick={() => setMobileMenuOpen((v) => !v)}
+              className={`flex h-9 w-9 items-center justify-center rounded-[2px] border transition lg:hidden ${
+                mobileMenuOpen
+                  ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                  : 'border-[var(--border-strong)] bg-[var(--surface-1)] text-[var(--ink-1)]'
+              }`}
+            >
+              {mobileMenuOpen ? (
+                <X className="h-4 w-4" aria-hidden="true" />
+              ) : (
+                <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
+              )}
+            </button>
+
+            {/* Primary Export CTA */}
+            <button
+              type="button"
+              onClick={() => setExportModalOpen(true)}
+              className="font-mono-num flex h-9 shrink-0 items-center gap-1 rounded-[2px] bg-[var(--accent)] px-3 text-[11px] font-bold tracking-wider text-[var(--accent-ink)] uppercase transition hover:brightness-110 lg:h-8"
+            >
+              <span className="sm:hidden">HD</span>
+              <span className="hidden sm:inline">EXPORTAR HD</span>
+              <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
         </div>
 
-        <div className="flex items-center gap-1 sm:gap-1.5">
-          <button
-            type="button"
-            disabled={pastLen === 0}
-            onClick={undo}
-            title="Desfazer (Ctrl+Z)"
-            aria-label="Desfazer"
-            className="flex h-9 w-8 items-center justify-center rounded-lg border border-white/10 bg-white/[0.03] text-zinc-300 transition hover:bg-white/10 disabled:opacity-30 sm:h-8"
-          >
-            <Undo2 className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            disabled={futureLen === 0}
-            onClick={redo}
-            title="Refazer (Ctrl+Shift+Z / Ctrl+Y)"
-            aria-label="Refazer"
-            className="flex h-9 w-8 items-center justify-center rounded-lg border border-white/10 bg-white/[0.03] text-zinc-300 transition hover:bg-white/10 disabled:opacity-30 sm:h-8"
-          >
-            <Redo2 className="h-3.5 w-3.5" />
-          </button>
+        {/* Mobile Compact Hardware Utility Tray (drops down on demand, never blocks permanently) */}
+        {mobileMenuOpen && (
+          <div className="border-t border-[var(--border-strong)] bg-[var(--surface-1)] lg:hidden">
+            <div className="grid grid-cols-5 divide-x divide-[var(--border-subtle)] border-b border-[var(--border-subtle)]">
+              <button
+                type="button"
+                disabled={futureLen === 0}
+                onClick={() => {
+                  redo();
+                  setMobileMenuOpen(false);
+                }}
+                className="font-mono-num flex h-12 flex-col items-center justify-center gap-1 text-[9px] font-semibold text-[var(--ink-1)] uppercase disabled:opacity-30"
+              >
+                <Redo2 className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>REFAZER</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  handleCycleSample();
+                  setMobileMenuOpen(false);
+                }}
+                className="font-mono-num flex h-12 flex-col items-center justify-center gap-1 text-[9px] font-semibold text-[var(--ink-1)] uppercase"
+              >
+                <Images className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>EXEMPLO</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  randomizeCreative();
+                  setMobileMenuOpen(false);
+                }}
+                className="font-mono-num flex h-12 flex-col items-center justify-center gap-1 text-[9px] font-semibold text-[var(--accent)] uppercase"
+              >
+                <Dices className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>EXPLORAR</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPresetModalOpen(true);
+                  setMobileMenuOpen(false);
+                }}
+                className="font-mono-num flex h-12 flex-col items-center justify-center gap-1 text-[9px] font-semibold text-[var(--ink-1)] uppercase"
+              >
+                <Bookmark className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>PRESETS</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  resetAll();
+                  setMobileMenuOpen(false);
+                }}
+                className="font-mono-num flex h-12 flex-col items-center justify-center gap-1 text-[9px] font-semibold text-[var(--danger-tone)] uppercase"
+              >
+                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>LIMPAR</span>
+              </button>
+            </div>
 
-          <button
-            type="button"
-            onClick={randomizeCreative}
-            title="Explorar combinação aleatória (Filme + Efeito)"
-            aria-label="Explorar combinação aleatória"
-            className="flex h-9 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.04] px-2 text-xs font-medium text-zinc-200 transition hover:border-amber-400/40 hover:bg-amber-500/10 hover:text-amber-200 sm:h-8 sm:px-2.5"
-          >
-            <Dices className="h-3.5 w-3.5 text-amber-400" />
-            <span className="hidden md:inline">Explorar</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setPresetModalOpen(true)}
-            title="Presets e Sincronização QR Code"
-            aria-label="Presets e Sincronização QR Code"
-            className="flex h-9 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.04] px-2 text-xs font-medium text-zinc-200 transition hover:bg-white/10 sm:h-8 sm:px-2.5"
-          >
-            <Bookmark className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Presets</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={resetAll}
-            title="Limpar todos os ajustes"
-            aria-label="Limpar todos os ajustes"
-            className="flex h-9 w-8 items-center justify-center rounded-lg border border-white/10 bg-white/[0.03] text-zinc-400 transition hover:bg-white/10 hover:text-white sm:h-8"
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setExportModalOpen(true)}
-            className="flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-amber-500 px-2.5 text-xs font-semibold text-zinc-950 shadow-sm transition hover:bg-amber-400 sm:h-8 sm:px-3"
-          >
-            <Download className="h-3.5 w-3.5" />
-            <span className="sm:hidden">HD</span>
-            <span className="hidden sm:inline">Exportar HD</span>
-          </button>
-        </div>
+            <div className="flex items-center justify-between px-3 py-2">
+              <span className="font-mono-num text-[10px] tracking-wider text-[var(--ink-3)] uppercase">
+                ACENTO UI
+              </span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {UI_ACCENTS.map((a) => {
+                  const active = uiAccent === a.id;
+                  return (
+                    <button
+                      key={a.id}
+                      type="button"
+                      onClick={() => setUiAccent(a.id)}
+                      aria-label={`Acento ${a.label}`}
+                      aria-pressed={active}
+                      className={`flex h-9 items-center gap-1.5 rounded-[2px] border px-2 text-[10px] font-medium ${
+                        active
+                          ? 'border-[var(--ink-1)] bg-[var(--surface-2)] text-[var(--ink-1)]'
+                          : 'border-[var(--border-subtle)] text-[var(--ink-3)]'
+                      }`}
+                    >
+                      <span
+                        className="h-2.5 w-2.5 shrink-0 rounded-[1px]"
+                        style={{ backgroundColor: a.hex }}
+                      />
+                      <span>{a.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
       </header>
 
+      {/* ─── WORKSPACE: STAGE + DESKTOP DOCK/PANEL OR MOBILE GRID DECK (conditionally mounted!) ─── */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           <CanvasViewport
             canvasRef={canvasRef}
             imageMeta={imageSource?.meta ?? null}
@@ -641,28 +865,48 @@ export function App() {
             supportsFloatFbo={supportsFloatFbo}
             onFileDrop={handleFileLoad}
           />
-          <EffectDock thumbnails={thumbnails} onToast={showToast} />
+          {isDesktop ? (
+            <EffectDock thumbnails={thumbnails} onToast={showToast} />
+          ) : (
+            <MobileGridDeck
+              thumbnails={thumbnails}
+              luts={luts}
+              onImportLutFile={handleImportLut}
+              onDeleteLut={handleDeleteLut}
+              onToast={showToast}
+            />
+          )}
         </main>
 
-        <ControlPanel
-          luts={luts}
-          onImportLutFile={handleImportLut}
-          onDeleteLut={handleDeleteLut}
-          onToast={showToast}
-        />
+        {isDesktop && (
+          <ControlPanel
+            luts={luts}
+            onImportLutFile={handleImportLut}
+            onDeleteLut={handleDeleteLut}
+            onToast={showToast}
+          />
+        )}
       </div>
 
-      <ExportModal imageSource={imageSource} luts={luts} onToast={showToast} />
-      <PresetModal onToast={showToast} />
+      <Suspense fallback={null}>
+        {exportModalOpen && (
+          <ExportModal imageSource={imageSource} luts={luts} onToast={showToast} />
+        )}
+        {presetModalOpen && <PresetModal onToast={showToast} />}
+      </Suspense>
 
-      {toast && (
-        <div
-          role="status"
-          className="pointer-events-none fixed top-14 left-1/2 z-50 -translate-x-1/2 whitespace-nowrap rounded-full border border-white/15 bg-[#15151d]/95 px-4 py-1.5 text-xs font-medium text-white shadow-xl backdrop-blur-md"
-        >
-          {toast}
-        </div>
-      )}
+      <div
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+        className="pointer-events-none fixed top-14 left-1/2 z-50 -translate-x-1/2"
+      >
+        {toast && (
+          <div className="font-mono-num max-w-[92vw] truncate rounded-[2px] border border-[var(--accent-border)] bg-[var(--surface-1)] px-3.5 py-1.5 text-[11px] font-medium text-[var(--ink-1)]">
+            {toast}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

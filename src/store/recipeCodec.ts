@@ -10,9 +10,12 @@ import {
   DEFAULT_POST,
   DEFAULT_PRE,
   EFFECTS,
+  genLayerId,
   getDefaultParamsForEffect,
+  getEffectById,
 } from '../effects/registry';
 import type {
+  AspectRatioPreset,
   BlendMode,
   CropSettings,
   EditorRecipe,
@@ -41,6 +44,21 @@ const VALID_BLENDS = new Set<BlendMode>([
   'exclusion',
   'color',
 ]);
+const VALID_ASPECTS = new Set<AspectRatioPreset>([
+  'original',
+  '1:1',
+  '4:5',
+  '9:16',
+  '3:2',
+  '16:9',
+  '2.39:1',
+]);
+const VALID_MASK_MODES = new Set<MaskSettings['mode']>(['none', 'radial', 'linear', 'luma']);
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+
+function clampNum(v: number, lo: number, hi: number): number {
+  return Math.min(hi, Math.max(lo, v));
+}
 
 function pickSafeObject<T extends object>(defaults: T, incoming: unknown): T {
   const result = { ...defaults };
@@ -68,12 +86,127 @@ function pickSafeObject<T extends object>(defaults: T, incoming: unknown): T {
   return result;
 }
 
+function sanitizePre(incoming: unknown): PreAdjustments {
+  const p = pickSafeObject(DEFAULT_PRE, incoming);
+  return {
+    exposure: clampNum(p.exposure, -2, 2),
+    contrast: clampNum(p.contrast, -100, 100),
+    highlights: clampNum(p.highlights, -100, 100),
+    shadows: clampNum(p.shadows, -100, 100),
+    gamma: clampNum(p.gamma, 0.36, 2.4),
+    vibrance: clampNum(p.vibrance, -100, 100),
+    saturation: clampNum(p.saturation, -100, 100),
+    hue: clampNum(p.hue, -180, 180),
+    temperature: clampNum(p.temperature, -100, 100),
+    tint: clampNum(p.tint, -100, 100),
+    sharpen: clampNum(p.sharpen, 0, 100),
+    blur: clampNum(p.blur, 0, 8),
+    invert: Boolean(p.invert),
+  };
+}
+
+function sanitizePost(incoming: unknown): PostSettings {
+  const p = pickSafeObject(DEFAULT_POST, incoming);
+  return {
+    halationEnabled: Boolean(p.halationEnabled),
+    halationIntensity: clampNum(p.halationIntensity, 0, 1.5),
+    halationThreshold: clampNum(p.halationThreshold, 0.35, 0.98),
+    halationRadius: clampNum(p.halationRadius, 1, 24),
+    bloomEnabled: Boolean(p.bloomEnabled),
+    bloomIntensity: clampNum(p.bloomIntensity, 0, 2.0),
+    bloomThreshold: clampNum(p.bloomThreshold, 0.1, 0.95),
+    bloomRadius: clampNum(p.bloomRadius, 1, 24),
+    chromaticEnabled: Boolean(p.chromaticEnabled),
+    chromaticOffset: clampNum(p.chromaticOffset, 0, 35),
+    chromaticRadial: Boolean(p.chromaticRadial),
+    grainEnabled: Boolean(p.grainEnabled),
+    grainIntensity: clampNum(p.grainIntensity, 0, 1.0),
+    grainSize: clampNum(p.grainSize, 0.5, 4.0),
+    grainColor: Boolean(p.grainColor),
+    grainSeed: Math.round(clampNum(p.grainSeed, 1, 100)),
+    scanlinesEnabled: Boolean(p.scanlinesEnabled),
+    scanlinesOpacity: clampNum(p.scanlinesOpacity, 0, 0.85),
+    scanlinesSpacing: Math.round(clampNum(p.scanlinesSpacing, 2, 16)),
+    crtCurve: clampNum(p.crtCurve, 0, 0.35),
+    vignetteEnabled: Boolean(p.vignetteEnabled),
+    vignetteIntensity: clampNum(p.vignetteIntensity, 0, 1.0),
+    vignetteRadius: clampNum(p.vignetteRadius, 0.15, 0.95),
+  };
+}
+
+function sanitizeCrop(incoming: unknown): CropSettings {
+  const c = pickSafeObject(DEFAULT_CROP, incoming);
+  return {
+    aspect: VALID_ASPECTS.has(c.aspect) ? c.aspect : 'original',
+    rotation: clampNum(c.rotation, -45, 45),
+    quarterTurns: ((Math.round(c.quarterTurns) % 4) + 4) % 4,
+    flipH: Boolean(c.flipH),
+    flipV: Boolean(c.flipV),
+    panX: clampNum(c.panX, -1, 1),
+    panY: clampNum(c.panY, -1, 1),
+  };
+}
+
+function sanitizeMask(incoming: unknown): MaskSettings {
+  const m = pickSafeObject(DEFAULT_MASK, incoming);
+  return {
+    mode: VALID_MASK_MODES.has(m.mode) ? m.mode : 'none',
+    invert: Boolean(m.invert),
+    centerX: clampNum(m.centerX, 0, 1),
+    centerY: clampNum(m.centerY, 0, 1),
+    radius: clampNum(m.radius, 0.05, 1.0),
+    angle: ((m.angle % 360) + 360) % 360,
+    feather: clampNum(m.feather, 0.01, 0.8),
+    lumaMin: clampNum(m.lumaMin, 0, 1),
+    lumaMax: clampNum(m.lumaMax, 0, 1),
+  };
+}
+
+function sanitizeFilmParams(stockId: FilmStockId, incoming: unknown): FilmLayerParams {
+  const def = createFilmLayerParams(stockId);
+  const f = pickSafeObject(def, incoming);
+  return {
+    stock: stockId, // Always enforce validated stockId (never allow fp.stock override!)
+    fade: clampNum(f.fade, 0, 0.35),
+    highlightRolloff: clampNum(f.highlightRolloff, 0, 1),
+    contrast: clampNum(f.contrast, -0.5, 0.85),
+    warmth: clampNum(f.warmth, -1, 1),
+    saturation: clampNum(f.saturation, -1, 1),
+    halation: clampNum(f.halation, 0, 1.4),
+    shadowHue: ((f.shadowHue % 360) + 360) % 360,
+    shadowStrength: clampNum(f.shadowStrength, 0, 1),
+    highlightHue: ((f.highlightHue % 360) + 360) % 360,
+    highlightStrength: clampNum(f.highlightStrength, 0, 1),
+    ccdSharpness: clampNum(f.ccdSharpness, 0, 1),
+    ccdBloom: clampNum(f.ccdBloom, 0, 1),
+  };
+}
+
 function sanitizeEffectParams(
   effectId: EffectId,
   incoming: unknown
 ): Record<string, number | string | boolean> {
   const defaults = getDefaultParamsForEffect(effectId);
-  return pickSafeObject(defaults, incoming);
+  const raw = pickSafeObject(defaults, incoming);
+  const def = getEffectById(effectId);
+  if (!def) return raw;
+
+  for (const param of def.params) {
+    const val = raw[param.key];
+    if (param.type === 'slider' && typeof val === 'number') {
+      const lo = param.min ?? -1e6;
+      const hi = param.max ?? 1e6;
+      raw[param.key] = clampNum(val, lo, hi);
+    } else if (param.type === 'select' && param.options) {
+      const allowed = param.options.some((o) => String(o.value) === String(val));
+      if (!allowed) raw[param.key] = param.defaultValue;
+    } else if (param.type === 'color') {
+      if (typeof val !== 'string' || !HEX_COLOR_RE.test(val)) {
+        raw[param.key] = param.defaultValue;
+      }
+    }
+  }
+  return raw;
 }
 
 function clampOpacity(val: unknown): number {
@@ -120,7 +253,7 @@ interface CompactRecipe {
 
 /**
  * Safely normalizes & validates any v1 (legacy) or v2 (layered) recipe,
- * preserving local `kind: 'lut'` layers and preventing undefined/NaN leaks.
+ * preserving local `kind: 'lut'` layers, clamping all values, and deduplicating layer IDs.
  */
 export function normalizeRecipe(raw: unknown): EditorRecipe {
   const base = createDefaultRecipe();
@@ -137,22 +270,9 @@ export function normalizeRecipe(raw: unknown): EditorRecipe {
       oldFilm.stock !== 'none' &&
       VALID_FILM_IDS.has(oldFilm.stock)
     ) {
-      const filmOverrides: Partial<FilmLayerParams> = {};
-      if (typeof oldFilm.fade === 'number' && Number.isFinite(oldFilm.fade)) filmOverrides.fade = oldFilm.fade;
-      if (typeof oldFilm.highlightRolloff === 'number' && Number.isFinite(oldFilm.highlightRolloff)) {
-        filmOverrides.highlightRolloff = oldFilm.highlightRolloff;
-      }
-      if (typeof oldFilm.contrast === 'number' && Number.isFinite(oldFilm.contrast)) {
-        filmOverrides.contrast = oldFilm.contrast;
-      }
-      if (typeof oldFilm.warmth === 'number' && Number.isFinite(oldFilm.warmth)) {
-        filmOverrides.warmth = oldFilm.warmth;
-      }
-      if (typeof oldFilm.saturation === 'number' && Number.isFinite(oldFilm.saturation)) {
-        filmOverrides.saturation = oldFilm.saturation;
-      }
+      const stockId = oldFilm.stock as FilmStockId;
       layers.push(
-        createFilmLayer(oldFilm.stock as FilmStockId, filmOverrides, {
+        createFilmLayer(stockId, sanitizeFilmParams(stockId, oldFilm), {
           opacity: clampOpacity(oldFilm.mix),
         })
       );
@@ -162,64 +282,82 @@ export function normalizeRecipe(raw: unknown): EditorRecipe {
     if (typeof oldFx === 'string' && oldFx !== 'none' && VALID_EFFECT_IDS.has(oldFx)) {
       const fxId = oldFx as EffectId;
       layers.push(
-        createEffectLayer(
-          fxId,
-          sanitizeEffectParams(fxId, obj.effectParams),
-          {
-            opacity: clampOpacity(obj.effectMix),
-            blendMode: safeBlend(obj.effectBlend),
-            mask: pickSafeObject(DEFAULT_MASK, obj.mask),
-          }
-        )
+        createEffectLayer(fxId, sanitizeEffectParams(fxId, obj.effectParams), {
+          opacity: clampOpacity(obj.effectMix),
+          blendMode: safeBlend(obj.effectBlend),
+          mask: sanitizeMask(obj.mask),
+        })
       );
     }
 
     return {
       version: 2,
       layers: layers.slice(0, MAX_LAYERS),
-      pre: pickSafeObject(DEFAULT_PRE, obj.pre),
-      post: pickSafeObject(DEFAULT_POST, obj.post),
-      crop: pickSafeObject(DEFAULT_CROP, obj.crop),
+      pre: sanitizePre(obj.pre),
+      post: sanitizePost(obj.post),
+      crop: sanitizeCrop(obj.crop),
     };
   }
 
-  // Standard v2 recipe (validated & capped)
+  // Standard v2 recipe (validated, clamped, deduplicated IDs & capped)
   const rawLayers = Array.isArray(obj.layers) ? obj.layers : [];
   const layers: EffectLayer[] = [];
+  const seenIds = new Set<string>();
+
   for (const item of rawLayers) {
     if (layers.length >= MAX_LAYERS) break;
     if (!item || typeof item !== 'object') continue;
     const l = item as Partial<EffectLayer>;
+    let safeId =
+      typeof l.id === 'string' && l.id.length <= 64 && l.id.trim().length > 0 ? l.id : undefined;
+    if (safeId && seenIds.has(safeId)) {
+      safeId = genLayerId(l.kind ?? 'l');
+    }
+    if (safeId) seenIds.add(safeId);
+
     const common: Partial<EffectLayer> = {
-      id: typeof l.id === 'string' && l.id.length <= 64 && l.id ? l.id : undefined,
+      id: safeId,
       enabled: l.enabled !== false,
       opacity: clampOpacity(l.opacity),
       blendMode: safeBlend(l.blendMode),
-      mask: pickSafeObject(DEFAULT_MASK, l.mask),
+      mask: sanitizeMask(l.mask),
     };
 
-    if (l.kind === 'film' && l.film?.stock && VALID_FILM_IDS.has(l.film.stock) && l.film.stock !== 'none') {
-      const defFilm = createFilmLayerParams(l.film.stock);
-      layers.push(createFilmLayer(l.film.stock, pickSafeObject(defFilm, l.film), common));
+    if (
+      l.kind === 'film' &&
+      l.film?.stock &&
+      VALID_FILM_IDS.has(l.film.stock) &&
+      l.film.stock !== 'none'
+    ) {
+      const stockId = l.film.stock as FilmStockId;
+      const created = createFilmLayer(stockId, sanitizeFilmParams(stockId, l.film), common);
+      seenIds.add(created.id);
+      layers.push(created);
     } else if (l.kind === 'effect' && l.effectId && VALID_EFFECT_IDS.has(l.effectId)) {
-      layers.push(createEffectLayer(l.effectId, sanitizeEffectParams(l.effectId, l.effectParams), common));
-    } else if (l.kind === 'lut' && typeof l.lutId === 'string' && l.lutId && l.lutId.length <= 64) {
-      layers.push(
-        createLutLayer(
-          l.lutId,
-          typeof l.lutName === 'string' ? l.lutName.trim().slice(0, 80) || 'LUT 3D' : 'LUT 3D',
-          common
-        )
+      const created = createEffectLayer(
+        l.effectId,
+        sanitizeEffectParams(l.effectId, l.effectParams),
+        common
       );
+      seenIds.add(created.id);
+      layers.push(created);
+    } else if (l.kind === 'lut' && typeof l.lutId === 'string' && l.lutId && l.lutId.length <= 64) {
+      const created = createLutLayer(
+        l.lutId,
+        typeof l.lutName === 'string' ? l.lutName.trim().slice(0, 80) || 'LUT 3D' : 'LUT 3D',
+        common
+      );
+      seenIds.add(created.id);
+      layers.push(created);
     }
   }
 
   return {
     version: 2,
     layers,
-    pre: pickSafeObject(DEFAULT_PRE, obj.pre),
-    post: pickSafeObject(DEFAULT_POST, obj.post),
-    crop: pickSafeObject(DEFAULT_CROP, obj.crop),
+    pre: sanitizePre(obj.pre),
+    post: sanitizePost(obj.post),
+    crop: sanitizeCrop(obj.crop),
   };
 }
 
@@ -234,12 +372,15 @@ export function encodeRecipeToToken(recipe: EditorRecipe): string {
     if (l.kind === 'film' && l.film && l.film.stock !== 'none') {
       const defFilm = createFilmLayerParams(l.film.stock);
       const filmDiff = diffObject(l.film, defFilm);
+      if (filmDiff) delete (filmDiff as Partial<FilmLayerParams>).stock;
       const cl: CompactLayer = { k: 'f', s: l.film.stock };
       if (!l.enabled) cl.e = 0;
       if (l.opacity !== 1) cl.o = Number(l.opacity.toFixed(2));
       if (l.blendMode !== 'normal') cl.b = l.blendMode;
       if (maskDiff) cl.m = maskDiff;
-      if (filmDiff) cl.fp = filmDiff as Record<string, number | string>;
+      if (filmDiff && Object.keys(filmDiff).length > 0) {
+        cl.fp = filmDiff as Record<string, number | string>;
+      }
       compactLayers.push(cl);
     } else if (l.kind === 'effect' && l.effectId) {
       const defParams = getDefaultParamsForEffect(l.effectId);
@@ -247,7 +388,7 @@ export function encodeRecipeToToken(recipe: EditorRecipe): string {
       let hasP = false;
       for (const [k, v] of Object.entries(l.effectParams ?? {})) {
         if (defParams[k] !== v) {
-          pDiff[k] = v;
+          pDiff[k] = typeof v === 'number' ? Number(v.toFixed(4)) : v;
           hasP = true;
         }
       }
@@ -300,11 +441,10 @@ export function decodeRecipeFromToken(token: string): EditorRecipe | null {
           enabled: cl.e !== 0,
           opacity: clampOpacity(cl.o),
           blendMode: safeBlend(cl.b),
-          mask: pickSafeObject(DEFAULT_MASK, cl.m),
+          mask: sanitizeMask(cl.m),
         };
         if (cl.k === 'f' && cl.s && VALID_FILM_IDS.has(cl.s) && cl.s !== 'none') {
-          const defFilm = createFilmLayerParams(cl.s);
-          layers.push(createFilmLayer(cl.s, pickSafeObject(defFilm, cl.fp), common));
+          layers.push(createFilmLayer(cl.s, sanitizeFilmParams(cl.s, cl.fp), common));
         } else if (cl.k === 'e' && cl.id && VALID_EFFECT_IDS.has(cl.id)) {
           layers.push(createEffectLayer(cl.id, sanitizeEffectParams(cl.id, cl.p), common));
         }
@@ -312,9 +452,9 @@ export function decodeRecipeFromToken(token: string): EditorRecipe | null {
       return {
         version: 2,
         layers,
-        pre: pickSafeObject(DEFAULT_PRE, parsed.pre),
-        post: pickSafeObject(DEFAULT_POST, parsed.post),
-        crop: pickSafeObject(DEFAULT_CROP, parsed.crop),
+        pre: sanitizePre(parsed.pre),
+        post: sanitizePost(parsed.post),
+        crop: sanitizeCrop(parsed.crop),
       };
     }
 
@@ -331,10 +471,12 @@ export function buildRecipeShareUrl(recipe: EditorRecipe): string {
   return url.toString();
 }
 
-export function readRecipeFromCurrentUrl(): EditorRecipe | null {
-  if (typeof window === 'undefined') return null;
+export function readRecipeFromCurrentUrl(): { found: boolean; recipe: EditorRecipe | null } {
+  if (typeof window === 'undefined') return { found: false, recipe: null };
   const hash = window.location.hash;
   const match = hash.match(/recipe=([A-Za-z0-9_-]+)/);
-  if (!match?.[1]) return null;
-  return decodeRecipeFromToken(match[1]);
+  if (!match?.[1]) {
+    return { found: /(?:^|[#&])recipe=/.test(hash), recipe: null };
+  }
+  return { found: true, recipe: decodeRecipeFromToken(match[1]) };
 }
