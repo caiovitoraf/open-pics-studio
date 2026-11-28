@@ -1,0 +1,138 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: dark;
+  --brand-accent: #f59e0b;
+  --brand-accent-soft: rgba(245, 158, 11, 0.18);
+  --surface-0: #0a0a0d;
+  --surface-1: #111116;
+  --surface-2: #18181f;
+  --surface-3: #23232d;
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --scrollbar-thumb: #525263;
+  --scrollbar-track: #111116;
+}
+
+@layer base {
+  * {
+    box-sizing: border-box;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: var(--surface-0);
+    color: #f3f3f6;
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    overflow: hidden;
+    accent-color: var(--brand-accent);
+  }
+}
+
+.font-mono-num {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Standard scrollbars with WCAG >= 3:1 thumb contrast */
+.studio-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+@supports not (scrollbar-color: auto) {
+  .studio-scroll {
+    scrollbar-width: auto;
+  }
+
+  .studio-scroll::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  .studio-scroll::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 999px;
+  }
+
+  .studio-scroll::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
+}
+
+.dock-scroll {
+  scrollbar-width: none;
+}
+.dock-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+/* Native modal dialog rules (modern-web-guidance: dialog + light-dismiss) */
+dialog.studio-dialog {
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 1rem;
+  background: var(--surface-1);
+  color: #f3f3f6;
+  max-width: min(94vw, 560px);
+  width: 100%;
+  max-height: min(90dvh, 760px);
+  margin: auto;
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.72);
+  overflow: hidden;
+}
+
+dialog.studio-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+dialog.studio-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog.studio-dialog::backdrop {
+  background: rgba(5, 5, 8, 0.76);
+  backdrop-filter: blur(6px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+/* Form control fallback when accent-color is unsupported */
+@supports not (accent-color: #f59e0b) {
+  input[type='range'].studio-range {
+    -webkit-appearance: none;
+    appearance: none;
+    background: transparent;
+  }
+  input[type='range'].studio-range::-webkit-slider-runnable-track {
+    height: 6px;
+    border-radius: 999px;
+    background: #272733;
+  }
+  input[type='range'].studio-range::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    height: 16px;
+    width: 16px;
+    border-radius: 999px;
+    background: var(--brand-accent);
+    margin-top: -5px;
+  }
+}
+
+input[type='range'].studio-range {
+  width: 100%;
+  height: 22px;
+  cursor: pointer;
+}
+
+/* Safe area padding for mobile (Galaxy S25 FE gesture bar) */
+.pb-safe {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}

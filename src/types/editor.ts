@@ -1,0 +1,233 @@
+export type EffectCategory = 'all' | 'glitch' | 'retro' | 'geometry' | 'tactile' | 'film';
+export type StudioMode = 'single' | 'layers';
+
+export type BlendMode =
+  | 'normal'
+  | 'screen'
+  | 'multiply'
+  | 'overlay'
+  | 'soft-light'
+  | 'hard-light'
+  | 'difference'
+  | 'exclusion'
+  | 'color';
+
+export type EffectId =
+  // Glitch & Signal
+  | 'pixel-sort'
+  | 'vhs'
+  | 'datamosh'
+  | 'prism-split'
+  | 'wave-warp'
+  | 'slit-scan'
+  | 'glass-refraction'
+  | 'rutt-etra'
+  | 'motion-trail'
+  // Retro Digital & Matrix
+  | 'dithering'
+  | 'ascii'
+  | 'crt-phosphor'
+  | 'lcd-matrix'
+  | 'halftone'
+  | 'bitcrush'
+  | 'quartz-date'
+  // Geometry & Generative
+  | 'contour'
+  | 'voronoi'
+  | 'edge-neon'
+  | 'thermal'
+  | 'noise-warp'
+  | 'kuwahara'
+  | 'liquid-chrome'
+  // Tactile & Print
+  | 'risograph'
+  | 'cobalt-grain'
+  | 'cyanotype'
+  | 'crosshatch';
+
+export type FilmStockId =
+  | 'none'
+  | 'gold-200'
+  | 'portra-400'
+  | 'superia'
+  | 'cinestill-800t'
+  | 'kodachrome-64'
+  | 'instant-600'
+  | 'trix-400'
+  | 'aerochrome-ir'
+  | 'cross-process'
+  | 'digicam-ccd'
+  | 'split-tone';
+
+export type ControlType = 'slider' | 'select' | 'toggle' | 'color';
+
+export interface ParamDefinition {
+  key: string;
+  label: string;
+  type: ControlType;
+  min?: number;
+  max?: number;
+  step?: number;
+  unit?: string;
+  options?: { value: string | number; label: string }[];
+  defaultValue: number | string | boolean;
+  randomRange?: [number, number];
+  /** Optional predicate to hide irrelevant sliders based on current effect parameters */
+  visibleWhen?: (params: Record<string, number | string | boolean>) => boolean;
+}
+
+export interface EffectDefinition {
+  id: EffectId;
+  name: string;
+  shortName: string;
+  category: Exclude<EffectCategory, 'all' | 'film'>;
+  description: string;
+  badge?: string;
+  params: ParamDefinition[];
+}
+
+export interface PreAdjustments {
+  exposure: number; // -2 to 2
+  contrast: number; // -100 to 100
+  highlights: number; // -100 to 100
+  shadows: number; // -100 to 100
+  gamma: number; // 0.36 to 2.4
+  vibrance: number; // -100 to 100
+  saturation: number; // -100 to 100
+  hue: number; // -180 to 180
+  temperature: number; // -100 to 100
+  tint: number; // -100 to 100
+  sharpen: number; // 0 to 100
+  blur: number; // 0 to 8
+  invert: boolean;
+}
+
+export interface FilmLayerParams {
+  stock: FilmStockId;
+  fade: number; // 0 to 0.35
+  highlightRolloff: number; // 0 to 1
+  contrast: number; // -0.5 to 0.85
+  warmth: number; // -1 to 1
+  saturation: number; // -1 to 1
+  /** Self-contained per-layer 35mm halation (e.g., CineStill 800T) — never leaks to other layers! */
+  halation: number; // 0 to 1.4
+  // Split-tone lab
+  shadowHue: number; // 0 to 360
+  shadowStrength: number; // 0 to 1
+  highlightHue: number; // 0 to 360
+  highlightStrength: number; // 0 to 1
+  // Digicam CCD extras
+  ccdSharpness: number; // 0 to 1
+  ccdBloom: number; // 0 to 1
+}
+
+export interface MaskSettings {
+  mode: 'none' | 'radial' | 'linear' | 'luma';
+  invert: boolean;
+  centerX: number; // 0 to 1
+  centerY: number; // 0 to 1
+  radius: number; // 0.05 to 1.0
+  angle: number; // 0 to 360
+  feather: number; // 0.01 to 0.8
+  lumaMin: number; // 0 to 1
+  lumaMax: number; // 0 to 1
+}
+
+export interface EffectLayer {
+  id: string;
+  kind: 'film' | 'effect' | 'lut';
+  enabled: boolean;
+  opacity: number; // 0 to 1
+  blendMode: BlendMode;
+  mask: MaskSettings;
+  effectId?: EffectId;
+  effectParams?: Record<string, number | string | boolean>;
+  film?: FilmLayerParams;
+  lutId?: string | null;
+  lutName?: string | null;
+}
+
+export interface PostSettings {
+  halationEnabled: boolean;
+  halationIntensity: number; // 0 to 1.5
+  halationThreshold: number; // 0.4 to 0.98
+  halationRadius: number; // 1 to 24
+
+  bloomEnabled: boolean;
+  bloomIntensity: number; // 0 to 2.0
+  bloomThreshold: number; // 0.1 to 0.95
+  bloomRadius: number; // 1 to 24
+
+  chromaticEnabled: boolean;
+  chromaticOffset: number; // 0 to 35
+  chromaticRadial: boolean;
+
+  grainEnabled: boolean;
+  grainIntensity: number; // 0 to 1.0
+  grainSize: number; // 0.5 to 4.0
+  grainColor: boolean;
+  grainSeed: number;
+
+  scanlinesEnabled: boolean;
+  scanlinesOpacity: number; // 0 to 0.85
+  scanlinesSpacing: number; // 2 to 16
+  crtCurve: number; // 0 to 0.35
+
+  vignetteEnabled: boolean;
+  vignetteIntensity: number; // 0 to 1.0
+  vignetteRadius: number; // 0.15 to 0.95
+}
+
+export type AspectRatioPreset = 'original' | '1:1' | '4:5' | '9:16' | '3:2' | '16:9' | '2.39:1';
+
+export interface CropSettings {
+  aspect: AspectRatioPreset;
+  rotation: number; // -45 to 45 degrees straighten
+  quarterTurns: number; // 0, 1, 2, 3 (90 deg steps)
+  flipH: boolean;
+  flipV: boolean;
+  panX: number; // -1 to 1 normalized pan within available crop slack
+  panY: number; // -1 to 1 normalized pan within available crop slack
+}
+
+export interface EditorRecipe {
+  version: 2;
+  layers: EffectLayer[];
+  pre: PreAdjustments;
+  post: PostSettings;
+  crop: CropSettings;
+}
+
+export interface SavedPreset {
+  id: string;
+  name: string;
+  tag: string;
+  builtIn?: boolean;
+  recipe: EditorRecipe;
+}
+
+export interface LoadedImageMeta {
+  id: string;
+  name: string;
+  width: number;
+  height: number;
+  proxyWidth: number;
+  proxyHeight: number;
+  sizeBytes: number;
+  type: string;
+}
+
+export type ExportFormat = 'image/png' | 'image/jpeg' | 'image/webp';
+
+export interface ExportOptions {
+  format: ExportFormat;
+  quality: number; // 0.8 to 1.0
+  scaleMode: '1x' | '2x-crisp' | 'custom';
+  customWidth?: number;
+  borderEnabled: boolean;
+  borderColor: '#ffffff' | '#f4f1ea' | '#0a0a0d';
+  borderRatio: 'auto' | '4:5' | '1:1';
+  borderPadding: number; // 0.03 to 0.15
+  borderCaption: boolean;
+  customCaption?: string;
+}
