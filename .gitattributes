@@ -1,0 +1,2 @@
+# O lançador do Impeccable é um script sh: precisa de LF mesmo no Windows
+.agents/skills/impeccable/scripts/impeccable text eol=lf
