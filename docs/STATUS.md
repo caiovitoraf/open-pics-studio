@@ -15,7 +15,8 @@ Ao terminar um item: mova-o para **Feito** com uma linha do que mudou e o commit
 | Fase 4 · `4fdc4ce` | Desktop com lateral e os mesmos painéis · telemetria reduzida · atalhos 1–5 |
 | Fase 5 · `03ece9b` | LG novo logo de cor fixa + ícones PWA · CP-01 textos · A11Y-02 mínimo 12 px · A11Y-04 `tablist` · UX-06 dica de primeiro uso · DS-10 `DESIGN.md`/`PRODUCT.md` |
 | Ajustes · `038e784` | Slider desktop com captura de ponteiro (barra não some em arrasto rápido) · catálogo de filmes **dentro do painel** (foto visível) · Explorar e Limpar tudo na barra · app começa **sem foto de exemplo** |
-| Ajustes · (este commit) | Faixa de proporções do Cortar não é mais espremida · Exportar vira ícone abaixo de 360 px · setup para agentes (`AGENTS.md`, `.agents/`) |
+| Ajustes · `e209b3b` | Faixa de proporções do Cortar não é mais espremida · Exportar vira ícone abaixo de 360 px · setup para agentes (`AGENTS.md`, `.agents/`) |
+| Skills · (este commit) | Impeccable (design/UX) e skills de animação do Emil Kowalski em `.agents/skills/`, com regra de precedência no `AGENTS.md` |
 
 ## Backlog (ordem sugerida)
 

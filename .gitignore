@@ -34,3 +34,6 @@ Thumbs.db
 .vscode/*
 !.vscode/extensions.json
 .idea/
+
+# Impeccable (saídas de revisão/capturas geradas pela skill)
+.impeccable/

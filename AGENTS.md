@@ -55,6 +55,12 @@ src/
 - Foto sem cantos arredondados e sem sombra.
 - Layout celular: barra 56 px → foto → painel fixo 184 px → abas 56 px. Desktop (≥1024 px) e celular deitado: lateral de 340–360 px com os mesmos painéis.
 
+## Skills de design e animação (`.agents/skills/`)
+
+- **Impeccable** (`/impeccable`, ex.: `/impeccable polish`, `/impeccable audit`, `/impeccable critique`): design e usabilidade. O lançador (`scripts/impeccable`) baixa um executável do GitHub na primeira vez; se não rodar, a skill lê `PRODUCT.md` e `DESIGN.md` direto. Os hooks automáticos dela **não** estão instalados.
+- **Emil Kowalski** (animação e acabamento): `emil-design-eng`, `animate`, `choreograph`, `gestures`, `animation-performance`, `animation-vocabulary`, `find-animation-opportunities`, `improve-animations`, `review-animations`, `remove-animations`, `mobile-native`, `apple-design`, `break-ui`.
+- **Precedência:** `DESIGN.md`, `PRODUCT.md` e este arquivo vencem qualquer padrão dessas skills. Valem sempre: fundo neutro, acento âmbar fixo, sem glow/blur/gradiente, só `transform`/`opacity`, tokens `--dur-*`/`--ease-*`, foto nunca anima durante o arrasto, `prefers-reduced-motion`. Não adicione biblioteca (Motion, Sonner, Base UI…) sugerida por uma skill sem pedido do dono.
+
 ## Texto e acessibilidade
 
 - Português do Brasil, linguagem simples, **frases em caixa normal** (nada de CAIXA ALTA, nada de badge em inglês). Palavras inteiras nos rótulos ("Altas luzes", não "LUZES").
