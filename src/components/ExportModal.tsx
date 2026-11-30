@@ -25,7 +25,7 @@ import type { LoadedImageSource } from '../engine/ImageLoader';
 import type { StoredLutRecord } from '../engine/lutStorage';
 import { useEditorStore } from '../store/useEditorStore';
 import type { ExifMode, ExportFormat, ExportOptions } from '../types/editor';
-import { Button, ChoiceChips, IconButton, SegmentedControl } from '../ui/primitives';
+import { Button, IconButton, SegmentedControl } from '../ui/primitives';
 import { SliderRow, ToggleRow } from './SliderControl';
 import { StudioDialog } from './StudioDialog';
 
@@ -449,7 +449,7 @@ function ExportModalInner({ imageSource, luts, previewThumbUrl, onToast }: Expor
         {/* Metadata (EXIF for JPEG) */}
         {options.format === 'image/jpeg' && (
           <section className="space-y-3 rounded-[var(--radius-card)] bg-[var(--surface-2)] p-3.5">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
               <span className="text-[13px] font-semibold text-[var(--ink-1)]">Metadados</span>
               <span className="text-xs text-[var(--ink-3)]">
                 {(options.exifMode ?? 'strip-gps') === 'strip-gps'
@@ -459,18 +459,16 @@ function ExportModalInner({ imageSource, luts, previewThumbUrl, onToast }: Expor
                     : 'Remove todos os dados'}
               </span>
             </div>
-            <div className="-mx-3.5">
-              <ChoiceChips
-                label="Metadados"
-                value={options.exifMode ?? 'strip-gps'}
-                options={[
-                  { value: 'strip-gps', label: 'Sem GPS (padrão)' },
-                  { value: 'keep-all', label: 'Manter tudo' },
-                  { value: 'strip-all', label: 'Remover tudo' },
-                ]}
-                onChange={(v) => updateOptions({ exifMode: v as ExifMode })}
-              />
-            </div>
+            <SegmentedControl
+              label="Metadados"
+              value={options.exifMode ?? 'strip-gps'}
+              options={[
+                { value: 'strip-gps', label: 'Sem GPS' },
+                { value: 'keep-all', label: 'Tudo' },
+                { value: 'strip-all', label: 'Sem dados' },
+              ]}
+              onChange={(v) => updateOptions({ exifMode: v as ExifMode })}
+            />
           </section>
         )}
 

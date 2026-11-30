@@ -20,7 +20,7 @@ void main() {
     float lo = min(max(u_threshold, 0.84), 0.96);
     float hi = max(lo + 0.03, min(u_threshold + 0.12, 0.99));
     float peakExtract = smoothstep(lo, hi, spec);
-    float redExcess = clamp(col.r - max(col.g, col.b) * 0.78, 0.0, 1.0) * smoothstep(0.42, 0.75, col.r);
+    float redExcess = clamp((col.r - max(col.g, col.b) * 0.98) * 1.4, 0.0, 1.0) * smoothstep(0.38, 0.72, col.r);
     float extract = max(peakExtract, redExcess * 1.15);
     fragColor = vec4(col * vec3(1.12, 0.48, 0.16) * extract, 1.0);
   } else {

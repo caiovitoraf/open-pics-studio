@@ -74,7 +74,7 @@ export class AppErrorBoundary extends Component<Props, State> {
             <button
               type="button"
               onClick={this.handleRetry}
-              className="kino-pill min-h-[44px] flex-1 px-4 text-xs font-semibold text-[var(--ink-1)]"
+              className="min-h-[44px] flex-1 rounded-full border border-[var(--border-subtle)] bg-[var(--pill-bg)] px-4 text-xs font-semibold text-[var(--ink-1)] transition-transform active:scale-[0.96]"
             >
               Tentar novamente
             </button>
@@ -108,7 +108,7 @@ export class AppErrorBoundary extends Component<Props, State> {
             <button
               type="button"
               onClick={this.handleRetry}
-              className="kino-pill min-h-[44px] flex-1 px-4 text-sm font-semibold text-[var(--ink-1)]"
+              className="min-h-[44px] flex-1 rounded-full border border-[var(--border-subtle)] bg-[var(--pill-bg)] px-4 text-sm font-semibold text-[var(--ink-1)] transition-transform active:scale-[0.96]"
             >
               Tentar recuperar
             </button>

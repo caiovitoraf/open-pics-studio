@@ -1,5 +1,4 @@
 import { createDefaultRecipe } from '../effects/registry';
-import type { SampleId } from '../engine/ImageLoader';
 import type { EditorRecipe, SavedPreset } from '../types/editor';
 import { normalizeRecipe } from './recipeCodec';
 import { useEditorStore } from './useEditorStore';
@@ -19,15 +18,12 @@ const IMAGE_META_KEY = 'image_meta';
 const MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
 const RELOAD_FLAG_KEY = 'openpics-reload-reason';
 
-export type SessionImage =
-  | { kind: 'file'; blob: Blob; name: string; savedAt: number }
-  | { kind: 'sample'; id: SampleId; savedAt: number };
+export type SessionImage = { kind: 'file'; blob: Blob; name: string; savedAt: number };
 
 interface SessionImageMetaRecord {
-  kind: 'file' | 'sample';
+  kind: 'file';
   name?: string;
   size?: number;
-  id?: SampleId;
   savedAt: number;
 }
 
@@ -130,18 +126,6 @@ export async function saveSessionImageFile(blob: Blob, name: string): Promise<vo
   }
 }
 
-export async function saveSessionSample(id: SampleId): Promise<void> {
-  try {
-    const savedAt = Date.now();
-    await Promise.all([
-      put(IMAGE_KEY, { kind: 'sample', id, savedAt } satisfies SessionImage),
-      put(IMAGE_META_KEY, { kind: 'sample', id, savedAt } satisfies SessionImageMetaRecord),
-    ]);
-  } catch {
-    // ignore
-  }
-}
-
 /**
  * Reads saved session metadata, normalized recipe, and custom presets WITHOUT decoding
  * the stored photo pixels (used on boot after an abrupt iOS termination).
@@ -159,16 +143,13 @@ export async function peekSessionMeta(): Promise<SessionMetaPreview | null> {
     // Legacy sessions saved before IMAGE_META_KEY existed: inspect record metadata without decoding pixels
     if (!freshMeta) {
       const legacyImage = await get<SessionImage>(IMAGE_KEY);
-      if (legacyImage && now - legacyImage.savedAt < MAX_AGE_MS) {
-        freshMeta =
-          legacyImage.kind === 'file'
-            ? {
-                kind: 'file',
-                name: legacyImage.name,
-                size: legacyImage.blob.size,
-                savedAt: legacyImage.savedAt,
-              }
-            : { kind: 'sample', id: legacyImage.id, savedAt: legacyImage.savedAt };
+      if (legacyImage && legacyImage.kind === 'file' && now - legacyImage.savedAt < MAX_AGE_MS) {
+        freshMeta = {
+          kind: 'file',
+          name: legacyImage.name,
+          size: legacyImage.blob.size,
+          savedAt: legacyImage.savedAt,
+        };
       }
     }
 

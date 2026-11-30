@@ -175,27 +175,6 @@
   background: var(--surface-0);
 }
 
-.kino-pill {
-  background-color: var(--pill-bg);
-  border: 1px solid var(--border-subtle);
-  border-radius: 9999px;
-  transition:
-    transform var(--dur-fast) var(--ease-out),
-    background-color var(--dur-base) ease,
-    border-color var(--dur-base) ease,
-    color var(--dur-base) ease;
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .kino-pill:hover {
-    background-color: var(--pill-hover);
-  }
-}
-
-.kino-pill:active {
-  transform: scale(0.96);
-}
-
 @keyframes studio-panel-enter {
   from {
     opacity: 0;
@@ -627,7 +606,6 @@ progress.studio-progress::-moz-progress-bar {
   }
 
   .kino-stage-aura,
-  .kino-pill,
   .chip-press,
   input[type="range"].studio-range::-webkit-slider-thumb,
   input[type="checkbox"].studio-switch,
@@ -642,7 +620,6 @@ progress.studio-progress::-moz-progress-bar {
     transition-duration: 0.01ms !important;
   }
 
-  .kino-pill:active,
   .chip-press:active {
     transform: none !important;
   }

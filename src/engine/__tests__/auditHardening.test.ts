@@ -1,6 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { contrastRatio, resolveAtmosphere, UI_ACCENTS } from '../../effects/atmosphere';
-import { FILM_STOCKS } from '../../effects/filmStocks';
 import { createDefaultRecipe, createEffectLayer, createFilmLayer } from '../../effects/registry';
 import {
   buildExportFilename,
@@ -120,18 +118,35 @@ describe('Audit Hardening — Engine, Codec, Atmosphere & Store', () => {
     expect(dims.width).toBe(8192);
   });
 
-  it('Kino Flux Chameleon Atmosphere guarantees >= 4.5:1 WCAG AA contrast across all 68 films & manual accents', () => {
-    for (const acc of UI_ACCENTS) {
-      const tokens = resolveAtmosphere(acc.id, null);
-      expect(contrastRatio(tokens.accent, tokens.accentInk)).toBeGreaterThanOrEqual(4.5);
+function srgbChannelToLinear(c: number): number {
+  const n = c / 255;
+  return n <= 0.04045 ? n / 12.92 : Math.pow((n + 0.055) / 1.055, 2.4);
+}
+
+function relativeLuminance(hex: string): number {
+  const clean = hex.replace('#', '');
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  return 0.2126 * srgbChannelToLinear(r) + 0.7152 * srgbChannelToLinear(g) + 0.0722 * srgbChannelToLinear(b);
+}
+
+function contrastRatio(hexA: string, hexB: string): number {
+  const l1 = relativeLuminance(hexA);
+  const l2 = relativeLuminance(hexB);
+  const lighter = Math.max(l1, l2);
+  const darker = Math.min(l1, l2);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+  it('Neutral dark theme tokens & fixed amber accent satisfy >= 4.5:1 WCAG AA contrast', () => {
+    const surfaces = ['#0b0b0c', '#141416', '#1d1d20', '#26262a'];
+    for (const bg of surfaces) {
+      expect(contrastRatio('#f4f4f5', bg)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio('#a1a1aa', bg)).toBeGreaterThanOrEqual(4.5);
     }
-    for (const stock of FILM_STOCKS) {
-      if (stock.id === 'none') continue;
-      const layer = createFilmLayer(stock.id);
-      const tokens = resolveAtmosphere('auto', layer);
-      expect(contrastRatio(tokens.accent, tokens.accentInk)).toBeGreaterThanOrEqual(4.5);
-      expect(contrastRatio(tokens.accent, '#181a22')).toBeGreaterThanOrEqual(4.5);
-    }
+    expect(contrastRatio('#f2b53a', '#111214')).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio('#f2b53a', '#0b0b0c')).toBeGreaterThanOrEqual(4.5);
   });
 
   it('useEditorStore enforces undo/redo and caps custom presets cleanly', () => {

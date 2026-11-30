@@ -15,11 +15,20 @@ export default defineConfig({
         short_name: 'OpenPics',
         lang: 'pt-BR',
         description:
-          'Estúdio web local na GPU para efeitos digitais disruptivos e simulação autêntica de filmes 35mm.',
+          'Editor de fotos local com looks de filme, efeitos, LUTs e camadas com máscara — sem sair do aparelho.',
         theme_color: '#0b0b0c',
         background_color: '#0b0b0c',
         display: 'standalone',
         orientation: 'any',
+        shortcuts: [
+          {
+            name: 'Abrir foto',
+            short_name: 'Abrir',
+            description: 'Escolher uma foto do aparelho para editar',
+            url: '/?action=open',
+            icons: [{ src: '/icon-192.png', sizes: '192x192', type: 'image/png' }],
+          },
+        ],
         icons: [
           {
             src: '/icon.svg',

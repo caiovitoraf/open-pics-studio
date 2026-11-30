@@ -273,7 +273,7 @@ export function StudioDialog({
           onClick={requestClose}
           aria-label="Fechar janela"
           disabled={!dismissible}
-          className={`kino-pill flex h-11 w-11 shrink-0 items-center justify-center text-[var(--ink-2)] hover:text-[var(--ink-1)] lg:h-9 lg:w-9 ${
+          className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--pill-bg)] text-[var(--ink-2)] transition-transform hover:text-[var(--ink-1)] active:scale-[0.96] lg:h-9 lg:w-9 ${
             dismissible ? '' : 'invisible'
           }`}
         >

@@ -1,8 +1,6 @@
 # Status do redesign — OpenPics
 
-Atualizado em 30/11/2026. Os IDs vêm de `docs/AUDITORIA-OPENPICS-2026-11-29.md` (a auditoria cita arquivos antigos — `MobileGridDeck`, `ControlPanel`, `EffectDock` — que já foram substituídos por `src/editor/*`; veja o mapa no `AGENTS.md`). Itens `MO-*` são novos (animação) e estão descritos aqui. Itens `IOS-*` (iPhone) e `FX-*` (efeitos) vêm de `docs/AUDITORIA-FINAL-2026-11-30.md`.
-
-Ao terminar um item: mova-o para **Feito** com uma linha do que mudou e o commit.
+Atualizado em 30/11/2026. Os IDs vêm de `docs/AUDITORIA-OPENPICS-2026-11-29.md`, `docs/AUDITORIA-FINAL-2026-11-30.md` e `docs/AUDITORIA-EVOLUCAO-2026-11-30.md`.
 
 ## Feito
 
@@ -14,57 +12,37 @@ Ao terminar um item: mova-o para **Feito** com uma linha do que mudou e o commit
 | Fase 3 · `50416ac` | SC-08 menu ⋯ · SC-09 textos e "Salvar na galeria" · B14 catálogo não fecha ao escolher · toasts com Desfazer |
 | Fase 4 · `4fdc4ce` | Desktop com lateral e os mesmos painéis · telemetria reduzida · atalhos 1–5 |
 | Fase 5 · `03ece9b` | LG novo logo de cor fixa + ícones PWA · CP-01 textos · A11Y-02 mínimo 12 px · A11Y-04 `tablist` · UX-06 dica de primeiro uso · DS-10 `DESIGN.md`/`PRODUCT.md` |
-| Ajustes · `038e784` | Slider desktop com captura de ponteiro (barra não some em arrasto rápido) · catálogo de filmes **dentro do painel** (foto visível) · Explorar e Limpar tudo na barra · app começa **sem foto de exemplo** |
-| Ajustes · `e209b3b` | Faixa de proporções do Cortar não é mais espremida · Exportar vira ícone abaixo de 360 px · setup para agentes (`AGENTS.md`, `.agents/`) |
-| Skills · `7d4e99b` | Impeccable (design/UX) e skills de animação do Emil Kowalski em `.agents/skills/`, com regra de precedência no `AGENTS.md` |
-| Auditoria final · (este commit) | `docs/AUDITORIA-FINAL-2026-11-30.md` (iPhone e efeitos), regra `compat-ios`, `verificar` com passo de iPhone |
+| Ajustes · `038e784` | Slider desktop com captura de ponteiro · catálogo de filmes **dentro do painel** · Explorar e Limpar tudo na barra · app começa **sem foto de exemplo** |
+| Ajustes · `e209b3b` | Faixa de proporções do Cortar sem aperto · Exportar vira ícone abaixo de 360 px · setup para agentes (`AGENTS.md`, `.agents/`) |
+| Skills · `7d4e99b` | Impeccable (design/UX) e skills de animação do Emil Kowalski em `.agents/skills/` |
+| Auditoria final · `bb4b8e1` | `docs/AUDITORIA-FINAL-2026-11-30.md`, regra `compat-ios`, `verificar` com passo de iPhone |
+| Auditoria evolução · `d9d63b6` | `docs/AUDITORIA-EVOLUCAO-2026-11-30.md` (relatório UX, iOS, colorimetria nos 68 filmes e features pro) |
+| Evolução Fase 1 · `4598507` | **IOS-01/02/03/05/06/07/08/10/13/14/15** · **PF-02/03/05** · **UX-10/11/12/19** · **DS-11/12/14** · **A11Y-09** (decodificação direta em proxy/thumb sem explodir 48 MP na RAM, `tileCap` 1536 px e `cpuDims` 1600 px no iOS, diagnóstico + proteção de crash-loop ao restaurar sessão, miniaturas 168 px sob demanda + `releaseContext()`, sub-controles de máscara abrem no celular, `ToastHost` único na tela vazia mobile, menu `⋯` travado sem foto, zero `backdrop-blur`, `~-0.0 MB` corrigido) |
+| Evolução Fase 2 · `cd6cccf` | **FL-01..08** · **FX-01/02/03/04/05/10/11/12/13/23** (halation por pico especular + excesso vermelho sem manchar aerofólio/parede, fim do banding no `Acros +R`/`Rollei IR`, `Aerochrome IR` seletivo para folhagem, `Digicam CCD` sem estouro de céu, curva tonal com `toe`/`shoulder`, grão orgânico 2 oitavas + toggle `"Só a cor"`, 12 filmes essenciais no `Looks`, nomes pt-BR sem `badge`, `split-tone` em `Experimental`, 8 novos shaders GPU em 1 passe, 4 receitas híbridas com máscara, Explorar misturando filme + efeito GPU com máscara) |
+| Evolução Fase 3 · `8cb5c71` | **PF-01** · **ARC-04** · **MO-01..07/09..12** · **SC-09/10** · **UX-13/15/16/17/18** · **DS-13** · **A11Y-04/10** · **DT-03** · **FT-01/10/11** (régua `TickDial` sub-pixel por ref + rAF + inércia + `beginGesture`/`endGesture`, `StudioDialog` arrastável com fallback Safari 16.4, `ExportModal` e `PresetModal` refeitos sem `.kino-pill`, `Comparar` na barra mobile, `Textura` sem pular no 1º toque + indicador `›`, `+ Camada` no celular, `EffectsCatalogPanel`, miniaturas reais de LUT/receitas, guia de máscara só durante edição, apagar receita com Desfazer, apagar LUT em `StudioDialog`) |
+| Evolução Fase 4 · `4ba543e` | **FT-02/03/04/05/06/07/12** · **UX-14** · **PF-04** (`exifHelper` mantendo EXIF em JPEG com remoção de GPS por padrão, HSL 8 faixas, `CurveEditor` cúbica monótona em GPU LUT 1D, conta-gotas de balanço de branco, corte vendo entorno com scrim 60% e passo `0,1°`, Copiar/Colar edição, versões A/B, re-render nítido em zoom > 1,8×) |
 
-## Backlog (ordem sugerida)
+## Concluído recentemente no backlog (Evolução Fase 5)
 
-### P1
+- [x] **IOS-01/02/03/05/06/07/08/10/13/14/15** — Memória iOS blindada e diagnóstico implementados (`ImageLoader`, `ExportPipeline`, `ThumbnailGenerator`, `iosDiagnostics`, `sessionPersistence`). *(Validação final em iPhone real pendente abaixo.)*
+- [x] **PF-01..05 & ARC-04** — Régua sub-pixel + rAF, `beginGesture`/`endGesture`, zero `backdrop-blur`, miniaturas sob demanda 168 px, zoom > 1,8× re-renderizado e `will-change` condicional.
+- [x] **FL-01..09 & FX-01..05/10/11/12/13/23** — Colorimetria calibrada, 8 novos efeitos GPU e testes automatizados em `filmColorimetry.test.ts`.
+- [x] **SC-09/10, MO-01..07/09..12, UX-10..19, DS-11..14, A11Y-04/09/10, DT-03** — UI/UX móvel e desktop unificadas e testadas em Chromium (375×812, 320×568, 1280×800).
+- [x] **FT-01..07/10/11/12** — Comparar no celular, Copiar/Colar edição, EXIF sem GPS, conta-gotas WB, HSL 8 faixas, Curva de tons, corte com entorno (`0,1°`), versões A/B.
+- [x] **P3 Limpeza e testes** — Removidos `src/effects/atmosphere.ts`, `SAMPLES`/`loadSampleImage`, `saveSessionSample`, `.kino-pill` e `window.confirm` de LUT; manifesto PWA atualizado (`shortcuts` + descrição limpa); suítes `evolution.test.ts`, `filmColorimetry.test.ts` e `auditHardening.test.ts` passando (`36/36`).
 
-- [ ] **IOS-05 · Saber onde o app caiu** — marcar a etapa em andamento e, se o iOS matar a aba, avisar no próximo boot e guardar um relatório copiável. Fazer primeiro.
-- [ ] **IOS-03 · Export no iPhone sem textura gigante** — reduzir a foto para ≤ 16 MP antes de subir para a GPU.
-- [ ] **IOS-01 · Abrir foto sem decodificar a imagem inteira** — `createImageBitmap(blob, { resizeWidth… })` direto para 1600 px.
-- [ ] **IOS-06 · Sem zoom da página** — `touch-action: manipulation` em `html, body`.
-- [ ] **IOS-02 · Um contexto WebGL a menos** — liberar o das miniaturas; nunca 3 vivos no export.
-- [ ] **IOS-07 · iOS mínimo 16.4** — tela simples de "atualize o iOS" quando faltar recurso.
-- [ ] **Teste em celular real** (iOS Safari e Android Chrome): "Salvar na galeria" (share sheet), instalar como app, reabrir e ver a sessão restaurada, régua com o dedo.
-- [ ] **MO-01 · Tokens de motion** — ver seção Motion do `DESIGN.md`. Base para os itens MO seguintes.
-- [ ] **MO-02 · Troca de aba** — conteúdo do painel entra com fade + deslize curto na direção da aba; o indicador âmbar desliza entre as abas.
-- [ ] **MO-03 · Toque e seleção** — `ToolButton`, `LookCard`, `IconButton` e chips com "press" (escala 0,96) e seleção animada (anel aparece com escala/opacidade; ponto "alterado" entra com pop).
-- [ ] **MO-04 · Toast e diálogos** — toast sobe 8 px com fade e sai com fade; `StudioDialog` sobe do fundo no celular e faz fade+escala no desktop; fundo escurece com fade.
-- [ ] **PF-01 · Régua sem re-render da árvore** — hoje cada passo da régua escreve na store e reconstrói a lista de ferramentas. Atualizar o DOM da régua por ref e comitar na store por rAF; cada ferramenta assina só o próprio valor.
-- [ ] **ARC-04 · Histórico por gesto na store** — trocar os `commitSnapshot()` espalhados por `beginGesture()/endGesture()`.
-- [ ] **PF-02 / IOS-10 · Tirar os `backdrop-blur` restantes** (8 ocorrências) — custo de memória de GPU no iPhone.
-- [ ] **SC-09/SC-10 · Exportar e Receitas no visual novo** — ainda usam bordas, pílulas e `kino-pill` antigos; refazer com os primitivos de `src/ui/`.
+## Backlog restante
 
-### P2
+### Validação em hardware físico (obrigatória antes de release público)
 
-- [ ] **MO-05 · Catálogo e painel** — painel do celular cresce/encolhe com animação ao abrir/fechar o catálogo de filmes; cards entram em cascata curta.
-- [ ] **MO-06 · Régua com inércia** — ao soltar rápido a régua continua e desacelera; vibração curta (`navigator.vibrate`, Android) ao passar pelo valor padrão.
-- [ ] **MO-07 · Feedback das ações rápidas** — dado de Explorar gira; Limpar tudo e Restaurar original com transição suave da foto (crossfade de 150 ms usando um snapshot do canvas); foto nova entra com fade.
-- [ ] **MO-08 · Estado vazio** — logo com o ponto âmbar "acendendo" uma vez; botão Abrir foto com destaque ao arrastar arquivo por cima.
-- [ ] **PF-03 · Miniaturas sob demanda** — gerar só as visíveis primeiro (IntersectionObserver).
-- [ ] **B10/PF-04 · Zoom nítido** — re-render do recorte quando o gesto de zoom para.
-- [ ] **ARC-01 · Enxugar `App.tsx`** — extrair `useImageSource` e `useLutLibrary`.
-- [ ] **ARC-03 · Separar estado de UI** (aba, comparar, histograma) do documento.
-- [ ] **ARC-05 · Layout por CSS** em vez de trocar a árvore com `matchMedia` (girar o celular não deve perder o estado do painel).
-- [ ] **ARC-06 · PWA** — `shortcuts` ("Abrir foto"), `screenshots` no manifest; erro de chunk mostra "Atualize para continuar".
-- [ ] **ARC-07 · Testes** — componentes (trocar de aba não muda o palco) e E2E com Playwright em 390×844 (abrir foto → filme → régua → exportar).
-- [ ] **IOS-04 · Efeitos de CPU no export** (Pixel sort, Floyd, Atkinson) — transferir buffers, limitar resolução no iOS.
-- [ ] **IOS-08 · HEIC no iPhone** — testar sem `.heic` no `accept` (o iOS converte para JPEG) e trocar a mensagem "abra no Safari".
-- [ ] **IOS-09 · Sessão não some** — `navigator.storage.persist()`; no app instalado, só "Salvar na galeria".
-- [ ] **IOS-11 · Primeiro toque sem travar** — medir compilação de shader no iPhone; pré-compilar os looks mais usados se preciso.
-- [ ] **IOS-12 · Smoke test em WebKit** (Playwright) — junto com o ARC-07.
-- [ ] **FX-01/02/03 · Mistura como recurso** — Explorar com mistura (filme + efeito digital com máscara), "Sortear de novo" por efeito, receitas híbridas.
-- [ ] **FX-10/11/23 · Primeiros efeitos novos** — Mapa de gradiente, Solarização, Vazamento de luz e difusão. Depois FX-12/13/15 (Cor seletiva, JPEG destruído, Caleidoscópio).
-- [ ] **FX-04/05 · Efeitos escondidos e nomes** — solarização, zoom radial e duotone como efeitos próprios; nomes em pt-BR, sem `badge` em inglês.
-- [ ] **A11Y-04** setas do teclado entre abas · **A11Y-07** revisar `prefers-reduced-motion` depois dos itens MO.
+- [ ] **Teste em iPhone real (iOS Safari ≥ 16.4)** — abrir foto de 24 MP e 48 MP da galeria, testar HEIC automático com `accept="image/*"`, testar "Salvar na galeria" via Share Sheet, exportar JPEG com EXIF preservado (sem GPS), instalar como PWA (`standalone`), testar Dynamic Island / home bar, `prefers-reduced-motion` e ausência de hover grudado/zoom ao tocar controles.
+- [ ] **Teste em Android Chrome real** — conferir `navigator.vibrate(8)` no detent da régua, teclado virtual (`interactive-widget=resizes-content`) no catálogo e toque repetido.
 
-### P3 / limpeza
+### P2 / Futuro
 
-- [ ] Remover código morto: `src/effects/atmosphere.ts` (+ teste em `auditHardening.test.ts`), `SAMPLES`/fotos de exemplo em `ImageLoader.ts`, `saveSessionSample` em `sessionPersistence.ts`, classe `.kino-pill`.
-- [ ] Apagar LUT usa `window.confirm` → trocar por confirmação no próprio app.
-- [ ] **A11Y-08** pontos de clipping do histograma com texto ("Sombras estouradas").
-- [ ] B19 · detalhes menores da auditoria.
+- [ ] **IOS-09 / IOS-11 / IOS-12 / ARC-07 E2E** — chamar `navigator.storage.persist()`, medir tempo de compilação dos shaders no primeiro toque em aparelho físico e adicionar smoke test E2E em WebKit (Playwright).
+- [ ] **ARC-01 / ARC-03 / ARC-05** — extrair `useImageSource`/`useLutLibrary` de `App.tsx`, separar estado de UI do documento e avaliar layout por CSS puro para preservar estado da sub-ferramenta ao girar o aparelho.
+- [ ] **ARC-06 (`screenshots` no manifest)** — adicionar capturas oficiais no `manifest` do PWA e aviso amigável em erro de chunk após atualização.
+- [ ] **FT-13 · Dupla exposição** — segunda foto como camada com modos de mistura, máscara e alinhamento.
+- [ ] **Molduras analógicas extras** — negativos 35 mm com perfurações e moldura Polaroid clássica na exportação.
+- [ ] **FL-08 · Nomes próprios antes de publicação aberta** — substituir marcas comerciais nos títulos (`Kodak`, `Fujifilm`, `Polaroid`, `CineStill`, etc.) caso o app seja distribuído publicamente em lojas/diretórios.

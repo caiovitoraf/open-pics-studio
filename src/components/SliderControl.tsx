@@ -181,7 +181,7 @@ export function SliderRow({
               }}
               title={`Zerar ${label}`}
               aria-label={`Zerar ${label}`}
-              className="kino-pill flex h-8 w-8 items-center justify-center text-[var(--ink-2)] hover:text-[var(--ink-1)] lg:h-6 lg:w-6"
+              className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--pill-bg)] text-[var(--ink-2)] transition-transform hover:text-[var(--ink-1)] active:scale-[0.96] lg:h-6 lg:w-6"
             >
               <RotateCcw className="h-3 w-3" strokeWidth={1.5} aria-hidden="true" />
             </button>

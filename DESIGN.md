@@ -12,8 +12,8 @@ Open ring + amber dot (`src/components/ui/BrandMark.tsx`, `public/icon.svg`, PWA
 
 | Token | Value | Use |
 |---|---|---|
-| `--surface-0` | `#0b0b0c` | App background, stage |
-| `--surface-1` | `#141415` | Panels, top bar, tab bar |
+| `--surface-0` | `#0b0b0c` | App background, stage, top bar |
+| `--surface-1` | `#141415` | Panels, dialogs, tab bar |
 | `--surface-2` | `#1c1c1e` | Cards, inputs, chips |
 | `--surface-3` | `#262628` | Selected/raised controls, toasts |
 | `--ink-1` | `#f4f4f5` | Primary text |
