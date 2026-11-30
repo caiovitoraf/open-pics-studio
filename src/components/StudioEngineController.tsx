@@ -200,17 +200,13 @@ export function StudioEngineController({
 
       const s = useEditorStore.getState();
       const {
-        recipe: baseRecipe,
-        pendingLayer,
+        recipe,
         soloLayerId,
         isComparingHold,
         splitCompareEnabled,
         splitComparePos,
         splitAxis,
       } = s;
-      const recipe = pendingLayer
-        ? { ...baseRecipe, layers: [...baseRecipe.layers, pendingLayer] }
-        : baseRecipe;
 
       if (rafRef.current !== null) {
         cancelAnimationFrame(rafRef.current);
@@ -439,7 +435,6 @@ export function StudioEngineController({
     const unsubscribe = useEditorStore.subscribe((state, prev) => {
       if (
         state.recipe !== prev.recipe ||
-        state.pendingLayer !== prev.pendingLayer ||
         state.soloLayerId !== prev.soloLayerId ||
         state.isComparingHold !== prev.isComparingHold ||
         state.splitCompareEnabled !== prev.splitCompareEnabled ||

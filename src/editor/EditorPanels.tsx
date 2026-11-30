@@ -1,0 +1,473 @@
+import {
+  ChevronLeft,
+  Crop,
+  Eye,
+  EyeOff,
+  FileUp,
+  FlipHorizontal2,
+  FlipVertical2,
+  Layers,
+  Plus,
+  RotateCcw,
+  RotateCw,
+  SlidersHorizontal,
+  Sparkles,
+  type LucideIcon,
+} from 'lucide-react';
+import { useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
+import { TickDial } from '../components/SliderControl';
+import { CROP_ASPECT_OPTIONS } from '../effects/controlSchemas';
+import { getLayerDisplayName } from '../effects/registry';
+import { computeCropGeometry } from '../engine/cropMath';
+import type { StoredLutRecord } from '../engine/lutStorage';
+import type { ThumbnailMap } from '../engine/ThumbnailGenerator';
+import {
+  getSelectedLayer,
+  hasActivePost,
+  hasNonDefaultCrop,
+  hasNonDefaultPre,
+  MAX_LAYERS,
+  useEditorStore,
+  type EditorTab,
+} from '../store/useEditorStore';
+import { buildAdjustTools, buildLayerTools, buildTextureTools, STRAIGHTEN, type ToolItem } from '../tools/tools';
+import type { CropSettings, EffectLayer, LoadedImageMeta } from '../types/editor';
+import { Button, ChoiceChips, IconButton, SegmentedControl } from '../ui/primitives';
+import { toast } from '../ui/toast';
+import { LooksPanel } from './LooksPanel';
+import { ToolPanel, type PanelVariant } from './ToolPanel';
+
+export const EDITOR_TABS: { id: EditorTab; label: string; icon: LucideIcon }[] = [
+  { id: 'looks', label: 'Looks', icon: Sparkles },
+  { id: 'adjust', label: 'Ajustar', icon: SlidersHorizontal },
+  { id: 'texture', label: 'Textura', icon: Sparkles },
+  { id: 'crop', label: 'Cortar', icon: Crop },
+  { id: 'layers', label: 'Camadas', icon: Layers },
+];
+
+/** Tab bar: icon + word. "Changed" dot only where it means something. */
+export function EditorTabBar({ orientation = 'bottom' }: { orientation?: 'bottom' | 'top' }) {
+  const { tab, setTab, pre, post, crop, layerCount } = useEditorStore(
+    useShallow((s) => ({
+      tab: s.editorTab,
+      setTab: s.setEditorTab,
+      pre: s.recipe.pre,
+      post: s.recipe.post,
+      crop: s.recipe.crop,
+      layerCount: s.recipe.layers.length,
+    }))
+  );
+  const changed: Partial<Record<EditorTab, boolean>> = {
+    adjust: hasNonDefaultPre(pre),
+    texture: hasActivePost(post),
+    crop: hasNonDefaultCrop(crop),
+  };
+  return (
+    <nav
+      role="tablist"
+      aria-label="Ferramentas"
+      className={
+        orientation === 'bottom'
+          ? 'pb-safe px-safe flex shrink-0 border-t border-[var(--border-subtle)] bg-[var(--surface-1)]'
+          : 'flex shrink-0 border-b border-[var(--border-subtle)]'
+      }
+    >
+      {EDITOR_TABS.map((t) => {
+        const sel = t.id === tab;
+        const Icon = t.id === 'texture' ? TextureIcon : t.icon;
+        const isChanged = changed[t.id];
+        return (
+          <button
+            key={t.id}
+            type="button"
+            role="tab"
+            aria-selected={sel}
+            aria-label={isChanged ? `${t.label}, alterado` : t.label}
+            onClick={() => setTab(t.id)}
+            className={`relative flex h-14 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 transition-colors ${
+              sel ? 'text-[var(--ink-1)]' : 'text-[var(--ink-3)] hover:text-[var(--ink-2)]'
+            }`}
+          >
+            <span className="relative">
+              <Icon className="h-[22px] w-[22px]" strokeWidth={sel ? 2 : 1.75} aria-hidden="true" />
+              {isChanged && (
+                <span aria-hidden="true" className="absolute -top-0.5 -right-1.5 h-2 w-2 rounded-full bg-[var(--accent)]" />
+              )}
+              {t.id === 'layers' && layerCount > 1 && (
+                <span aria-hidden="true" className="font-mono-num absolute -top-1.5 -right-3 rounded-full bg-[var(--surface-3)] px-1 text-[10px] leading-4 text-[var(--ink-1)]">
+                  {layerCount}
+                </span>
+              )}
+            </span>
+            <span className={`text-xs ${sel ? 'font-semibold' : ''}`}>{t.label}</span>
+            {sel && <span aria-hidden="true" className={`absolute h-[3px] w-8 rounded-full bg-[var(--accent)] ${orientation === 'bottom' ? 'top-0' : 'bottom-0'}`} />}
+          </button>
+        );
+      })}
+    </nav>
+  );
+}
+
+/** Lucide has no "grain" glyph: a small dotted square reads as texture. */
+function TextureIcon(props: React.SVGProps<SVGSVGElement> & { strokeWidth?: number }) {
+  const { strokeWidth = 1.75, ...rest } = props;
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" {...rest}>
+      <rect x="3.5" y="3.5" width="17" height="17" rx="3" />
+      {[7.5, 12, 16.5].flatMap((y, r) =>
+        [7.5, 12, 16.5].map((x, c) => <circle key={`${r}${c}`} cx={x + (r % 2 ? 1.2 : 0)} cy={y} r="0.9" fill="currentColor" stroke="none" />)
+      )}
+    </svg>
+  );
+}
+
+export interface EditorPanelsProps {
+  variant: PanelVariant;
+  thumbnails: ThumbnailMap;
+  luts: StoredLutRecord[];
+  imageMeta: LoadedImageMeta | null;
+  onOpenCatalog: () => void;
+  onOpenRecipes: () => void;
+  onImportLut: () => void;
+  onDeleteLut?: (id: string) => void;
+}
+
+/** The content of the current tab. Mobile: fixed height box. Desktop: scrolling sidebar section. */
+export function EditorPanels(props: EditorPanelsProps) {
+  const tab = useEditorStore((s) => s.editorTab);
+  switch (tab) {
+    case 'looks':
+      return (
+        <LooksPanel
+          variant={props.variant}
+          thumbnails={props.thumbnails}
+          luts={props.luts}
+          onOpenCatalog={props.onOpenCatalog}
+          onOpenRecipes={props.onOpenRecipes}
+          onImportLut={props.onImportLut}
+          onDeleteLut={props.onDeleteLut}
+        />
+      );
+    case 'adjust':
+      return <AdjustPanel variant={props.variant} />;
+    case 'texture':
+      return <TexturePanel variant={props.variant} />;
+    case 'crop':
+      return <CropPanel variant={props.variant} imageMeta={props.imageMeta} />;
+    case 'layers':
+      return <LayersPanel variant={props.variant} thumbnails={props.thumbnails} onImportLut={props.onImportLut} />;
+  }
+}
+
+function resetTool(label: string, run: () => void, undo: () => void): ToolItem {
+  return {
+    id: 'reset-all',
+    label,
+    icon: RotateCcw,
+    kind: 'action',
+    dirty: false,
+    apply: () => {
+      run();
+      toast('Valores redefinidos.', { label: 'Desfazer', run: undo });
+    },
+  };
+}
+
+function AdjustPanel({ variant }: { variant: PanelVariant }) {
+  const { pre, updatePre, resetPre, undo } = useEditorStore(
+    useShallow((s) => ({ pre: s.recipe.pre, updatePre: s.updatePre, resetPre: s.resetPre, undo: s.undo }))
+  );
+  return (
+    <ToolPanel
+      variant={variant}
+      tools={buildAdjustTools(pre, updatePre)}
+      trailing={hasNonDefaultPre(pre) ? [resetTool('Redefinir tudo', resetPre, undo)] : []}
+    />
+  );
+}
+
+function TexturePanel({ variant }: { variant: PanelVariant }) {
+  const { post, updatePost, resetPost, undo } = useEditorStore(
+    useShallow((s) => ({ post: s.recipe.post, updatePost: s.updatePost, resetPost: s.resetPost, undo: s.undo }))
+  );
+  return (
+    <ToolPanel
+      variant={variant}
+      tools={buildTextureTools(post, updatePost)}
+      trailing={hasActivePost(post) ? [resetTool('Tirar tudo', resetPost, undo)] : []}
+    />
+  );
+}
+
+const ASPECT_LABELS: Record<CropSettings['aspect'], string> = {
+  original: 'Original',
+  '1:1': '1:1',
+  '4:5': '4:5',
+  '9:16': '9:16',
+  '3:2': '3:2',
+  '16:9': '16:9',
+  '2.39:1': '2.39:1',
+};
+
+function CropPanel({ variant, imageMeta }: { variant: PanelVariant; imageMeta: LoadedImageMeta | null }) {
+  const { crop, updateCrop, resetCrop, commitSnapshot, undo } = useEditorStore(
+    useShallow((s) => ({
+      crop: s.recipe.crop,
+      updateCrop: s.updateCrop,
+      resetCrop: s.resetCrop,
+      commitSnapshot: s.commitSnapshot,
+      undo: s.undo,
+    }))
+  );
+  const out = imageMeta ? computeCropGeometry(imageMeta.width, imageMeta.height, crop) : null;
+  const change = (patch: Partial<CropSettings>) => {
+    commitSnapshot();
+    updateCrop(patch);
+  };
+  const options = CROP_ASPECT_OPTIONS.map((o) => ({ value: o.value, label: ASPECT_LABELS[o.value] ?? o.label }));
+
+  const actions = (
+    <div className="flex items-center gap-1 px-3">
+      <IconButton icon={RotateCw} label="Girar 90°" onClick={() => change({ quarterTurns: (crop.quarterTurns + 1) % 4 })} />
+      <IconButton icon={FlipHorizontal2} label="Espelhar na horizontal" active={crop.flipH} aria-pressed={crop.flipH} onClick={() => change({ flipH: !crop.flipH })} />
+      <IconButton icon={FlipVertical2} label="Espelhar na vertical" active={crop.flipV} aria-pressed={crop.flipV} onClick={() => change({ flipV: !crop.flipV })} />
+      <span className="font-mono-num ml-auto text-xs text-[var(--ink-3)]">{out ? `${out.outWidth} × ${out.outHeight} px` : ''}</span>
+      <IconButton
+        icon={RotateCcw}
+        label="Redefinir corte"
+        disabled={!hasNonDefaultCrop(crop)}
+        onClick={() => {
+          resetCrop();
+          toast('Corte redefinido.', { label: 'Desfazer', run: undo });
+        }}
+      />
+    </div>
+  );
+
+  const ruler = (
+    <TickDial
+      label="Endireitar"
+      value={crop.rotation}
+      min={STRAIGHTEN.min}
+      max={STRAIGHTEN.max}
+      step={STRAIGHTEN.step}
+      unit="°"
+      defaultValue={0}
+      dragWidthPx={STRAIGHTEN.rulerLength}
+      onStartDrag={commitSnapshot}
+      onChange={(v) => updateCrop({ rotation: v })}
+    />
+  );
+
+  if (variant === 'desktop') {
+    return (
+      <div className="space-y-4">
+        <div className="space-y-1.5">
+          <span className="block text-[13px] font-medium text-[var(--ink-2)]">Proporção</span>
+          <div className="-mx-4">
+            <ChoiceChips label="Proporção" value={crop.aspect} options={options} onChange={(v) => change({ aspect: v as CropSettings['aspect'] })} />
+          </div>
+        </div>
+        <div className="-mx-4">{ruler}</div>
+        <div className="-mx-3">{actions}</div>
+        <p className="text-xs text-[var(--ink-3)]">Arraste a foto para escolher o enquadramento.</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex h-full flex-col justify-between pt-2 pb-1">
+      <ChoiceChips label="Proporção" value={crop.aspect} options={options} onChange={(v) => change({ aspect: v as CropSettings['aspect'] })} />
+      {ruler}
+      {actions}
+    </div>
+  );
+}
+
+function LayersPanel({
+  variant,
+  thumbnails,
+  onImportLut,
+}: {
+  variant: PanelVariant;
+  thumbnails: ThumbnailMap;
+  onImportLut: () => void;
+}) {
+  const s = useEditorStore(
+    useShallow((st) => ({
+      layers: st.recipe.layers,
+      selectedLayerId: st.selectedLayerId,
+      soloLayerId: st.soloLayerId,
+      selectLayer: st.selectLayer,
+      setAddingLayer: st.setAddingLayer,
+      setEditorTab: st.setEditorTab,
+      toggleLayerEnabled: st.toggleLayerEnabled,
+      toggleSoloLayer: st.toggleSoloLayer,
+      moveLayer: st.moveLayer,
+      duplicateLayer: st.duplicateLayer,
+      removeLayer: st.removeLayer,
+      updateLayer: st.updateLayer,
+      updateLayerFilm: st.updateLayerFilm,
+      updateLayerParam: st.updateLayerParam,
+      updateLayerMask: st.updateLayerMask,
+      undo: st.undo,
+    }))
+  );
+  const [detail, setDetail] = useState(false);
+  const selected = getSelectedLayer(s.layers, s.selectedLayerId);
+  const full = s.layers.length >= MAX_LAYERS;
+
+  const addLayer = () => {
+    s.setAddingLayer(true);
+    s.setEditorTab('looks');
+  };
+
+  const layerTools = (layer: EffectLayer): ToolItem[] => {
+    const idx = s.layers.findIndex((l) => l.id === layer.id);
+    return buildLayerTools(layer, s, {
+      moveUp: idx < s.layers.length - 1 ? () => s.moveLayer(layer.id, 'up') : undefined,
+      moveDown: idx > 0 ? () => s.moveLayer(layer.id, 'down') : undefined,
+      duplicate: full ? undefined : () => s.duplicateLayer(layer.id),
+      toggleSolo: () => s.toggleSoloLayer(layer.id),
+      isSolo: s.soloLayerId === layer.id,
+      remove: () => {
+        s.removeLayer(layer.id);
+        setDetail(false);
+        toast(`Camada "${getLayerDisplayName(layer)}" removida.`, { label: 'Desfazer', run: s.undo });
+      },
+    });
+  };
+
+  if (s.layers.length === 0) {
+    return (
+      <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
+        <p className="text-[13px] text-[var(--ink-2)]">Sua foto ainda não tem camadas. Adicione um look para começar.</p>
+        <div className="flex gap-2">
+          <Button variant="primary" size="sm" icon={Plus} onClick={addLayer}>
+            Adicionar look
+          </Button>
+          <Button variant="secondary" size="sm" icon={FileUp} onClick={onImportLut}>
+            Importar LUT
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  if (variant === 'mobile' && detail && selected) {
+    return (
+      <ToolPanel
+        variant="mobile"
+        tools={layerTools(selected)}
+        scopeKey={selected.id}
+        exit={{ label: 'Camadas', onExit: () => setDetail(false) }}
+      />
+    );
+  }
+
+  const ordered = [...s.layers].reverse();
+  const list = (
+    <ul className="space-y-1" aria-label="Camadas, a de cima primeiro">
+      {ordered.map((layer) => {
+        const idx = s.layers.findIndex((l) => l.id === layer.id);
+        const sel = selected?.id === layer.id;
+        const thumbKey =
+          layer.kind === 'film' && layer.film ? `film:${layer.film.stock}` : layer.kind === 'effect' ? `effect:${layer.effectId}` : '';
+        const kindLabel = layer.kind === 'film' ? 'Filme' : layer.kind === 'effect' ? 'Efeito' : 'LUT';
+        return (
+          <li key={layer.id}>
+            <div
+              className={`flex items-center gap-2 rounded-[var(--radius-control)] pr-1 ${
+                sel ? 'bg-[var(--surface-3)]' : 'hover:bg-[var(--pill-bg)]'
+              }`}
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  s.selectLayer(layer.id);
+                  setDetail(true);
+                }}
+                className="flex min-w-0 flex-1 items-center gap-3 p-1.5 text-left"
+                aria-current={sel}
+              >
+                <span className="block h-10 w-10 shrink-0 overflow-hidden rounded-lg bg-[var(--surface-2)]">
+                  {thumbnails[thumbKey] && <img src={thumbnails[thumbKey]} alt="" className="h-full w-full object-cover" />}
+                </span>
+                <span className="min-w-0">
+                  <span className={`block truncate text-sm ${layer.enabled ? 'font-semibold text-[var(--ink-1)]' : 'text-[var(--ink-3)] line-through'}`}>
+                    {getLayerDisplayName(layer)}
+                  </span>
+                  <span className="block truncate text-xs text-[var(--ink-3)]">
+                    {idx + 1}. {kindLabel} · {Math.round(layer.opacity * 100)}%
+                    {layer.mask.mode !== 'none' ? ' · com máscara' : ''}
+                    {s.soloLayerId === layer.id ? ' · só esta' : ''}
+                  </span>
+                </span>
+              </button>
+              <IconButton
+                icon={layer.enabled ? Eye : EyeOff}
+                label={layer.enabled ? `Ocultar ${getLayerDisplayName(layer)}` : `Mostrar ${getLayerDisplayName(layer)}`}
+                onClick={() => s.toggleLayerEnabled(layer.id)}
+              />
+              {variant === 'mobile' && (
+                <IconButton
+                  icon={ChevronLeft}
+                  className="rotate-180"
+                  label={`Ajustar ${getLayerDisplayName(layer)}`}
+                  onClick={() => {
+                    s.selectLayer(layer.id);
+                    setDetail(true);
+                  }}
+                />
+              )}
+            </div>
+          </li>
+        );
+      })}
+    </ul>
+  );
+
+  const header = (
+    <div className="flex items-center justify-between gap-2">
+      <span className="text-[13px] text-[var(--ink-2)]">
+        {s.layers.length} de {MAX_LAYERS} camadas
+      </span>
+      <div className="flex gap-1">
+        <IconButton icon={FileUp} label="Importar LUT .cube" size="sm" onClick={onImportLut} disabled={full} />
+        <Button variant="primary" size="sm" icon={Plus} onClick={addLayer} disabled={full}>
+          Adicionar
+        </Button>
+      </div>
+    </div>
+  );
+
+  if (variant === 'desktop') {
+    return (
+      <div className="space-y-4">
+        {header}
+        {list}
+        {selected && (
+          <section className="space-y-3 border-t border-[var(--border-subtle)] pt-4">
+            <h3 className="text-sm font-semibold text-[var(--ink-1)]">Camada: {getLayerDisplayName(selected)}</h3>
+            {!selected.enabled && (
+              <p className="rounded-[var(--radius-control)] bg-[var(--warning-soft)] px-3 py-2 text-xs text-[var(--warning-tone)]">
+                Esta camada está oculta e não aparece na foto.
+              </p>
+            )}
+            <ToolPanel variant="desktop" tools={layerTools(selected)} />
+          </section>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex h-full flex-col gap-2 px-3 pt-2">
+      {header}
+      <div className="studio-scroll min-h-0 flex-1 overflow-y-auto">{list}</div>
+    </div>
+  );
+}
+
+export { SegmentedControl };

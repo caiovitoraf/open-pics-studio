@@ -165,65 +165,55 @@ describe('OpenPics Studio Core Engine (Code Compliance Verified)', () => {
     expect(withLut.layers[0].lutId).toBe('lut-1');
   });
 
-  it('protects Layer 1 and stages live previews in Camadas until confirmed via "+" (swap, confirm, toggle-off, replace, undo, solo)', () => {
-    const store = useEditorStore.getState();
-    store.resetAll();
+  it('applies looks by replacing the selected layer, stacks only when adding, and supports undo/solo', () => {
+    const st = () => useEditorStore.getState();
+    st().resetAll();
+    expect(st().recipe.layers.length).toBe(0);
 
-    // Case 1: Starting from empty in Camadas mode -> tapping looks stages pendingLayer without adding!
-    store.setStudioMode('layers');
-    expect(useEditorStore.getState().addLayerArmed).toBe(true);
-    expect(useEditorStore.getState().selectFilmFromDock('portra-400')).toBe('preview');
-    expect(useEditorStore.getState().recipe.layers.length).toBe(0);
-    expect(useEditorStore.getState().pendingLayer?.film?.stock).toBe('portra-400');
+    // Empty photo: first look always adds Layer 1
+    expect(st().applyFilmLook('portra-400')).toBe('added');
+    expect(st().recipe.layers.length).toBe(1);
+    const layer1Id = st().recipe.layers[0].id;
 
-    // Trying another look swaps ONLY the live preview (still 0 committed layers!)
-    expect(useEditorStore.getState().selectFilmFromDock('gold-200')).toBe('preview');
-    expect(useEditorStore.getState().recipe.layers.length).toBe(0);
-    expect(useEditorStore.getState().pendingLayer?.film?.stock).toBe('gold-200');
+    // Tapping another look replaces it in place (same id), keeping intensity/blend/mask
+    st().updateLayer(layer1Id, { opacity: 0.6 });
+    expect(st().applyFilmLook('gold-200')).toBe('applied');
+    expect(st().recipe.layers.length).toBe(1);
+    expect(st().recipe.layers[0].id).toBe(layer1Id);
+    expect(st().recipe.layers[0].film?.stock).toBe('gold-200');
+    expect(st().recipe.layers[0].opacity).toBeCloseTo(0.6);
 
-    // Confirming via "+" commits Layer 1 and clears pendingLayer
-    expect(useEditorStore.getState().confirmPendingLayer()).toBe('added');
-    expect(useEditorStore.getState().recipe.layers.length).toBe(1);
-    expect(useEditorStore.getState().pendingLayer).toBeNull();
-    const layer1Id = useEditorStore.getState().recipe.layers[0].id;
-    expect(useEditorStore.getState().addLayerArmed).toBe(true);
+    // Same look again: no-op
+    expect(st().applyFilmLook('gold-200')).toBe('same');
 
-    // Selecting Layer 1 to adjust sliders must NOT silently disarm stacking!
-    useEditorStore.getState().selectLayer(layer1Id);
-    expect(useEditorStore.getState().addLayerArmed).toBe(true);
+    // Explicit "Adicionar camada" stacks a new layer on top, then exits adding mode
+    st().setAddingLayer(true);
+    expect(st().applyEffectLook('vhs')).toBe('added');
+    expect(st().addingLayer).toBe(false);
+    expect(st().recipe.layers.length).toBe(2);
+    expect(st().recipe.layers[0].id).toBe(layer1Id);
+    expect(st().recipe.layers[1].effectId).toBe('vhs');
 
-    // Previewing Layer 2 (film), toggling off by re-tapping, then previewing & confirming Layer 2 + Layer 3
-    expect(useEditorStore.getState().selectFilmFromDock('cinestill-800t')).toBe('preview');
-    expect(useEditorStore.getState().selectFilmFromDock('cinestill-800t')).toBe('cleared');
-    expect(useEditorStore.getState().pendingLayer).toBeNull();
-    expect(useEditorStore.getState().selectFilmFromDock('cinestill-800t')).toBe('preview');
-    expect(useEditorStore.getState().confirmPendingLayer()).toBe('added');
-    expect(useEditorStore.getState().selectEffectFromDock('vhs')).toBe('preview');
-    expect(useEditorStore.getState().confirmPendingLayer()).toBe('added');
-    expect(useEditorStore.getState().recipe.layers.length).toBe(3);
-    expect(useEditorStore.getState().recipe.layers[0].id).toBe(layer1Id);
-    expect(useEditorStore.getState().recipe.layers[1].film?.stock).toBe('cinestill-800t');
-    expect(useEditorStore.getState().recipe.layers[2].effectId).toBe('vhs');
+    // Replacing affects only the selected layer
+    expect(st().applyEffectLook('halftone')).toBe('applied');
+    expect(st().recipe.layers[1].effectId).toBe('halftone');
+    expect(st().recipe.layers[0].film?.stock).toBe('gold-200');
 
-    // Explicit "Trocar camada" mode (addLayerArmed = false) replaces ONLY the selected layer!
-    useEditorStore.getState().setAddLayerArmed(false);
-    expect(useEditorStore.getState().selectEffectFromDock('halftone')).toBe('replaced');
-    expect(useEditorStore.getState().recipe.layers.length).toBe(3);
-    expect(useEditorStore.getState().recipe.layers[0].id).toBe(layer1Id);
-    expect(useEditorStore.getState().recipe.layers[2].effectId).toBe('halftone');
+    // Leaving the Looks tab cancels a pending "add"
+    st().setAddingLayer(true);
+    st().setEditorTab('adjust');
+    expect(st().addingLayer).toBe(false);
 
-    // Switching to Simples then Undoing MUST restore studioMode: 'layers' (never leave 2+ layers in 'single'!)
-    useEditorStore.getState().setStudioMode('single');
-    expect(useEditorStore.getState().recipe.layers.length).toBe(1);
-    useEditorStore.getState().undo();
-    expect(useEditorStore.getState().recipe.layers.length).toBe(3);
-    expect(useEditorStore.getState().studioMode).toBe('layers');
+    // Undo restores the previous look
+    st().undo();
+    expect(st().recipe.layers[1].effectId).toBe('vhs');
 
-    // Soloing a film layer then clicking stockId='none' must clear soloLayerId cleanly
-    useEditorStore.getState().selectLayer(layer1Id);
-    useEditorStore.getState().toggleSoloLayer(layer1Id);
-    useEditorStore.getState().selectFilmFromDock('none');
-    expect(useEditorStore.getState().soloLayerId).toBeNull();
+    // Solo a layer, then remove the look: solo must be cleared
+    st().selectLayer(layer1Id);
+    st().toggleSoloLayer(layer1Id);
+    expect(st().applyFilmLook('none')).toBe('removed');
+    expect(st().soloLayerId).toBeNull();
+    expect(st().recipe.layers.length).toBe(1);
   });
 
   it('sanitizes CPU worker params safely and runs Pixel Sort & Error-Diffusion without buffer corruption', () => {

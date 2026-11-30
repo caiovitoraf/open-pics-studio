@@ -1,30 +1,9 @@
-import {
-  ArrowUpRight,
-  Bookmark,
-  Dices,
-  HelpCircle,
-  ImagePlus,
-  Images,
-  MoreHorizontal,
-  Palette,
-  Redo2,
-  RotateCcw,
-  Undo2,
-  X,
-} from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { AppErrorBoundary, readAndClearRecoveryRecipeToken } from './components/AppErrorBoundary';
 import { CanvasViewport } from './components/CanvasViewport';
 import { StudioEngineController } from './components/StudioEngineController';
-import {
-  consumeReloadReason,
-  flushSessionNow,
-  loadSession,
-  saveSessionImageFile,
-  saveSessionSample,
-  startRecipeAutosave,
-} from './store/sessionPersistence';
-import { BrandMark } from './components/ui/BrandMark';
+import { EditorPanels, EditorTabBar } from './editor/EditorPanels';
+import { AppMenu, ToastHost, TopBar } from './editor/TopBar';
 import {
   disposeImageSource,
   loadImageFile,
@@ -42,75 +21,74 @@ import {
 import { ThumbnailGenerator, type ThumbnailMap } from './engine/ThumbnailGenerator';
 import type { HistogramData } from './engine/WebGLRenderer';
 import { decodeRecipeFromToken, readRecipeFromCurrentUrl } from './store/recipeCodec';
-import { MAX_LAYERS, UI_ACCENTS, useEditorStore } from './store/useEditorStore';
+import {
+  consumeReloadReason,
+  flushSessionNow,
+  loadSession,
+  saveSessionImageFile,
+  saveSessionSample,
+  startRecipeAutosave,
+} from './store/sessionPersistence';
+import { getSelectedLayer, isUntouchedDemoRecipe, MAX_LAYERS, useEditorStore } from './store/useEditorStore';
+import { toast } from './ui/toast';
 
-const MobileGridDeck = lazy(() => import('./components/MobileGridDeck'));
-const ControlPanel = lazy(() => import('./components/ControlPanel'));
-const EffectDock = lazy(() => import('./components/EffectDock'));
 const ExportModal = lazy(() => import('./components/ExportModal'));
 const PresetModal = lazy(() => import('./components/PresetModal'));
+const FilmCatalogModal = lazy(() =>
+  import('./components/ui/FilmCatalogModal').then((m) => ({ default: m.FilmCatalogModal }))
+);
 const ShortcutsDialog = lazy(() =>
   import('./components/ui/ShortcutsDialog').then((m) => ({ default: m.ShortcutsDialog }))
 );
 
-interface ViewportLayout {
-  isDesktop: boolean;
-  isCompactLandscape: boolean;
+/** Sidebar layout on wide screens and on phones held sideways (short landscape). */
+function readUseSidebar(): boolean {
+  if (typeof window === 'undefined') return true;
+  return (
+    window.matchMedia('(min-width: 1024px)').matches ||
+    window.matchMedia('(max-height: 520px) and (orientation: landscape)').matches
+  );
 }
 
-function readViewportLayout(): ViewportLayout {
-  if (typeof window === 'undefined') return { isDesktop: true, isCompactLandscape: false };
-  const isDesktop = window.matchMedia('(min-width: 1024px)').matches;
-  const isCompactLandscape =
-    !isDesktop && window.matchMedia('(max-height: 520px) and (orientation: landscape)').matches;
-  return { isDesktop, isCompactLandscape };
-}
-
-function useViewportLayout(): ViewportLayout {
-  const [layout, setLayout] = useState<ViewportLayout>(readViewportLayout);
+function useSidebarLayout(): boolean {
+  const [sidebar, setSidebar] = useState(readUseSidebar);
   useEffect(() => {
-    const mqDesktop = window.matchMedia('(min-width: 1024px)');
-    const mqLandscape = window.matchMedia('(max-height: 520px) and (orientation: landscape)');
-    const sync = () => setLayout(readViewportLayout());
-    sync();
-    mqDesktop.addEventListener('change', sync);
-    mqLandscape.addEventListener('change', sync);
+    const sync = () => setSidebar(readUseSidebar());
     window.addEventListener('resize', sync);
+    window.addEventListener('orientationchange', sync);
     return () => {
-      mqDesktop.removeEventListener('change', sync);
-      mqLandscape.removeEventListener('change', sync);
       window.removeEventListener('resize', sync);
+      window.removeEventListener('orientationchange', sync);
     };
   }, []);
-  return layout;
+  return sidebar;
 }
 
 export function App() {
-  const pastLen = useEditorStore((s) => s.past.length);
-  const futureLen = useEditorStore((s) => s.future.length);
-  const uiAccent = useEditorStore((s) => s.uiAccent);
   const exportModalOpen = useEditorStore((s) => s.exportModalOpen);
   const presetModalOpen = useEditorStore((s) => s.presetModalOpen);
 
   const undo = useEditorStore((s) => s.undo);
   const redo = useEditorStore((s) => s.redo);
-  const resetAll = useEditorStore((s) => s.resetAll);
-  const randomizeCreative = useEditorStore((s) => s.randomizeCreative);
   const setExportModalOpen = useEditorStore((s) => s.setExportModalOpen);
   const setPresetModalOpen = useEditorStore((s) => s.setPresetModalOpen);
   const addLutLayer = useEditorStore((s) => s.addLutLayer);
   const removeLayersByLutId = useEditorStore((s) => s.removeLayersByLutId);
   const applyRecipe = useEditorStore((s) => s.applyRecipe);
-  const setUiAccent = useEditorStore((s) => s.setUiAccent);
+  const applyFilmLook = useEditorStore((s) => s.applyFilmLook);
+  const activeStockId = useEditorStore((s) => {
+    const l = getSelectedLayer(s.recipe.layers, s.selectedLayerId);
+    return l?.kind === 'film' && l.film ? l.film.stock : null;
+  });
 
-  const { isDesktop, isCompactLandscape } = useViewportLayout();
+  const useSidebar = useSidebarLayout();
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const captureApiRef = useRef<((cb: (dataUrl: string | null) => void) => void) | null>(null);
   const sampleLoadSeqRef = useRef(0);
   const thumbGenRef = useRef<ThumbnailGenerator | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const headerRef = useRef<HTMLElement>(null);
+  const lutInputRef = useRef<HTMLInputElement>(null);
   const currentImageRef = useRef<LoadedImageSource | null>(null);
 
   const [imageSource, setImageSource] = useState<LoadedImageSource | null>(null);
@@ -128,21 +106,12 @@ export function App() {
   const [isWorkerBusy, setIsWorkerBusy] = useState(false);
   const [histogram, setHistogram] = useState<HistogramData | null>(null);
   const [supportsFloatFbo, setSupportsFloatFbo] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [accentMenuOpen, setAccentMenuOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [catalogOpen, setCatalogOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [exportPreviewUrl, setExportPreviewUrl] = useState<string | null>(null);
 
-  const showToast = useCallback((msg: string) => {
-    setToast(msg);
-  }, []);
-
-  useEffect(() => {
-    if (!toast) return;
-    const t = window.setTimeout(() => setToast(null), 3400);
-    return () => window.clearTimeout(t);
-  }, [toast]);
+  const showToast = toast;
 
   // Clean up ThumbnailGenerator & ImageSource on unmount
   useEffect(() => {
@@ -172,9 +141,9 @@ export function App() {
       if (!found) return;
       if (fromUrl) {
         applyRecipe(fromUrl);
-        showToast('Receita carregada pelo link compartilhado.');
+        showToast('Receita do link aplicada.');
       } else {
-        showToast('Link de receita inválido ou corrompido — mantida a receita atual.');
+        showToast('Esse link de receita não abriu. Sua edição continua igual.');
       }
     };
 
@@ -183,7 +152,7 @@ export function App() {
       const recovered = decodeRecipeFromToken(recoveryToken);
       if (recovered) {
         applyRecipe(recovered);
-        showToast('Receita anterior restaurada automaticamente.');
+        showToast('Edição anterior restaurada.');
       }
     }
 
@@ -191,29 +160,6 @@ export function App() {
     window.addEventListener('hashchange', syncFromHash);
     return () => window.removeEventListener('hashchange', syncFromHash);
   }, [applyRecipe, showToast]);
-
-  // Close mobile/accent popovers on Esc or outside click
-  useEffect(() => {
-    if (!mobileMenuOpen && !accentMenuOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setMobileMenuOpen(false);
-        setAccentMenuOpen(false);
-      }
-    };
-    const onPointerDown = (e: PointerEvent) => {
-      if (headerRef.current && !headerRef.current.contains(e.target as Node)) {
-        setMobileMenuOpen(false);
-        setAccentMenuOpen(false);
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    window.addEventListener('pointerdown', onPointerDown);
-    return () => {
-      window.removeEventListener('keydown', onKey);
-      window.removeEventListener('pointerdown', onPointerDown);
-    };
-  }, [accentMenuOpen, mobileMenuOpen]);
 
   const installImageSource = useCallback((next: LoadedImageSource) => {
     const prev = currentImageRef.current;
@@ -249,7 +195,7 @@ export function App() {
       .catch(() => {
         if (seq === sampleLoadSeqRef.current) {
           setIsLoadingImage(false);
-          showToast('Não foi possível carregar a imagem de exemplo.');
+          showToast('Não deu para abrir a foto de exemplo.');
         }
       });
   }, [installImageSource, showToast]);
@@ -333,11 +279,11 @@ export function App() {
       }
       installImageSource(src);
       void saveSessionSample(SAMPLES[nextIdx].id);
-      showToast(`Exemplo: ${SAMPLES[nextIdx].name}`);
+      
     } catch {
       if (seq === sampleLoadSeqRef.current) {
         setIsLoadingImage(false);
-        showToast('Erro ao carregar imagem de exemplo.');
+        showToast('Não deu para abrir a foto de exemplo.');
       }
     }
   }, [installImageSource, sampleIndex, showToast]);
@@ -354,7 +300,13 @@ export function App() {
         }
         installImageSource(src);
         void saveSessionImageFile(file, file.name);
-        showToast(`Carregada: ${file.name} (${src.meta.width}×${src.meta.height}px)`);
+        // B11: the demo look is not the user's work; a real edit is kept (with a way out).
+        const st = useEditorStore.getState();
+        if (isUntouchedDemoRecipe(st.recipe)) {
+          st.startFresh();
+        } else {
+          showToast('Edição mantida na nova foto.', { label: 'Começar do zero', run: () => useEditorStore.getState().resetAll() });
+        }
       } catch (err) {
         if (seq === sampleLoadSeqRef.current) setIsLoadingImage(false);
         showToast(err instanceof Error ? err.message : 'Não foi possível abrir esta imagem.');
@@ -366,7 +318,7 @@ export function App() {
   const handleImportLut = useCallback(
     async (file: File) => {
       if (file.size > MAX_CUBE_TEXT_BYTES) {
-        showToast('Arquivo .cube excede o limite de 24 MB.');
+        showToast('Esse arquivo .cube passa de 24 MB.');
         return;
       }
       try {
@@ -376,15 +328,11 @@ export function App() {
         setLuts((prev) => [record, ...prev]);
         const added = addLutLayer(record.id, record.name);
         if (!added) {
-          showToast(
-            `LUT "${record.name}" salva na biblioteca, mas a pilha atingiu o limite de ${MAX_LAYERS} camadas.`
-          );
+          showToast(`LUT "${record.name}" salva. A foto já tem ${MAX_LAYERS} camadas, tire uma para aplicar.`);
         } else if (record.persisted === false) {
-          showToast(
-            `LUT "${record.name}" (${record.size}³) aplicada apenas nesta sessão (armazenamento cheio).`
-          );
+          showToast(`LUT "${record.name}" aplicada só nesta sessão: o armazenamento está cheio.`);
         } else {
-          showToast(`LUT "${record.name}" (${record.size}³) salva e aplicada.`);
+          showToast(`LUT "${record.name}" aplicada.`);
         }
       } catch (err) {
         showToast(err instanceof Error ? err.message : 'Erro ao importar arquivo .cube.');
@@ -398,7 +346,7 @@ export function App() {
       await deleteLutRecord(id);
       setLuts((prev) => prev.filter((l) => l.id !== id));
       removeLayersByLutId(id);
-      showToast('LUT removida da biblioteca local.');
+      showToast('LUT apagada deste aparelho.');
     },
     [removeLayersByLutId, showToast]
   );
@@ -470,11 +418,24 @@ export function App() {
     };
   }, [undo, redo, handleFileLoad]);
 
-  const activeAccentMeta = UI_ACCENTS.find((a) => a.id === uiAccent) ?? UI_ACCENTS[0];
+  const openLutPicker = useCallback(() => lutInputRef.current?.click(), []);
+  const openRecipes = useCallback(() => setPresetModalOpen(true), [setPresetModalOpen]);
+
+  const panels = (variant: 'mobile' | 'desktop') => (
+    <EditorPanels
+      variant={variant}
+      thumbnails={thumbnails}
+      luts={luts}
+      imageMeta={imageSource?.meta ?? null}
+      onOpenCatalog={() => setCatalogOpen(true)}
+      onOpenRecipes={openRecipes}
+      onImportLut={openLutPicker}
+      onDeleteLut={handleDeleteLut}
+    />
+  );
 
   return (
     <div className="flex h-[100dvh] w-full flex-col overflow-hidden bg-[var(--surface-0)] text-[var(--ink-1)]">
-      {/* Headless 60fps WebGL2 + Worker + Chameleon Atmosphere Controller */}
       <StudioEngineController
         key={engineKey}
         canvasRef={canvasRef}
@@ -498,315 +459,26 @@ export function App() {
           e.target.value = '';
         }}
       />
+      <input
+        ref={lutInputRef}
+        type="file"
+        accept=".cube"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) handleImportLut(f);
+          e.target.value = '';
+        }}
+      />
 
-      {/* ─── SINGLE CLEAN KINO FLUX HEADER (Overlay Popover — Never Pushes Canvas!) ─── */}
-      <header
-        ref={headerRef}
-        className="pt-safe px-safe relative z-30 shrink-0 border-b border-[var(--border-subtle)] bg-[var(--surface-0)]/88 backdrop-blur-md"
-      >
-        <div className="flex h-12 items-center justify-between gap-2 px-1 sm:px-3">
-          {/* Left: Brand (01 · Flux Iris) + Open Photo */}
-          <div className="flex min-w-0 items-center gap-2">
-            <div className="flex shrink-0 items-center gap-2 pr-1">
-              <BrandMark size={24} />
-              <span className="text-sm font-semibold tracking-[0.12em] text-[var(--ink-1)] lowercase">
-                openpics
-              </span>
-            </div>
+      <TopBar
+        onOpenPhoto={() => fileInputRef.current?.click()}
+        onOpenMenu={() => setMenuOpen(true)}
+        onExport={handleOpenExport}
+      />
 
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="kino-pill flex h-11 items-center gap-1.5 px-3.5 text-xs font-semibold text-[var(--ink-1)] lg:h-9"
-            >
-              <ImagePlus className="h-4 w-4 text-[var(--accent)]" strokeWidth={1.5} aria-hidden="true" />
-              <span>Foto</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={handleCycleSample}
-              title="Alternar foto de exemplo"
-              className="kino-pill hidden h-9 items-center gap-1.5 px-3 text-xs font-medium text-[var(--ink-2)] hover:text-[var(--ink-1)] lg:flex"
-            >
-              <Images className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
-              <span>Exemplo</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setPresetModalOpen(true)}
-              title="Presets & sincronização PC ↔ Celular"
-              className="kino-pill hidden h-9 items-center gap-1.5 px-3 text-xs font-medium text-[var(--ink-2)] hover:text-[var(--ink-1)] lg:flex"
-            >
-              <Bookmark className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
-              <span>Receitas</span>
-            </button>
-          </div>
-
-          {/* Right: Actions + Atmosphere Selector (ALL Breakpoints!) + Export HD */}
-          <div className="flex shrink-0 items-center gap-1.5">
-            {/* Desktop Undo / Redo / Random / Reset */}
-            <div className="hidden items-center gap-1 lg:flex">
-              <button
-                type="button"
-                disabled={pastLen === 0}
-                onClick={undo}
-                title="Desfazer (Ctrl+Z)"
-                aria-label="Desfazer"
-                className="kino-pill flex h-9 w-9 items-center justify-center text-[var(--ink-2)] hover:text-[var(--ink-1)] disabled:opacity-30"
-              >
-                <Undo2 className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                disabled={futureLen === 0}
-                onClick={redo}
-                title="Refazer (Ctrl+Shift+Z)"
-                aria-label="Refazer"
-                className="kino-pill flex h-9 w-9 items-center justify-center text-[var(--ink-2)] hover:text-[var(--ink-1)] disabled:opacity-30"
-              >
-                <Redo2 className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  randomizeCreative();
-                  showToast('Combinação experimental gerada.');
-                }}
-                title="Explorar combinação criativa"
-                className="kino-pill flex h-9 items-center gap-1.5 px-3 text-xs font-semibold text-[var(--ink-1)]"
-              >
-                <Dices className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.5} aria-hidden="true" />
-                <span>Explorar</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  resetAll();
-                  showToast('Foto restaurada ao original. (Desfazer restaura)');
-                }}
-                title="Limpar todas as edições"
-                aria-label="Resetar todas as edições"
-                className="kino-pill flex h-9 w-9 items-center justify-center text-[var(--ink-2)] hover:border-[var(--danger-tone)] hover:text-[var(--danger-tone)]"
-              >
-                <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
-              </button>
-
-              {/* Desktop Atmosphere/Accent Picker — Visible at ALL >= 1024px (fixes 1024–1279px gap!) */}
-              <div className="relative">
-                <button
-                  type="button"
-                  aria-expanded={accentMenuOpen}
-                  aria-label={`Tema de cor: ${activeAccentMeta.label}`}
-                  onClick={() => setAccentMenuOpen((v) => !v)}
-                  className="kino-pill flex h-9 items-center gap-1.5 px-3 text-xs font-medium text-[var(--ink-2)] hover:text-[var(--ink-1)]"
-                >
-                  <Palette className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.5} aria-hidden="true" />
-                  <span className="hidden xl:inline">{activeAccentMeta.label}</span>
-                </button>
-                {accentMenuOpen && (
-                  <div className="absolute top-11 right-0 z-50 w-56 rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-1)] p-2.5 shadow-2xl">
-                    <div className="px-2 pb-2 text-[11px] font-bold tracking-wider text-[var(--ink-3)] uppercase">
-                      Atmosfera Kino Flux
-                    </div>
-                    <div className="grid grid-cols-2 gap-1.5">
-                      {UI_ACCENTS.map((acc) => {
-                        const sel = uiAccent === acc.id;
-                        return (
-                          <button
-                            key={acc.id}
-                            type="button"
-                            aria-pressed={sel}
-                            onClick={() => {
-                              setUiAccent(acc.id);
-                              setAccentMenuOpen(false);
-                              showToast(
-                                acc.id === 'auto'
-                                  ? 'Atmosfera Camaleão ativa (segue o filme).'
-                                  : `Acento fixado em ${acc.label}.`
-                              );
-                            }}
-                            className={`flex h-9 items-center gap-2 rounded-full border px-2.5 text-xs font-semibold transition ${
-                              sel
-                                ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
-                                : 'border-[var(--border-subtle)] bg-[var(--surface-2)] text-[var(--ink-2)] hover:text-[var(--ink-1)]'
-                            }`}
-                          >
-                            <span
-                              aria-hidden="true"
-                              className="h-3 w-3 shrink-0 rounded-full"
-                              style={{
-                                background:
-                                  acc.id === 'auto'
-                                    ? 'conic-gradient(#ff5a47, #f5c438, #38bdf8, #ff4f9a, #ff5a47)'
-                                    : acc.hex,
-                              }}
-                            />
-                            <span className="truncate">{acc.label}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              <button
-                type="button"
-                onClick={() => setShortcutsOpen(true)}
-                title="Gestos e atalhos (?)"
-                aria-label="Gestos e atalhos"
-                className="kino-pill flex h-9 w-9 items-center justify-center text-[var(--ink-2)] hover:text-[var(--ink-1)]"
-              >
-                <HelpCircle className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
-              </button>
-            </div>
-
-            {/* Mobile Overflow Popover Toggle (>= 44x44px!) */}
-            <button
-              type="button"
-              aria-expanded={mobileMenuOpen}
-              aria-label="Mais ferramentas do estúdio"
-              onClick={() => setMobileMenuOpen((v) => !v)}
-              className={`kino-pill flex h-11 w-11 items-center justify-center lg:hidden ${
-                mobileMenuOpen
-                  ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
-                  : 'text-[var(--ink-1)]'
-              }`}
-            >
-              {mobileMenuOpen ? (
-                <X className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
-              ) : (
-                <MoreHorizontal className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
-              )}
-            </button>
-
-            {/* Primary Export CTA (>= 44px mobile!) */}
-            <button
-              type="button"
-              onClick={handleOpenExport}
-              className="flex h-11 items-center gap-1 rounded-full bg-[var(--accent)] px-4 text-xs font-bold text-[var(--accent-ink)] transition hover:brightness-110 active:scale-95 lg:h-9"
-            >
-              <span>HD</span>
-              <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
-            </button>
-          </div>
-        </div>
-
-        {/* ─── MOBILE OVERLAY POPOVER MENU (ABSOLUTE — NEVER PUSHES OR SHRINKS CANVAS!) ─── */}
-        {mobileMenuOpen && (
-          <div className="absolute inset-x-3 top-full z-50 mt-2 space-y-3 rounded-3xl border border-[var(--border-strong)] bg-[var(--surface-1)]/96 p-3.5 shadow-2xl backdrop-blur-xl lg:hidden">
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  setPresetModalOpen(true);
-                }}
-                className="kino-pill flex min-h-[44px] items-center justify-center gap-2 px-3 text-xs font-semibold text-[var(--ink-1)]"
-              >
-                <Bookmark className="h-4 w-4 text-[var(--accent)]" strokeWidth={1.5} aria-hidden="true" />
-                <span>Receitas &amp; QR</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  randomizeCreative();
-                  showToast('Combinação experimental gerada.');
-                }}
-                className="kino-pill flex min-h-[44px] items-center justify-center gap-2 px-3 text-xs font-semibold text-[var(--ink-1)]"
-              >
-                <Dices className="h-4 w-4 text-[var(--accent)]" strokeWidth={1.5} aria-hidden="true" />
-                <span>Explorar</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  handleCycleSample();
-                }}
-                className="kino-pill flex min-h-[44px] items-center justify-center gap-2 px-3 text-xs font-semibold text-[var(--ink-1)]"
-              >
-                <Images className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
-                <span>Trocar Exemplo</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  setShortcutsOpen(true);
-                }}
-                className="kino-pill flex min-h-[44px] items-center justify-center gap-2 px-3 text-xs font-semibold text-[var(--ink-1)]"
-              >
-                <HelpCircle className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
-                <span>Gestos &amp; Ajuda</span>
-              </button>
-            </div>
-
-            {/* Atmosphere / Accent Swatches (stay open while testing!) */}
-            <div className="space-y-2 border-t border-[var(--border-subtle)] pt-3">
-              <div className="text-[11px] font-bold tracking-wider text-[var(--ink-3)] uppercase">
-                Atmosfera &amp; Acento UI
-              </div>
-              <div className="grid grid-cols-3 gap-1.5">
-                {UI_ACCENTS.map((acc) => {
-                  const sel = uiAccent === acc.id;
-                  return (
-                    <button
-                      key={acc.id}
-                      type="button"
-                      aria-pressed={sel}
-                      onClick={() => setUiAccent(acc.id)}
-                      className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-full border px-2 text-xs font-semibold transition ${
-                        sel
-                          ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
-                          : 'border-[var(--border-subtle)] bg-[var(--surface-2)] text-[var(--ink-2)]'
-                      }`}
-                    >
-                      <span
-                        aria-hidden="true"
-                        className="h-3 w-3 shrink-0 rounded-full"
-                        style={{
-                          background:
-                            acc.id === 'auto'
-                              ? 'conic-gradient(#ff5a47, #f5c438, #38bdf8, #ff4f9a, #ff5a47)'
-                              : acc.hex,
-                        }}
-                      />
-                      <span className="truncate">{acc.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="border-t border-[var(--border-subtle)] pt-2.5">
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  resetAll();
-                  showToast('Foto restaurada ao original. (Desfazer restaura)');
-                }}
-                className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full border border-[var(--danger-tone)]/40 bg-[var(--danger-soft)] text-xs font-bold text-[var(--danger-tone)]"
-              >
-                <RotateCcw className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
-                <span>Limpar todas as edições</span>
-              </button>
-            </div>
-          </div>
-        )}
-      </header>
-
-      {/* ─── WORKSPACE: PORTRAIT, COMPACT LANDSCAPE, OR DESKTOP (CODE-SPLIT!) ─── */}
-      <div
-        className={`flex min-h-0 flex-1 overflow-hidden ${
-          isCompactLandscape ? 'flex-row' : 'flex-row'
-        }`}
-      >
-        <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        <main className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           <CanvasViewport
             canvasRef={canvasRef}
             imageMeta={imageSource?.meta ?? null}
@@ -818,82 +490,68 @@ export function App() {
             onFileDrop={handleFileLoad}
             onRetryEngine={handleRetryEngine}
           />
-          <AppErrorBoundary compact>
-            <Suspense fallback={null}>
-              {isDesktop ? (
-                <EffectDock thumbnails={thumbnails} onToast={showToast} />
-              ) : !isCompactLandscape ? (
-                <MobileGridDeck
-                  thumbnails={thumbnails}
-                  luts={luts}
-                  imageMeta={imageSource?.meta ?? null}
-                  isLandscape={false}
-                  onImportLutFile={handleImportLut}
-                  onDeleteLut={handleDeleteLut}
-                  onToast={showToast}
-                />
-              ) : null}
-            </Suspense>
-          </AppErrorBoundary>
+          {useSidebar && <ToastHost className="absolute inset-x-0 bottom-4 z-40" />}
         </main>
 
-        <AppErrorBoundary compact>
-          <Suspense fallback={null}>
-            {isDesktop ? (
-              <ControlPanel
-                luts={luts}
-                thumbnails={thumbnails}
-                onImportLutFile={handleImportLut}
-                onDeleteLut={handleDeleteLut}
-                onToast={showToast}
-              />
-            ) : isCompactLandscape ? (
-              <MobileGridDeck
-                thumbnails={thumbnails}
-                luts={luts}
-                imageMeta={imageSource?.meta ?? null}
-                isLandscape
-                onImportLutFile={handleImportLut}
-                onDeleteLut={handleDeleteLut}
-                onToast={showToast}
-              />
-            ) : null}
-          </Suspense>
-        </AppErrorBoundary>
-      </div>
-
-      <AppErrorBoundary compact onReset={() => { setExportModalOpen(false); setPresetModalOpen(false); }}>
-        <Suspense fallback={null}>
-          {exportModalOpen && (
-            <ExportModal
-              imageSource={imageSource}
-              luts={luts}
-              previewThumbUrl={exportPreviewUrl}
-              onToast={showToast}
-            />
-          )}
-          {presetModalOpen && <PresetModal onToast={showToast} />}
-          {shortcutsOpen && (
-            <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
-          )}
-        </Suspense>
-      </AppErrorBoundary>
-
-      {/* Safe-Area Aware Multi-line Kino Flux Toast */}
-      <div
-        role="status"
-        aria-live="polite"
-        aria-atomic="true"
-        className="pointer-events-none fixed left-1/2 z-50 w-max max-w-[92vw] -translate-x-1/2"
-        style={{ top: 'calc(env(safe-area-inset-top, 0px) + 3.5rem)' }}
-      >
-        {toast && (
-          <div className="flex items-center gap-2 rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-1)]/95 px-4 py-2 text-center text-xs font-medium text-[var(--ink-1)] shadow-2xl backdrop-blur-md">
-            <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--accent)]" aria-hidden="true" />
-            <span className="line-clamp-2">{toast}</span>
-          </div>
+        {useSidebar && (
+          <aside
+            aria-label="Ferramentas de edição"
+            className="pr-safe flex w-[340px] shrink-0 flex-col border-l border-[var(--border-subtle)] bg-[var(--surface-1)] lg:w-[360px]"
+          >
+            <EditorTabBar orientation="top" />
+            <div className="studio-scroll min-h-0 flex-1 overflow-y-auto p-4">
+              <AppErrorBoundary compact>{panels('desktop')}</AppErrorBoundary>
+            </div>
+          </aside>
         )}
       </div>
+
+      {!useSidebar && (
+        <section aria-label="Ferramentas de edição" className="relative shrink-0 bg-[var(--surface-1)]">
+          <ToastHost className="absolute inset-x-0 bottom-full z-40 mb-3" />
+          <div className="h-[184px] overflow-hidden border-t border-[var(--border-subtle)]">
+            <AppErrorBoundary compact>{panels('mobile')}</AppErrorBoundary>
+          </div>
+          <EditorTabBar />
+        </section>
+      )}
+
+      <AppMenu
+        open={menuOpen}
+        onClose={() => setMenuOpen(false)}
+        onOpenRecipes={openRecipes}
+        onImportLut={openLutPicker}
+        onNextSample={handleCycleSample}
+        onShowShortcuts={() => setShortcutsOpen(true)}
+      />
+
+      <AppErrorBoundary
+        compact
+        onReset={() => {
+          setExportModalOpen(false);
+          setPresetModalOpen(false);
+        }}
+      >
+        <Suspense fallback={null}>
+          {exportModalOpen && (
+            <ExportModal imageSource={imageSource} luts={luts} previewThumbUrl={exportPreviewUrl} onToast={showToast} />
+          )}
+          {presetModalOpen && <PresetModal onToast={showToast} />}
+          {catalogOpen && (
+            <FilmCatalogModal
+              open={catalogOpen}
+              onClose={() => setCatalogOpen(false)}
+              activeStockId={activeStockId}
+              thumbnails={thumbnails}
+              onSelectStock={(id) => {
+                const r = applyFilmLook(id);
+                if (r === 'limit') showToast(`A foto já tem ${MAX_LAYERS} camadas. Tire uma para empilhar outra.`);
+              }}
+            />
+          )}
+          {shortcutsOpen && <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />}
+        </Suspense>
+      </AppErrorBoundary>
     </div>
   );
 }

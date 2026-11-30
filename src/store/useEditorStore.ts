@@ -1,5 +1,4 @@
 import { create } from 'zustand';
-import { UI_ACCENTS, type UiAccentId } from '../effects/atmosphere';
 import { FILM_STOCKS } from '../effects/filmStocks';
 import {
   createDefaultRecipe,
@@ -19,7 +18,6 @@ import {
 import type {
   CropSettings,
   EditorRecipe,
-  EffectCategory,
   EffectId,
   EffectLayer,
   ExportOptions,
@@ -30,16 +28,13 @@ import type {
   PostSettings,
   PreAdjustments,
   SavedPreset,
-  StudioMode,
 } from '../types/editor';
 import { normalizeRecipe } from './recipeCodec';
 
-export type PanelTab = 'layers' | 'adjust' | 'color' | 'post' | 'mask' | 'crop';
-export type MobileDeckTab = 'looks' | 'dial' | 'stack' | 'crop';
-export { UI_ACCENTS, type UiAccentId };
+/** The five editor sections (bottom tab bar on mobile, sidebar tabs on desktop). */
+export type EditorTab = 'looks' | 'adjust' | 'texture' | 'crop' | 'layers';
 
 const CUSTOM_PRESETS_KEY = 'openpics_custom_presets_v1';
-const UI_ACCENT_KEY = 'openpics_ui_accent_v2';
 const EXPORT_FORMAT_KEY = 'openpics_export_format_v1';
 const FAVORITE_FILMS_KEY = 'openpics_favorite_films_v1';
 const MAX_HISTORY = 45;
@@ -67,24 +62,6 @@ function loadFavoriteFilms(): FilmStockId[] {
 function persistFavoriteFilms(ids: FilmStockId[]): void {
   try {
     localStorage.setItem(FAVORITE_FILMS_KEY, JSON.stringify(ids));
-  } catch {
-    // ignore storage errors
-  }
-}
-
-function loadUiAccent(): UiAccentId {
-  try {
-    const raw = localStorage.getItem(UI_ACCENT_KEY) as UiAccentId | null;
-    if (raw && UI_ACCENTS.some((a) => a.id === raw)) return raw;
-  } catch {
-    // ignore storage errors
-  }
-  return 'auto';
-}
-
-function persistUiAccent(accent: UiAccentId): void {
-  try {
-    localStorage.setItem(UI_ACCENT_KEY, accent);
   } catch {
     // ignore storage errors
   }
@@ -150,26 +127,25 @@ function cloneRecipe(r: EditorRecipe): EditorRecipe {
   };
 }
 
+export type LookResult = 'applied' | 'added' | 'same' | 'removed' | 'limit';
+
 interface EditorState {
   recipe: EditorRecipe;
   past: EditorRecipe[];
   future: EditorRecipe[];
   customPresets: SavedPreset[];
 
-  // Studio & Layer UI state
-  studioMode: StudioMode;
   selectedLayerId: string | null;
   soloLayerId: string | null;
-  addLayerArmed: boolean;
-  /** Live-preview candidate layer in stack mode before user taps the prominent "+" button to confirm. */
-  pendingLayer: EffectLayer | null;
+  /**
+   * Explicit, visible "add a layer" state: while true, the next look the user picks becomes a NEW
+   * layer on top. Otherwise picking a look always replaces the look of the selected layer.
+   */
+  addingLayer: boolean;
 
-  activeCategory: EffectCategory;
   activeFilmFamily: FilmFamilyId;
   favoriteFilms: FilmStockId[];
-  activeTab: PanelTab;
-  mobileDeckTab: MobileDeckTab;
-  uiAccent: UiAccentId;
+  editorTab: EditorTab;
   isComparingHold: boolean;
   splitCompareEnabled: boolean;
   splitComparePos: number;
@@ -179,20 +155,16 @@ interface EditorState {
   presetModalOpen: boolean;
   exportOptions: ExportOptions;
 
-  // History
+  // History (one snapshot per gesture / discrete action)
   commitSnapshot: () => void;
   undo: () => void;
   redo: () => void;
 
-  // Mode & UI
-  setStudioMode: (mode: StudioMode) => void;
-  setAddLayerArmed: (armed: boolean) => void;
-  setActiveCategory: (cat: EffectCategory) => void;
+  // UI
+  setAddingLayer: (adding: boolean) => void;
   setActiveFilmFamily: (family: FilmFamilyId) => void;
   toggleFavoriteFilm: (stockId: FilmStockId) => void;
-  setActiveTab: (tab: PanelTab) => void;
-  setMobileDeckTab: (tab: MobileDeckTab) => void;
-  setUiAccent: (accent: UiAccentId) => void;
+  setEditorTab: (tab: EditorTab) => void;
   setComparingHold: (active: boolean) => void;
   toggleSplitCompare: () => void;
   toggleSplitAxis: () => void;
@@ -202,25 +174,24 @@ interface EditorState {
   setPresetModalOpen: (open: boolean) => void;
   updateExportOptions: (patch: Partial<ExportOptions>) => void;
 
-  // Dock selection (100% consistent & symmetric!)
-  selectEffectFromDock: (id: EffectId) => 'preview' | 'added' | 'replaced' | 'selected' | 'cleared' | 'limit';
-  selectFilmFromDock: (stockId: FilmStockId) => 'preview' | 'added' | 'replaced' | 'selected' | 'cleared' | 'limit';
-  confirmPendingLayer: () => 'added' | 'limit' | 'empty';
-  /** Commits a staged preview layer so export/share/presets match the screen. Returns true if one was added. */
-  commitPendingForOutput: () => boolean;
-  clearPendingLayer: () => void;
+  // Looks: one tap = one predictable result (apply to the selected layer, or add when addingLayer)
+  applyFilmLook: (stockId: FilmStockId) => LookResult;
+  applyEffectLook: (id: EffectId) => LookResult;
+  applyLutLook: (lutId: string, lutName: string) => LookResult;
+  /** "Original": removes the selected layer's look (the layer itself). */
+  removeSelectedLook: () => LookResult;
   clearLayers: () => void;
 
   // Layer stack operations
   selectLayer: (id: string | null) => void;
-  changeFilmLayerStock: (layerId: string, stockId: FilmStockId) => void;
   toggleLayerEnabled: (id: string) => void;
   toggleSoloLayer: (id: string) => void;
   moveLayer: (id: string, dir: 'up' | 'down') => void;
   duplicateLayer: (id: string) => boolean;
   removeLayer: (id: string) => void;
   removeLayersByLutId: (lutId: string) => void;
-  addLutLayer: (lutId: string, lutName: string, preserveStack?: boolean) => boolean;
+  /** Imported LUTs always land as a new layer on top. */
+  addLutLayer: (lutId: string, lutName: string) => boolean;
   updateLayer: (id: string, patch: Partial<EffectLayer>, withSnapshot?: boolean) => void;
   updateLayerParam: (id: string, key: string, value: number | string | boolean) => void;
   updateLayerFilm: (id: string, patch: Partial<FilmLayerParams>) => void;
@@ -241,6 +212,8 @@ interface EditorState {
   applyRecipe: (recipe: EditorRecipe) => void;
   /** Restores a saved session recipe as the starting point (no undo step back to the default). */
   hydrateRecipe: (recipe: EditorRecipe) => void;
+  /** Starts a newly opened photo from "Original" (no looks), without an undo step. */
+  startFresh: () => void;
   saveCustomPreset: (name: string) => boolean;
   deleteCustomPreset: (id: string) => void;
   importPresetsJson: (json: string) => number;
@@ -261,11 +234,36 @@ function createDefaultExportOptions(): ExportOptions {
   };
 }
 
+/** The sample photo opens with a look so the app shows what it does; user photos open as "Original". */
 const INITIAL_LAYER = createFilmLayer('cinestill-800t', { halation: 0.65 }, { id: 'init-800t' });
 const INITIAL_RECIPE: EditorRecipe = {
   ...createDefaultRecipe(),
   layers: [INITIAL_LAYER],
 };
+const INITIAL_RECIPE_JSON = JSON.stringify(INITIAL_RECIPE);
+
+/** True while the recipe is still the untouched demo look the app boots with. */
+export function isUntouchedDemoRecipe(recipe: EditorRecipe): boolean {
+  return JSON.stringify(recipe) === INITIAL_RECIPE_JSON;
+}
+
+type LookSpec =
+  | { kind: 'film'; stock: FilmStockId }
+  | { kind: 'effect'; id: EffectId }
+  | { kind: 'lut'; lutId: string; lutName: string };
+
+function layerMatchesLook(layer: EffectLayer, look: LookSpec): boolean {
+  if (look.kind === 'film') return layer.kind === 'film' && layer.film?.stock === look.stock;
+  if (look.kind === 'effect') return layer.kind === 'effect' && layer.effectId === look.id;
+  return layer.kind === 'lut' && layer.lutId === look.lutId;
+}
+
+function createLayerForLook(look: LookSpec, keep?: Partial<EffectLayer>): EffectLayer {
+  if (look.kind === 'film') return createFilmLayer(look.stock, {}, keep);
+  if (look.kind === 'effect') return createEffectLayer(look.id, {}, keep);
+  const l = createLutLayer(look.lutId, look.lutName);
+  return keep ? { ...l, ...keep } : l;
+}
 
 export const useEditorStore = create<EditorState>((set, get) => {
   const pushHistory = (prev: EditorRecipe) => ({
@@ -278,24 +276,58 @@ export const useEditorStore = create<EditorState>((set, get) => {
     return layers.length > 0 ? layers[layers.length - 1].id : null;
   };
 
+  const applyLook = (look: LookSpec): LookResult => {
+    const { recipe, selectedLayerId, addingLayer } = get();
+
+    if (addingLayer || recipe.layers.length === 0) {
+      if (recipe.layers.length >= MAX_LAYERS) return 'limit';
+      const layer = createLayerForLook(look);
+      set({
+        ...pushHistory(recipe),
+        recipe: { ...recipe, layers: [...recipe.layers, layer] },
+        selectedLayerId: layer.id,
+        soloLayerId: null,
+        addingLayer: false,
+      });
+      return 'added';
+    }
+
+    const found = recipe.layers.findIndex((l) => l.id === selectedLayerId);
+    const idx = found >= 0 ? found : recipe.layers.length - 1;
+    const target = recipe.layers[idx];
+    if (layerMatchesLook(target, look)) return 'same';
+
+    // Keep the layer's identity, intensity, blend and mask: only the look changes.
+    const replaced = createLayerForLook(look, {
+      id: target.id,
+      enabled: target.enabled,
+      opacity: target.opacity,
+      blendMode: target.blendMode,
+      mask: { ...target.mask },
+    });
+    const layers = [...recipe.layers];
+    layers[idx] = replaced;
+    set({
+      ...pushHistory(recipe),
+      recipe: { ...recipe, layers },
+      selectedLayerId: replaced.id,
+    });
+    return 'applied';
+  };
+
   return {
     recipe: cloneRecipe(INITIAL_RECIPE),
     past: [],
     future: [],
     customPresets: loadCustomPresets(),
 
-    studioMode: 'single',
     selectedLayerId: INITIAL_LAYER.id,
     soloLayerId: null,
-    addLayerArmed: false,
-    pendingLayer: null,
+    addingLayer: false,
 
-    activeCategory: 'all',
     activeFilmFamily: 'all',
     favoriteFilms: loadFavoriteFilms(),
-    activeTab: 'adjust',
-    mobileDeckTab: 'looks',
-    uiAccent: loadUiAccent(),
+    editorTab: 'looks',
     isComparingHold: false,
     splitCompareEnabled: false,
     splitComparePos: 0.5,
@@ -308,122 +340,55 @@ export const useEditorStore = create<EditorState>((set, get) => {
     commitSnapshot: () => set(pushHistory(get().recipe)),
 
     undo: () => {
-      const { past, future, recipe, selectedLayerId, studioMode } = get();
+      const { past, future, recipe, selectedLayerId } = get();
       if (past.length === 0) return;
       const previous = cloneRecipe(past[past.length - 1]);
-      const nextMode = previous.layers.length > 1 ? 'layers' : studioMode;
       set({
         recipe: previous,
         past: past.slice(0, -1),
         future: [cloneRecipe(recipe), ...future].slice(0, MAX_HISTORY),
-        // Invariant: NEVER leave 2+ layers in 'single' mode!
-        studioMode: nextMode,
         selectedLayerId: syncSelected(previous.layers, selectedLayerId),
         soloLayerId: null,
-        addLayerArmed: nextMode === 'layers',
-        pendingLayer: null,
+        addingLayer: false,
       });
     },
 
     redo: () => {
-      const { past, future, recipe, selectedLayerId, studioMode } = get();
+      const { past, future, recipe, selectedLayerId } = get();
       if (future.length === 0) return;
       const next = cloneRecipe(future[0]);
-      const nextMode = next.layers.length > 1 ? 'layers' : studioMode;
       set({
         recipe: next,
         past: [...past, cloneRecipe(recipe)].slice(-MAX_HISTORY),
         future: future.slice(1),
-        studioMode: nextMode,
         selectedLayerId: syncSelected(next.layers, selectedLayerId),
         soloLayerId: null,
-        addLayerArmed: nextMode === 'layers',
-        pendingLayer: null,
+        addingLayer: false,
       });
     },
 
-    setStudioMode: (mode) => {
-      const state = get();
-      if (mode === state.studioMode) return;
-      if (mode === 'layers') {
-        // Arm stack preview workflow: browsing looks stages pendingLayer until confirmed via "+".
-        set({
-          studioMode: 'layers',
-          activeTab: 'layers',
-          addLayerArmed: true,
-          pendingLayer: null,
-        });
-      } else {
-        const { recipe, selectedLayerId } = state;
-        const keep =
-          recipe.layers.find((l) => l.id === selectedLayerId) ??
-          recipe.layers[recipe.layers.length - 1] ??
-          null;
-        const nextLayers = keep ? [keep] : [];
-        set({
-          ...(recipe.layers.length > 1 ? pushHistory(recipe) : {}),
-          studioMode: 'single',
-          addLayerArmed: false,
-          soloLayerId: null,
-          pendingLayer: null,
-          recipe: { ...recipe, layers: nextLayers },
-          selectedLayerId: keep?.id ?? null,
-          activeTab: state.activeTab === 'layers' ? 'adjust' : state.activeTab,
-        });
-      }
+    setAddingLayer: (addingLayer) => {
+      if (addingLayer && get().recipe.layers.length >= MAX_LAYERS) return;
+      set({ addingLayer });
     },
-
-    setAddLayerArmed: (addLayerArmed) => set({ addLayerArmed, pendingLayer: null }),
-    setActiveCategory: (activeCategory) => set({ activeCategory }),
     setActiveFilmFamily: (activeFilmFamily) => set({ activeFilmFamily }),
     toggleFavoriteFilm: (stockId) => {
       if (stockId === 'none' || !VALID_FAVORITE_FILM_IDS.has(stockId)) return;
       const prev = get().favoriteFilms;
-      const next = prev.includes(stockId)
-        ? prev.filter((id) => id !== stockId)
-        : [stockId, ...prev];
+      const next = prev.includes(stockId) ? prev.filter((id) => id !== stockId) : [stockId, ...prev];
       persistFavoriteFilms(next);
       set({ favoriteFilms: next });
     },
-    setActiveTab: (activeTab) => set({ activeTab }),
-    setMobileDeckTab: (mobileDeckTab) =>
-      set((s) => ({
-        mobileDeckTab,
-        activeTab:
-          mobileDeckTab === 'crop'
-            ? 'crop'
-            : mobileDeckTab === 'stack'
-              ? 'layers'
-              : mobileDeckTab === 'looks'
-                ? 'adjust'
-                : s.activeTab === 'crop' || s.activeTab === 'layers'
-                  ? 'adjust'
-                  : s.activeTab,
-      })),
-    setUiAccent: (uiAccent) => {
-      persistUiAccent(uiAccent);
-      set({ uiAccent });
-    },
+    setEditorTab: (editorTab) =>
+      set((s) => ({ editorTab, addingLayer: editorTab === 'looks' ? s.addingLayer : false })),
     setComparingHold: (isComparingHold) => set({ isComparingHold }),
     toggleSplitCompare: () => set((s) => ({ splitCompareEnabled: !s.splitCompareEnabled })),
     toggleSplitAxis: () => set((s) => ({ splitAxis: s.splitAxis === 0 ? 1 : 0 })),
     setSplitComparePos: (splitComparePos) =>
       set({ splitComparePos: Math.min(0.98, Math.max(0.02, splitComparePos)) }),
     toggleHistogram: () => set((s) => ({ showHistogram: !s.showHistogram })),
-    // WYSIWYG guard: anything that reads `recipe` (export, share link, saved preset) must see
-    // exactly what is on screen, so a staged preview layer is committed before those flows open.
-    setExportModalOpen: (exportModalOpen) => {
-      if (exportModalOpen) get().commitPendingForOutput();
-      set({ exportModalOpen });
-    },
-    setPresetModalOpen: (presetModalOpen) => {
-      if (presetModalOpen) get().commitPendingForOutput();
-      set({ presetModalOpen });
-    },
-    commitPendingForOutput: () => {
-      if (!get().pendingLayer) return false;
-      return get().confirmPendingLayer() === 'added';
-    },
+    setExportModalOpen: (exportModalOpen) => set({ exportModalOpen }),
+    setPresetModalOpen: (presetModalOpen) => set({ presetModalOpen }),
     updateExportOptions: (patch) => {
       if (patch.format) {
         try {
@@ -435,249 +400,37 @@ export const useEditorStore = create<EditorState>((set, get) => {
       set((s) => ({ exportOptions: { ...s.exportOptions, ...patch } }));
     },
 
-    selectEffectFromDock: (id) => {
-      const { recipe, studioMode, selectedLayerId, addLayerArmed, activeTab, pendingLayer } = get();
+    applyFilmLook: (stockId) =>
+      stockId === 'none' ? get().removeSelectedLook() : applyLook({ kind: 'film', stock: stockId }),
+    applyEffectLook: (id) => applyLook({ kind: 'effect', id }),
+    applyLutLook: (lutId, lutName) => applyLook({ kind: 'lut', lutId, lutName }),
 
-      if (studioMode === 'single') {
-        const cur = recipe.layers[0];
-        if (recipe.layers.length === 1 && cur?.kind === 'effect' && cur.effectId === id) {
-          set({ activeTab: 'adjust', pendingLayer: null });
-          return 'selected';
-        }
-        const nextLayer = createEffectLayer(id);
-        set({
-          ...pushHistory(recipe),
-          recipe: { ...recipe, layers: [nextLayer] },
-          selectedLayerId: nextLayer.id,
-          soloLayerId: null,
-          addLayerArmed: false,
-          pendingLayer: null,
-          activeTab: 'adjust',
-        });
-        return 'replaced';
+    removeSelectedLook: () => {
+      const { recipe, selectedLayerId, addingLayer } = get();
+      if (addingLayer) {
+        set({ addingLayer: false });
+        return 'same';
       }
-
-      // Layer Mode: browsing looks previews live on top of the stack (pendingLayer)
-      // without adding until the user confirms with the prominent "+" button!
-      const shouldStage = addLayerArmed || recipe.layers.length === 0;
-      const keepTab = activeTab === 'layers' ? 'layers' : 'adjust';
-      if (shouldStage) {
-        if (recipe.layers.length >= MAX_LAYERS) return 'limit';
-        if (pendingLayer?.kind === 'effect' && pendingLayer.effectId === id) {
-          set({ pendingLayer: null });
-          return 'cleared';
-        }
-        const preview = createEffectLayer(id);
-        set({
-          addLayerArmed: true,
-          pendingLayer: preview,
-          soloLayerId: null,
-        });
-        return 'preview';
-      }
-
-      const selIdx = recipe.layers.findIndex((l) => l.id === selectedLayerId);
-      const targetIdx = selIdx >= 0 ? selIdx : recipe.layers.length - 1;
-      const selLayer = recipe.layers[targetIdx];
-      if (selLayer.kind === 'effect' && selLayer.effectId === id) {
-        set({ activeTab: keepTab, pendingLayer: null });
-        return 'selected';
-      }
-
-      const replaced = createEffectLayer(
-        id,
-        {},
-        {
-          id: selLayer.id,
-          enabled: selLayer.enabled,
-          opacity: selLayer.opacity,
-          blendMode: selLayer.blendMode,
-          mask: { ...selLayer.mask },
-        }
-      );
-      const layers = [...recipe.layers];
-      layers[targetIdx] = replaced;
-      set({
-        ...pushHistory(recipe),
-        recipe: { ...recipe, layers },
-        selectedLayerId: replaced.id,
-        pendingLayer: null,
-        activeTab: keepTab,
-      });
-      return 'replaced';
+      if (recipe.layers.length === 0) return 'same';
+      const target =
+        recipe.layers.find((l) => l.id === selectedLayerId) ?? recipe.layers[recipe.layers.length - 1];
+      get().removeLayer(target.id);
+      return 'removed';
     },
-
-    selectFilmFromDock: (stockId) => {
-      const { recipe, studioMode, selectedLayerId, addLayerArmed, soloLayerId, activeTab, pendingLayer } = get();
-
-      if (stockId === 'none') {
-        if (studioMode === 'single') {
-          if (recipe.layers.length === 0) return 'cleared';
-          set({
-            ...pushHistory(recipe),
-            recipe: { ...recipe, layers: [] },
-            selectedLayerId: null,
-            soloLayerId: null,
-            addLayerArmed: false,
-            pendingLayer: null,
-          });
-          return 'cleared';
-        }
-        if (pendingLayer) {
-          set({ pendingLayer: null });
-          return 'cleared';
-        }
-        // In Layer Mode: remove selected film layer (or topmost film layer) cleanly without wiping effects
-        const sel = recipe.layers.find((l) => l.id === selectedLayerId);
-        const target =
-          sel?.kind === 'film'
-            ? sel
-            : [...recipe.layers].reverse().find((l) => l.kind === 'film');
-        if (target) {
-          const layers = recipe.layers.filter((l) => l.id !== target.id);
-          set({
-            ...pushHistory(recipe),
-            recipe: { ...recipe, layers },
-            selectedLayerId: syncSelected(layers, selectedLayerId === target.id ? null : selectedLayerId),
-            soloLayerId: soloLayerId === target.id ? null : soloLayerId,
-            pendingLayer: null,
-          });
-        }
-        return 'cleared';
-      }
-
-      if (studioMode === 'single') {
-        const cur = recipe.layers[0];
-        if (recipe.layers.length === 1 && cur?.kind === 'film' && cur.film?.stock === stockId) {
-          set({ activeTab: 'adjust', pendingLayer: null });
-          return 'selected';
-        }
-        const nextLayer = createFilmLayer(stockId);
-        set({
-          ...pushHistory(recipe),
-          recipe: { ...recipe, layers: [nextLayer] },
-          selectedLayerId: nextLayer.id,
-          soloLayerId: null,
-          addLayerArmed: false,
-          pendingLayer: null,
-          activeTab: 'adjust',
-        });
-        return 'replaced';
-      }
-
-      const shouldStage = addLayerArmed || recipe.layers.length === 0;
-      const keepTab = activeTab === 'layers' ? 'layers' : 'adjust';
-      if (shouldStage) {
-        if (recipe.layers.length >= MAX_LAYERS) return 'limit';
-        if (pendingLayer?.kind === 'film' && pendingLayer.film?.stock === stockId) {
-          set({ pendingLayer: null });
-          return 'cleared';
-        }
-        const preview = createFilmLayer(stockId);
-        set({
-          addLayerArmed: true,
-          pendingLayer: preview,
-          soloLayerId: null,
-        });
-        return 'preview';
-      }
-
-      const selIdx = recipe.layers.findIndex((l) => l.id === selectedLayerId);
-      const targetIdx = selIdx >= 0 ? selIdx : recipe.layers.length - 1;
-      const selLayer = recipe.layers[targetIdx];
-      if (selLayer.kind === 'film' && selLayer.film?.stock === stockId) {
-        set({ activeTab: keepTab, pendingLayer: null });
-        return 'selected';
-      }
-
-      const replaced = createFilmLayer(
-        stockId,
-        {},
-        {
-          id: selLayer.id,
-          enabled: selLayer.enabled,
-          opacity: selLayer.opacity,
-          blendMode: selLayer.blendMode,
-          mask: { ...selLayer.mask },
-        }
-      );
-      const layers = [...recipe.layers];
-      layers[targetIdx] = replaced;
-      set({
-        ...pushHistory(recipe),
-        recipe: { ...recipe, layers },
-        selectedLayerId: replaced.id,
-        pendingLayer: null,
-        activeTab: keepTab,
-      });
-      return 'replaced';
-    },
-
-    confirmPendingLayer: () => {
-      const { recipe, pendingLayer, activeTab } = get();
-      if (!pendingLayer) return 'empty';
-      if (recipe.layers.length >= MAX_LAYERS) return 'limit';
-      const keepTab = activeTab === 'layers' ? 'layers' : 'adjust';
-      set({
-        ...pushHistory(recipe),
-        studioMode: 'layers',
-        addLayerArmed: true,
-        pendingLayer: null,
-        recipe: { ...recipe, layers: [...recipe.layers, pendingLayer] },
-        selectedLayerId: pendingLayer.id,
-        soloLayerId: null,
-        activeTab: keepTab,
-      });
-      return 'added';
-    },
-
-    clearPendingLayer: () => set({ pendingLayer: null }),
 
     clearLayers: () => {
-      const { recipe, studioMode } = get();
-      if (recipe.layers.length === 0) {
-        set({ addLayerArmed: studioMode === 'layers', soloLayerId: null, pendingLayer: null });
-        return;
-      }
+      const { recipe } = get();
+      if (recipe.layers.length === 0) return;
       set({
         ...pushHistory(recipe),
         recipe: { ...recipe, layers: [] },
         selectedLayerId: null,
         soloLayerId: null,
-        addLayerArmed: studioMode === 'layers',
-        pendingLayer: null,
+        addingLayer: false,
       });
     },
 
-    // Selecting a layer to inspect/adjust its sliders MUST NOT silently disable "+ Empilhar"!
-    selectLayer: (id) => set({ selectedLayerId: id }),
-
-    changeFilmLayerStock: (layerId, stockId) => {
-      if (stockId === 'none') return;
-      const { recipe } = get();
-      const idx = recipe.layers.findIndex((l) => l.id === layerId);
-      if (idx < 0) return;
-      const cur = recipe.layers[idx];
-      if (cur.kind === 'film' && cur.film?.stock === stockId) return;
-      const updated = createFilmLayer(
-        stockId,
-        {},
-        {
-          id: cur.id,
-          enabled: cur.enabled,
-          opacity: cur.opacity,
-          blendMode: cur.blendMode,
-          mask: { ...cur.mask },
-        }
-      );
-      const layers = [...recipe.layers];
-      layers[idx] = updated;
-      set({
-        ...pushHistory(recipe),
-        recipe: { ...recipe, layers },
-        selectedLayerId: updated.id,
-      });
-    },
+    selectLayer: (id) => set({ selectedLayerId: id, addingLayer: false }),
 
     toggleLayerEnabled: (id) => {
       const { recipe } = get();
@@ -690,8 +443,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
       });
     },
 
-    toggleSoloLayer: (id) =>
-      set((s) => ({ soloLayerId: s.soloLayerId === id ? null : id })),
+    toggleSoloLayer: (id) => set((s) => ({ soloLayerId: s.soloLayerId === id ? null : id })),
 
     moveLayer: (id, dir) => {
       const { recipe } = get();
@@ -722,8 +474,6 @@ export const useEditorStore = create<EditorState>((set, get) => {
       layers.splice(idx + 1, 0, copy);
       set({
         ...pushHistory(recipe),
-        studioMode: 'layers',
-        addLayerArmed: true,
         soloLayerId: null,
         recipe: { ...recipe, layers },
         selectedLayerId: copy.id,
@@ -732,15 +482,13 @@ export const useEditorStore = create<EditorState>((set, get) => {
     },
 
     removeLayer: (id) => {
-      const { recipe, selectedLayerId, soloLayerId, studioMode } = get();
+      const { recipe, selectedLayerId, soloLayerId } = get();
       const layers = recipe.layers.filter((l) => l.id !== id);
       set({
         ...pushHistory(recipe),
         recipe: { ...recipe, layers },
         selectedLayerId: syncSelected(layers, selectedLayerId === id ? null : selectedLayerId),
         soloLayerId: soloLayerId === id ? null : soloLayerId,
-        addLayerArmed: studioMode === 'layers',
-        pendingLayer: null,
       });
     },
 
@@ -762,31 +510,16 @@ export const useEditorStore = create<EditorState>((set, get) => {
       });
     },
 
-    addLutLayer: (lutId, lutName, preserveStack = true) => {
-      const { recipe, studioMode } = get();
-      const layer = createLutLayer(lutId, lutName);
-      if (studioMode === 'single' && !preserveStack) {
-        set({
-          ...pushHistory(recipe),
-          recipe: { ...recipe, layers: [layer] },
-          selectedLayerId: layer.id,
-          soloLayerId: null,
-          addLayerArmed: false,
-          activeTab: 'adjust',
-        });
-        return true;
-      }
+    addLutLayer: (lutId, lutName) => {
+      const { recipe } = get();
       if (recipe.layers.length >= MAX_LAYERS) return false;
-      const nextLayers = [...recipe.layers, layer];
-      const nextMode = nextLayers.length > 1 ? 'layers' : studioMode;
+      const layer = createLutLayer(lutId, lutName);
       set({
         ...pushHistory(recipe),
-        studioMode: nextMode,
-        addLayerArmed: nextMode === 'layers',
-        recipe: { ...recipe, layers: nextLayers },
+        recipe: { ...recipe, layers: [...recipe.layers, layer] },
         selectedLayerId: layer.id,
         soloLayerId: null,
-        activeTab: 'adjust',
+        addingLayer: false,
       });
       return true;
     },
@@ -807,9 +540,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
         recipe: {
           ...s.recipe,
           layers: s.recipe.layers.map((l) =>
-            l.id === id
-              ? { ...l, effectParams: { ...(l.effectParams ?? {}), [key]: value } }
-              : l
+            l.id === id ? { ...l, effectParams: { ...(l.effectParams ?? {}), [key]: value } } : l
           ),
         },
       })),
@@ -828,9 +559,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
       set((s) => ({
         recipe: {
           ...s.recipe,
-          layers: s.recipe.layers.map((l) =>
-            l.id === id ? { ...l, mask: { ...l.mask, ...patch } } : l
-          ),
+          layers: s.recipe.layers.map((l) => (l.id === id ? { ...l, mask: { ...l.mask, ...patch } } : l)),
         },
       })),
 
@@ -843,20 +572,10 @@ export const useEditorStore = create<EditorState>((set, get) => {
           layers: recipe.layers.map((l) => {
             if (l.id !== id) return l;
             if (l.kind === 'effect' && l.effectId) {
-              return {
-                ...l,
-                opacity: 1,
-                blendMode: 'normal',
-                effectParams: getDefaultParamsForEffect(l.effectId),
-              };
+              return { ...l, opacity: 1, blendMode: 'normal', effectParams: getDefaultParamsForEffect(l.effectId) };
             }
             if (l.kind === 'film' && l.film) {
-              return {
-                ...l,
-                opacity: 1,
-                blendMode: 'normal',
-                film: createFilmLayerParams(l.film.stock),
-              };
+              return { ...l, opacity: 1, blendMode: 'normal', film: createFilmLayerParams(l.film.stock) };
             }
             return { ...l, opacity: 1, blendMode: 'normal' };
           }),
@@ -870,45 +589,32 @@ export const useEditorStore = create<EditorState>((set, get) => {
         ...pushHistory(recipe),
         recipe: {
           ...recipe,
-          layers: recipe.layers.map((l) =>
-            l.id === id ? { ...l, mask: { ...DEFAULT_MASK } } : l
-          ),
+          layers: recipe.layers.map((l) => (l.id === id ? { ...l, mask: { ...DEFAULT_MASK } } : l)),
         },
       });
     },
 
-    updatePre: (patch) =>
-      set((s) => ({ recipe: { ...s.recipe, pre: { ...s.recipe.pre, ...patch } } })),
+    updatePre: (patch) => set((s) => ({ recipe: { ...s.recipe, pre: { ...s.recipe.pre, ...patch } } })),
+    updatePost: (patch) => set((s) => ({ recipe: { ...s.recipe, post: { ...s.recipe.post, ...patch } } })),
+    updateCrop: (patch) => set((s) => ({ recipe: { ...s.recipe, crop: { ...s.recipe.crop, ...patch } } })),
 
-    updatePost: (patch) =>
-      set((s) => ({ recipe: { ...s.recipe, post: { ...s.recipe.post, ...patch } } })),
-
-    updateCrop: (patch) =>
-      set((s) => ({ recipe: { ...s.recipe, crop: { ...s.recipe.crop, ...patch } } })),
-
-    resetPre: () =>
-      set((s) => ({ ...pushHistory(s.recipe), recipe: { ...s.recipe, pre: { ...DEFAULT_PRE } } })),
-
-    resetPost: () =>
-      set((s) => ({ ...pushHistory(s.recipe), recipe: { ...s.recipe, post: { ...DEFAULT_POST } } })),
-
-    resetCrop: () =>
-      set((s) => ({ ...pushHistory(s.recipe), recipe: { ...s.recipe, crop: { ...DEFAULT_CROP } } })),
+    resetPre: () => set((s) => ({ ...pushHistory(s.recipe), recipe: { ...s.recipe, pre: { ...DEFAULT_PRE } } })),
+    resetPost: () => set((s) => ({ ...pushHistory(s.recipe), recipe: { ...s.recipe, post: { ...DEFAULT_POST } } })),
+    resetCrop: () => set((s) => ({ ...pushHistory(s.recipe), recipe: { ...s.recipe, crop: { ...DEFAULT_CROP } } })),
 
     resetAll: () => {
-      const { recipe: prev, studioMode } = get();
+      const { recipe: prev } = get();
       set({
         ...pushHistory(prev),
         recipe: createDefaultRecipe(),
         selectedLayerId: null,
         soloLayerId: null,
-        addLayerArmed: studioMode === 'layers',
-        pendingLayer: null,
+        addingLayer: false,
       });
     },
 
     randomizeCreative: () => {
-      const { recipe: prev, studioMode } = get();
+      const { recipe: prev } = get();
       const fxDef = EFFECTS[Math.floor(Math.random() * EFFECTS.length)];
       const params = getDefaultParamsForEffect(fxDef.id);
       for (const p of fxDef.params) {
@@ -946,57 +652,50 @@ export const useEditorStore = create<EditorState>((set, get) => {
         nextPost.bloomIntensity = Number((0.3 + Math.random() * 0.4).toFixed(2));
       }
 
-      const nextMode = layers.length > 1 ? 'layers' : studioMode;
       set({
         ...pushHistory(prev),
-        // Never silently downgrade 'layers' back to 'single'
-        studioMode: nextMode,
-        recipe: {
-          version: 2,
-          layers,
-          pre: { ...prev.pre },
-          post: nextPost,
-          crop: { ...prev.crop },
-        },
+        recipe: { version: 2, layers, pre: { ...prev.pre }, post: nextPost, crop: { ...prev.crop } },
         selectedLayerId: fxLayer.id,
         soloLayerId: null,
-        addLayerArmed: nextMode === 'layers',
-        pendingLayer: null,
-        activeTab: 'adjust',
+        addingLayer: false,
       });
     },
 
     applyRecipe: (incoming) => {
-      const { recipe: prev, studioMode } = get();
+      const { recipe: prev } = get();
       const normalized = cloneRecipe(normalizeRecipe(incoming));
       const lastLayer = normalized.layers[normalized.layers.length - 1] ?? null;
-      const nextMode = normalized.layers.length > 1 ? 'layers' : studioMode;
       set({
         ...pushHistory(prev),
-        studioMode: nextMode,
         recipe: normalized,
         selectedLayerId: lastLayer?.id ?? null,
         soloLayerId: null,
-        addLayerArmed: nextMode === 'layers',
-        pendingLayer: null,
+        addingLayer: false,
       });
     },
 
     hydrateRecipe: (incoming) => {
       const normalized = cloneRecipe(normalizeRecipe(incoming));
       const lastLayer = normalized.layers[normalized.layers.length - 1] ?? null;
-      const nextMode = normalized.layers.length > 1 ? 'layers' : get().studioMode;
       set({
         recipe: normalized,
         past: [],
         future: [],
-        studioMode: nextMode,
         selectedLayerId: lastLayer?.id ?? null,
         soloLayerId: null,
-        addLayerArmed: nextMode === 'layers',
-        pendingLayer: null,
+        addingLayer: false,
       });
     },
+
+    startFresh: () =>
+      set({
+        recipe: createDefaultRecipe(),
+        past: [],
+        future: [],
+        selectedLayerId: null,
+        soloLayerId: null,
+        addingLayer: false,
+      }),
 
     saveCustomPreset: (name) => {
       const trimmed = name.trim();

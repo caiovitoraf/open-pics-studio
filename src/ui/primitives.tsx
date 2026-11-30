@@ -1,0 +1,183 @@
+/**
+ * Shared UI primitives (CMP-08). Screens compose these instead of hand-writing
+ * selection/pill classes, so every control of the same type looks and behaves the same.
+ */
+import type { LucideIcon } from 'lucide-react';
+import { forwardRef, type ButtonHTMLAttributes, type ReactNode } from 'react';
+
+type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger';
+type ButtonSize = 'sm' | 'md';
+
+const VARIANT: Record<ButtonVariant, string> = {
+  primary: 'bg-[var(--accent)] text-[var(--accent-ink)] hover:brightness-105 active:brightness-95',
+  secondary: 'bg-[var(--surface-3)] text-[var(--ink-1)] hover:bg-[#2f2f32]',
+  ghost: 'bg-transparent text-[var(--ink-1)] hover:bg-[var(--pill-bg)]',
+  danger: 'bg-[var(--danger-soft)] text-[var(--danger-tone)] hover:brightness-110',
+};
+
+const SIZE: Record<ButtonSize, string> = {
+  sm: 'h-9 px-3 text-[13px]',
+  md: 'h-11 px-4 text-[15px]',
+};
+
+interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+  variant?: ButtonVariant;
+  size?: ButtonSize;
+  icon?: LucideIcon;
+  block?: boolean;
+}
+
+export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
+  { variant = 'secondary', size = 'md', icon: Icon, block, className = '', children, type = 'button', ...rest },
+  ref
+) {
+  return (
+    <button
+      ref={ref}
+      type={type}
+      className={`inline-flex shrink-0 items-center justify-center gap-2 rounded-[var(--radius-control)] font-semibold transition-[filter,background-color] disabled:pointer-events-none disabled:opacity-40 ${VARIANT[variant]} ${SIZE[size]} ${block ? 'w-full' : ''} ${className}`}
+      {...rest}
+    >
+      {Icon && <Icon className="h-[18px] w-[18px]" strokeWidth={1.75} aria-hidden="true" />}
+      {children}
+    </button>
+  );
+});
+
+interface IconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+  icon: LucideIcon;
+  label: string;
+  active?: boolean;
+  size?: 'sm' | 'md';
+}
+
+export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(function IconButton(
+  { icon: Icon, label, active, size = 'md', className = '', type = 'button', ...rest },
+  ref
+) {
+  const box = size === 'md' ? 'h-11 w-11' : 'h-9 w-9';
+  return (
+    <button
+      ref={ref}
+      type={type}
+      aria-label={label}
+      title={label}
+      className={`inline-flex shrink-0 items-center justify-center rounded-full transition-colors disabled:pointer-events-none disabled:opacity-30 ${box} ${
+        active ? 'bg-[var(--surface-3)] text-[var(--ink-1)]' : 'text-[var(--ink-2)] hover:bg-[var(--pill-bg)] hover:text-[var(--ink-1)]'
+      } ${className}`}
+      {...rest}
+    >
+      <Icon className={size === 'md' ? 'h-[22px] w-[22px]' : 'h-[18px] w-[18px]'} strokeWidth={1.75} aria-hidden="true" />
+    </button>
+  );
+});
+
+interface SegmentedProps<T extends string> {
+  value: T;
+  options: { value: T; label: ReactNode; ariaLabel?: string }[];
+  onChange: (value: T) => void;
+  label: string;
+  className?: string;
+}
+
+/** One track, inner segments. Used for small exclusive choices that fit the width. */
+export function SegmentedControl<T extends string>({ value, options, onChange, label, className = '' }: SegmentedProps<T>) {
+  return (
+    <div role="radiogroup" aria-label={label} className={`flex rounded-[var(--radius-control)] bg-[var(--surface-2)] p-1 ${className}`}>
+      {options.map((o) => {
+        const sel = o.value === value;
+        return (
+          <button
+            key={o.value}
+            type="button"
+            role="radio"
+            aria-checked={sel}
+            aria-label={o.ariaLabel}
+            onClick={() => onChange(o.value)}
+            className={`flex h-8 min-w-0 flex-1 items-center justify-center gap-1 truncate rounded-[9px] px-2 text-[13px] font-semibold transition-colors ${
+              sel ? 'bg-[var(--surface-3)] text-[var(--ink-1)]' : 'text-[var(--ink-2)] hover:text-[var(--ink-1)]'
+            }`}
+          >
+            {o.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+interface ChoiceChipsProps {
+  value: string;
+  options: { value: string; label: string }[];
+  onChange: (value: string) => void;
+  label: string;
+}
+
+/** Horizontally scrollable exclusive chips: the one place where pill shape is right. */
+export function ChoiceChips({ value, options, onChange, label }: ChoiceChipsProps) {
+  return (
+    <div role="radiogroup" aria-label={label} className="dock-scroll flex gap-1.5 overflow-x-auto px-4">
+      {options.map((o) => {
+        const sel = o.value === value;
+        return (
+          <button
+            key={o.value}
+            type="button"
+            role="radio"
+            aria-checked={sel}
+            onClick={() => onChange(o.value)}
+            className={`h-9 shrink-0 rounded-full px-3.5 text-[13px] font-semibold transition-colors ${
+              sel ? 'bg-[var(--ink-1)] text-[var(--surface-0)]' : 'bg-[var(--surface-2)] text-[var(--ink-2)] hover:text-[var(--ink-1)]'
+            }`}
+          >
+            {o.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+interface ToolButtonProps {
+  icon: LucideIcon;
+  label: string;
+  selected?: boolean;
+  dirty?: boolean;
+  danger?: boolean;
+  onClick: () => void;
+}
+
+/** Icon-in-circle + full word below. Ring = selected; dot = value differs from default. */
+export function ToolButton({ icon: Icon, label, selected, dirty, danger, onClick }: ToolButtonProps) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={selected}
+      aria-label={dirty ? `${label}, alterado` : label}
+      className="flex w-[72px] shrink-0 snap-start flex-col items-center gap-1 pt-1"
+    >
+      <span
+        className={`relative flex h-11 w-11 items-center justify-center rounded-full transition-colors ${
+          selected
+            ? 'bg-[var(--surface-3)] text-[var(--ink-1)] ring-2 ring-[var(--accent)]'
+            : danger
+              ? 'bg-[var(--surface-2)] text-[var(--danger-tone)]'
+              : 'bg-[var(--surface-2)] text-[var(--ink-2)]'
+        }`}
+      >
+        <Icon className="h-[22px] w-[22px]" strokeWidth={1.75} aria-hidden="true" />
+        {dirty && (
+          <span aria-hidden="true" className="absolute -top-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-[var(--surface-1)] bg-[var(--accent)]" />
+        )}
+      </span>
+      <span
+        className={`line-clamp-2 w-full text-center text-xs leading-[14px] ${
+          selected ? 'font-semibold text-[var(--ink-1)]' : danger ? 'text-[var(--danger-tone)]' : 'text-[var(--ink-2)]'
+        }`}
+      >
+        {label}
+      </span>
+    </button>
+  );
+}

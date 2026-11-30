@@ -14,7 +14,7 @@ export interface RangeSpec<K extends string = string> {
 
 /**
  * Single source of truth for Pre-adjustment bounds, labels, and groupings.
- * Consumed by ControlPanel (Desktop), MobileGridDeck (Mobile), and recipeCodec (Sanitizer).
+ * Consumed by src/tools/tools.ts and recipeCodec (Sanitizer).
  */
 export const PRE_SLIDER_SPECS: RangeSpec<Exclude<keyof PreAdjustments, 'invert'>>[] = [
   // 01 · Luz & Tom

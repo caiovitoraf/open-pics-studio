@@ -1,0 +1,245 @@
+import { ChevronLeft } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { ColorRow, SelectRow, SliderRow, TickDial, ToggleRow } from '../components/SliderControl';
+import { useEditorStore } from '../store/useEditorStore';
+import type { ToolItem, ToolValue } from '../tools/tools';
+import { ChoiceChips, SegmentedControl, ToolButton } from '../ui/primitives';
+
+export type PanelVariant = 'mobile' | 'desktop';
+
+interface ToolPanelProps {
+  tools: ToolItem[];
+  variant: PanelVariant;
+  /** Leading "back" button shown at the top level (e.g. "Looks"). */
+  exit?: { label: string; onExit: () => void };
+  /** Extra items appended at the top level (e.g. "Redefinir"). */
+  trailing?: ToolItem[];
+  emptyHint?: string;
+  /** Changing this resets the selected tool (e.g. a different layer). */
+  scopeKey?: string;
+}
+
+/**
+ * Renders a tool list.
+ * Mobile: fixed-height panel = active control (ruler / switch / choices) on top + ONE strip of
+ * icon+word tools. Opening a tool with sub-parameters replaces the strip (never two strips).
+ * Desktop: the same tools as a vertical list of labelled controls.
+ */
+export function ToolPanel({ tools, variant, exit, trailing = [], emptyHint, scopeKey }: ToolPanelProps) {
+  const commitSnapshot = useEditorStore((s) => s.commitSnapshot);
+  const [parentId, setParentId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setParentId(null);
+    setSelectedId(null);
+  }, [scopeKey]);
+
+  // Actions record their own history; value changes get one snapshot each.
+  const discrete = (tool: ToolItem, v?: ToolValue) => {
+    if (tool.kind !== 'action') commitSnapshot();
+    tool.apply(v);
+  };
+
+  if (variant === 'desktop') {
+    return <DesktopToolList tools={tools} trailing={trailing} emptyHint={emptyHint} onDiscrete={discrete} onStart={commitSnapshot} />;
+  }
+
+  const parent = parentId ? tools.find((t) => t.id === parentId) ?? null : null;
+  const level: ToolItem[] = parent ? [parent, ...(parent.children ?? [])] : [...tools, ...trailing];
+  const selectable = level.filter((t) => t.kind !== 'action');
+  const selected =
+    selectable.find((t) => t.id === selectedId) ?? selectable.find((t) => t.kind === 'range') ?? selectable[0] ?? null;
+
+  const onTool = (tool: ToolItem) => {
+    if (tool.kind === 'action') {
+      discrete(tool);
+      return;
+    }
+    if (!parent && tool.children && tool.children.length > 0) {
+      setParentId(tool.id);
+      setSelectedId(tool.id);
+      return;
+    }
+    if (tool.kind === 'toggle' && selected?.id === tool.id) {
+      discrete(tool, !tool.checked);
+      return;
+    }
+    setSelectedId(tool.id);
+  };
+
+  return (
+    <div className="flex h-full flex-col">
+      <div className="flex h-[100px] shrink-0 items-center">
+        {selected ? (
+          <ActiveControl key={selected.id} tool={selected} onDiscrete={discrete} onStart={commitSnapshot} />
+        ) : (
+          <p className="w-full px-4 text-center text-[13px] text-[var(--ink-3)]">{emptyHint}</p>
+        )}
+      </div>
+      <div className="dock-scroll dock-fade-right flex min-h-0 flex-1 snap-x items-start gap-1 overflow-x-auto px-2">
+        {parent ? (
+          <ToolButton icon={ChevronLeft} label="Voltar" onClick={() => { setParentId(null); setSelectedId(parent.id); }} />
+        ) : (
+          exit && <ToolButton icon={ChevronLeft} label={exit.label} onClick={exit.onExit} />
+        )}
+        {level.map((t) => (
+          <ToolButton
+            key={t.id}
+            icon={t.icon}
+            label={t.label}
+            selected={t.kind !== 'action' && selected?.id === t.id}
+            dirty={t.dirty}
+            danger={t.danger}
+            onClick={() => onTool(t)}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function ActiveControl({
+  tool,
+  onDiscrete,
+  onStart,
+}: {
+  tool: ToolItem;
+  onDiscrete: (t: ToolItem, v?: ToolValue) => void;
+  onStart: () => void;
+}) {
+  if (tool.kind === 'range') {
+    return (
+      <TickDial
+        label={tool.label}
+        value={tool.value ?? 0}
+        min={tool.min ?? 0}
+        max={tool.max ?? 1}
+        step={tool.step ?? 0.01}
+        unit={tool.unit ?? ''}
+        defaultValue={tool.defaultValue}
+        dragWidthPx={tool.rulerLength}
+        onStartDrag={onStart}
+        onChange={(v) => tool.apply(v)}
+      />
+    );
+  }
+  if (tool.kind === 'toggle') {
+    return (
+      <div className="w-full px-4">
+        <ToggleRow
+          label={tool.label}
+          description={tool.checked ? 'Ligado' : 'Desligado'}
+          checked={Boolean(tool.checked)}
+          onChange={(v) => onDiscrete(tool, v)}
+        />
+      </div>
+    );
+  }
+  if (tool.kind === 'choice' && tool.options) {
+    return (
+      <div className="flex w-full flex-col gap-2">
+        <span className="px-4 text-sm font-semibold text-[var(--ink-1)]">{tool.label}</span>
+        <ChoiceChips label={tool.label} value={tool.selected ?? ''} options={tool.options} onChange={(v) => onDiscrete(tool, v)} />
+      </div>
+    );
+  }
+  if (tool.kind === 'color') {
+    return (
+      <div className="w-full px-4">
+        <ColorRow label={tool.label} value={tool.color ?? '#ffffff'} onStartEdit={onStart} onChange={(hex) => tool.apply(hex)} />
+      </div>
+    );
+  }
+  return null;
+}
+
+function DesktopToolList({
+  tools,
+  trailing,
+  emptyHint,
+  onDiscrete,
+  onStart,
+}: {
+  tools: ToolItem[];
+  trailing: ToolItem[];
+  emptyHint?: string;
+  onDiscrete: (t: ToolItem, v?: ToolValue) => void;
+  onStart: () => void;
+}) {
+  const all = [...tools, ...trailing];
+  const actions = all.filter((t) => t.kind === 'action');
+  const controls = all.filter((t) => t.kind !== 'action');
+  if (all.length === 0) return <p className="py-6 text-center text-[13px] text-[var(--ink-3)]">{emptyHint}</p>;
+
+  const renderOne = (t: ToolItem) => {
+    if (t.kind === 'range') {
+      return (
+        <SliderRow
+          key={t.id}
+          label={t.label}
+          value={t.value ?? 0}
+          min={t.min ?? 0}
+          max={t.max ?? 1}
+          step={t.step}
+          unit={t.unit}
+          defaultValue={t.defaultValue}
+          onStartDrag={onStart}
+          onChange={(v) => t.apply(v)}
+        />
+      );
+    }
+    if (t.kind === 'toggle') {
+      return <ToggleRow key={t.id} label={t.label} checked={Boolean(t.checked)} onChange={(v) => onDiscrete(t, v)} />;
+    }
+    if (t.kind === 'choice' && t.options) {
+      if (t.options.length <= 4) {
+        return (
+          <div key={t.id} className="space-y-1.5">
+            <span className="block text-[13px] font-medium text-[var(--ink-2)]">{t.label}</span>
+            <SegmentedControl label={t.label} value={t.selected ?? ''} options={t.options} onChange={(v) => onDiscrete(t, v)} />
+          </div>
+        );
+      }
+      return <SelectRow key={t.id} label={t.label} value={t.selected ?? ''} options={t.options} onChange={(v) => onDiscrete(t, v)} />;
+    }
+    if (t.kind === 'color') {
+      return <ColorRow key={t.id} label={t.label} value={t.color ?? '#ffffff'} onStartEdit={onStart} onChange={(hex) => t.apply(hex)} />;
+    }
+    return null;
+  };
+
+  return (
+    <div className="space-y-4">
+      {controls.map((t) => {
+        const showChildren =
+          t.children && t.children.length > 0 && (t.kind === 'range' ? (t.value ?? 0) > 0 : true);
+        return (
+          <div key={t.id} className="space-y-3">
+            {renderOne(t)}
+            {showChildren && (
+              <div className="space-y-3 border-l border-[var(--border-subtle)] pl-3">{t.children!.map(renderOne)}</div>
+            )}
+          </div>
+        );
+      })}
+      {actions.length > 0 && (
+        <div className="flex flex-wrap gap-2 pt-1">
+          {actions.map((a) => (
+            <button
+              key={a.id}
+              type="button"
+              onClick={() => onDiscrete(a)}
+              className={`inline-flex h-9 items-center gap-1.5 rounded-[var(--radius-control)] px-3 text-[13px] font-semibold ${
+                a.danger ? 'bg-[var(--danger-soft)] text-[var(--danger-tone)]' : 'bg-[var(--surface-3)] text-[var(--ink-1)]'
+              }`}
+            >
+              <a.icon className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+              {a.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

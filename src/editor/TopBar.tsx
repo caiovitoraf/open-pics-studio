@@ -1,0 +1,266 @@
+import {
+  BarChart3,
+  Bookmark,
+  Dices,
+  Eye,
+  FileUp,
+  HelpCircle,
+  ImagePlus,
+  Images,
+  MoreHorizontal,
+  Redo2,
+  RotateCcw,
+  SplitSquareHorizontal,
+  SplitSquareVertical,
+  Undo2,
+  type LucideIcon,
+} from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
+import { StudioDialog } from '../components/StudioDialog';
+import { BrandMark } from '../components/ui/BrandMark';
+import { useEditorStore } from '../store/useEditorStore';
+import { Button, IconButton } from '../ui/primitives';
+import { toast, useToast } from '../ui/toast';
+
+interface TopBarProps {
+  onOpenPhoto: () => void;
+  onOpenMenu: () => void;
+  onExport: () => void;
+}
+
+/** One row: Abrir · Desfazer · Refazer · Comparar (segurar) · ⋯ · Exportar. */
+export function TopBar({ onOpenPhoto, onOpenMenu, onExport }: TopBarProps) {
+  const { canUndo, canRedo, undo, redo, comparing, setComparingHold } = useEditorStore(
+    useShallow((s) => ({
+      canUndo: s.past.length > 0,
+      canRedo: s.future.length > 0,
+      undo: s.undo,
+      redo: s.redo,
+      comparing: s.isComparingHold,
+      setComparingHold: s.setComparingHold,
+    }))
+  );
+
+  return (
+    <header className="pt-safe px-safe relative z-30 shrink-0 border-b border-[var(--border-subtle)] bg-[var(--surface-0)]">
+      <div className="flex h-14 items-center gap-1 px-1.5 sm:px-3">
+        <div className="mr-1 hidden items-center gap-2 pr-2 sm:flex">
+          <BrandMark size={22} />
+          <span className="text-sm font-semibold text-[var(--ink-1)]">OpenPics</span>
+        </div>
+        <IconButton icon={ImagePlus} label="Abrir foto" onClick={onOpenPhoto} />
+        <IconButton icon={Undo2} label="Desfazer (Ctrl+Z)" disabled={!canUndo} onClick={undo} />
+        <IconButton icon={Redo2} label="Refazer (Ctrl+Shift+Z)" disabled={!canRedo} onClick={redo} />
+        <IconButton
+          icon={Eye}
+          label="Segure para ver o original"
+          active={comparing}
+          aria-pressed={comparing}
+          className="touch-none select-none"
+          onPointerDown={(e) => {
+            e.currentTarget.setPointerCapture(e.pointerId);
+            setComparingHold(true);
+          }}
+          onPointerUp={() => setComparingHold(false)}
+          onPointerCancel={() => setComparingHold(false)}
+          onLostPointerCapture={() => setComparingHold(false)}
+          onContextMenu={(e) => e.preventDefault()}
+          onKeyDown={(e) => {
+            if (e.key === ' ' || e.key === 'Enter') {
+              e.preventDefault();
+              setComparingHold(true);
+            }
+          }}
+          onKeyUp={() => setComparingHold(false)}
+          onBlur={() => setComparingHold(false)}
+        />
+        <div className="flex-1" />
+        <IconButton icon={MoreHorizontal} label="Mais opções" onClick={onOpenMenu} />
+        <Button variant="primary" size="sm" className="ml-1 h-10 px-4" onClick={onExport}>
+          Exportar
+        </Button>
+      </div>
+    </header>
+  );
+}
+
+interface AppMenuProps {
+  open: boolean;
+  onClose: () => void;
+  onOpenRecipes: () => void;
+  onImportLut: () => void;
+  onNextSample: () => void;
+  onShowShortcuts: () => void;
+}
+
+/** "⋯" sheet: secondary actions, in plain words. */
+export function AppMenu({ open, onClose, onOpenRecipes, onImportLut, onNextSample, onShowShortcuts }: AppMenuProps) {
+  const s = useEditorStore(
+    useShallow((st) => ({
+      split: st.splitCompareEnabled,
+      axis: st.splitAxis,
+      histogram: st.showHistogram,
+      toggleSplitCompare: st.toggleSplitCompare,
+      toggleSplitAxis: st.toggleSplitAxis,
+      toggleHistogram: st.toggleHistogram,
+      randomizeCreative: st.randomizeCreative,
+      resetAll: st.resetAll,
+      undo: st.undo,
+    }))
+  );
+  const run = (fn: () => void) => () => {
+    onClose();
+    fn();
+  };
+
+  return (
+    <StudioDialog open={open} onClose={onClose} title="Mais opções">
+      <div className="space-y-4 pb-2">
+        <MenuGroup>
+          <MenuItem icon={Bookmark} label="Receitas e sincronização" hint="Salvar, compartilhar por link ou QR" onClick={run(onOpenRecipes)} />
+          <MenuItem
+            icon={Dices}
+            label="Surpreenda-me"
+            hint="Uma combinação aleatória de looks"
+            onClick={run(() => {
+              s.randomizeCreative();
+              toast('Combinação aleatória aplicada.', { label: 'Desfazer', run: s.undo });
+            })}
+          />
+          <MenuItem icon={FileUp} label="Importar LUT .cube" onClick={run(onImportLut)} />
+        </MenuGroup>
+
+        <MenuGroup>
+          <MenuSwitch
+            icon={SplitSquareHorizontal}
+            label="Antes e depois lado a lado"
+            checked={s.split}
+            onChange={s.toggleSplitCompare}
+          />
+          {s.split && (
+            <MenuItem
+              icon={s.axis === 0 ? SplitSquareVertical : SplitSquareHorizontal}
+              label={s.axis === 0 ? 'Dividir na horizontal' : 'Dividir na vertical'}
+              onClick={s.toggleSplitAxis}
+            />
+          )}
+          <MenuSwitch icon={BarChart3} label="Histograma" checked={s.histogram} onChange={s.toggleHistogram} />
+        </MenuGroup>
+
+        <MenuGroup>
+          <MenuItem icon={Images} label="Outra foto de exemplo" onClick={run(onNextSample)} />
+          <MenuItem icon={HelpCircle} label="Gestos e atalhos" onClick={run(onShowShortcuts)} />
+        </MenuGroup>
+
+        <MenuGroup>
+          <MenuItem
+            icon={RotateCcw}
+            label="Restaurar original"
+            hint="Tira todas as edições desta foto"
+            danger
+            onClick={run(() => {
+              s.resetAll();
+              toast('Foto restaurada ao original.', { label: 'Desfazer', run: s.undo });
+            })}
+          />
+        </MenuGroup>
+      </div>
+    </StudioDialog>
+  );
+}
+
+function MenuGroup({ children }: { children: React.ReactNode }) {
+  return <div className="overflow-hidden rounded-[var(--radius-card)] bg-[var(--surface-2)]">{children}</div>;
+}
+
+function MenuItem({
+  icon: Icon,
+  label,
+  hint,
+  danger,
+  onClick,
+}: {
+  icon: LucideIcon;
+  label: string;
+  hint?: string;
+  danger?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="flex min-h-[52px] w-full items-center gap-3 border-b border-[var(--border-subtle)] px-4 py-2 text-left last:border-b-0 hover:bg-[var(--pill-bg)]"
+    >
+      <Icon className={`h-5 w-5 shrink-0 ${danger ? 'text-[var(--danger-tone)]' : 'text-[var(--ink-2)]'}`} strokeWidth={1.75} aria-hidden="true" />
+      <span className="min-w-0">
+        <span className={`block text-[15px] ${danger ? 'text-[var(--danger-tone)]' : 'text-[var(--ink-1)]'}`}>{label}</span>
+        {hint && <span className="block text-xs text-[var(--ink-3)]">{hint}</span>}
+      </span>
+    </button>
+  );
+}
+
+function MenuSwitch({
+  icon: Icon,
+  label,
+  checked,
+  onChange,
+}: {
+  icon: LucideIcon;
+  label: string;
+  checked: boolean;
+  onChange: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      onClick={onChange}
+      className="flex min-h-[52px] w-full items-center gap-3 border-b border-[var(--border-subtle)] px-4 py-2 text-left last:border-b-0 hover:bg-[var(--pill-bg)]"
+    >
+      <Icon className="h-5 w-5 shrink-0 text-[var(--ink-2)]" strokeWidth={1.75} aria-hidden="true" />
+      <span className="flex-1 text-[15px] text-[var(--ink-1)]">{label}</span>
+      <span
+        aria-hidden="true"
+        className={`relative h-6 w-10 shrink-0 rounded-full transition-colors ${checked ? 'bg-[var(--accent)]' : 'bg-[var(--surface-3)]'}`}
+      >
+        <span
+          className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform ${checked ? 'translate-x-[18px]' : 'translate-x-0.5'}`}
+        />
+      </span>
+    </button>
+  );
+}
+
+/** Single toast slot. Parent decides placement (above the tool panel on mobile). */
+export function ToastHost({ className = '' }: { className?: string }) {
+  const { current, dismiss } = useToast();
+  return (
+    <div role="status" aria-live="polite" aria-atomic="true" className={`pointer-events-none flex justify-center ${className}`}>
+      {current && (
+        <div
+          key={current.id}
+          className="pointer-events-auto flex max-w-[92vw] items-center gap-3 rounded-[var(--radius-control)] bg-[var(--surface-3)] py-2 pr-2 pl-4 text-[13px] text-[var(--ink-1)] shadow-xl"
+        >
+          <span className="line-clamp-2">{current.message}</span>
+          {current.action ? (
+            <button
+              type="button"
+              onClick={() => {
+                current.action!.run();
+                dismiss();
+              }}
+              className="h-9 shrink-0 rounded-lg px-3 text-[13px] font-semibold text-[var(--accent)] hover:bg-[var(--pill-bg)]"
+            >
+              {current.action.label}
+            </button>
+          ) : (
+            <span className="w-2" />
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

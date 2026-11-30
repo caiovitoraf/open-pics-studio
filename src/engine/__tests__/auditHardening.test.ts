@@ -137,7 +137,7 @@ describe('Audit Hardening — Engine, Codec, Atmosphere & Store', () => {
   it('useEditorStore enforces undo/redo and caps custom presets cleanly', () => {
     const store = useEditorStore.getState();
     const initialLen = store.recipe.layers.length;
-    store.selectFilmFromDock('gold-200');
+    store.applyFilmLook('gold-200');
     expect(useEditorStore.getState().past.length).toBeGreaterThan(0);
     store.undo();
     expect(useEditorStore.getState().recipe.layers.length).toBe(initialLen);

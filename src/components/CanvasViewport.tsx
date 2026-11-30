@@ -1,8 +1,5 @@
 import {
   AlertTriangle,
-  BarChart3,
-  Eye,
-  Layers,
   Loader2,
   Maximize2,
   Minus,
@@ -12,7 +9,6 @@ import {
 } from 'lucide-react';
 import { memo, useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { getLayerDisplayName } from '../effects/registry';
 import { computeCropGeometry } from '../engine/cropMath';
 import type { HistogramData } from '../engine/WebGLRenderer';
 import { getSelectedLayer, useEditorStore } from '../store/useEditorStore';
@@ -50,10 +46,8 @@ export const CanvasViewport = memo(function CanvasViewport({
   const {
     layers,
     crop,
-    studioMode,
     selectedLayerId,
-    soloLayerId,
-    activeTab,
+    editorTab,
     isComparingHold,
     splitCompareEnabled,
     splitComparePos,
@@ -61,7 +55,6 @@ export const CanvasViewport = memo(function CanvasViewport({
     showHistogram,
     setComparingHold,
     toggleSplitCompare,
-    toggleSplitAxis,
     setSplitComparePos,
     toggleHistogram,
     updateLayerMask,
@@ -71,10 +64,8 @@ export const CanvasViewport = memo(function CanvasViewport({
     useShallow((s) => ({
       layers: s.recipe.layers,
       crop: s.recipe.crop,
-      studioMode: s.studioMode,
       selectedLayerId: s.selectedLayerId,
-      soloLayerId: s.soloLayerId,
-      activeTab: s.activeTab,
+      editorTab: s.editorTab,
       isComparingHold: s.isComparingHold,
       splitCompareEnabled: s.splitCompareEnabled,
       splitComparePos: s.splitComparePos,
@@ -82,7 +73,6 @@ export const CanvasViewport = memo(function CanvasViewport({
       showHistogram: s.showHistogram,
       setComparingHold: s.setComparingHold,
       toggleSplitCompare: s.toggleSplitCompare,
-      toggleSplitAxis: s.toggleSplitAxis,
       setSplitComparePos: s.setSplitComparePos,
       toggleHistogram: s.toggleHistogram,
       updateLayerMask: s.updateLayerMask,
@@ -248,7 +238,7 @@ export const CanvasViewport = memo(function CanvasViewport({
     };
   }, [cancelHoldTimer, setComparingHold, toggleHistogram, toggleSplitCompare]);
 
-  const canDirectCropPan = activeTab === 'crop' && crop.aspect !== 'original' && zoom <= 1.02;
+  const canDirectCropPan = editorTab === 'crop' && crop.aspect !== 'original' && zoom <= 1.02;
 
   const handlePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if ((e.target as HTMLElement).closest('button, input, a, select, [role="slider"]')) return;
@@ -378,16 +368,12 @@ export const CanvasViewport = memo(function CanvasViewport({
     }
   };
 
-  const activeLayers = soloLayerId
-    ? layers.filter((l) => l.id === soloLayerId)
-    : layers.filter((l) => l.enabled);
-
   const showMaskHandle =
-    activeTab === 'mask' &&
+    editorTab === 'layers' &&
     selectedLayer &&
     (selectedLayer.mask.mode === 'radial' || selectedLayer.mask.mode === 'linear');
 
-  const showCropOverlay = activeTab === 'crop';
+  const showCropOverlay = editorTab === 'crop';
 
   // Compute clipping indicators for RGB histogram
   const shadowClip = histogram ? (histogram.luma[0] ?? 0) > 0.65 : false;
@@ -395,163 +381,6 @@ export const CanvasViewport = memo(function CanvasViewport({
 
   return (
     <div className="kino-stage-aura flex min-h-0 flex-1 flex-col overflow-hidden">
-      {/* ─── DESKTOP-ONLY TELEMETRY STRIP (Mobile uses Thumb-Zone Capsule -> +44px extra photo!) ─── */}
-      <div className="hidden h-10 shrink-0 items-center justify-between gap-3 border-b border-[var(--border-subtle)] bg-[var(--surface-0)]/75 px-4 backdrop-blur-md lg:flex">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <span
-            aria-hidden="true"
-            className="h-2 w-2 shrink-0 rounded-full"
-            style={{
-              backgroundColor: activeLayers.length > 0 ? 'var(--accent)' : 'var(--ink-3)',
-            }}
-          />
-          {studioMode === 'layers' && (
-            <span className="font-mono-num flex shrink-0 items-center gap-1 rounded-full bg-[var(--film-soft)] px-2 py-0.5 text-[11px] font-bold text-[var(--film-tone)]">
-              <Layers className="h-3 w-3" strokeWidth={1.5} aria-hidden="true" />
-              {activeLayers.length}
-            </span>
-          )}
-          <span className="truncate text-xs font-semibold text-[var(--ink-1)]">
-            {activeLayers.length === 0
-              ? 'Original limpo'
-              : activeLayers.map((l) => getLayerDisplayName(l)).join(' → ')}
-          </span>
-          {soloLayerId && (
-            <span className="font-mono-num shrink-0 rounded-full bg-[var(--accent)] px-2 py-0.5 text-[11px] font-bold text-[var(--accent-ink)]">
-              SOLO
-            </span>
-          )}
-          {imageMeta && outDims && (
-            <span className="font-mono-num shrink-0 text-[11px] text-[var(--ink-3)]">
-              · {imageMeta.name} · {outDims.outWidth}×{outDims.outHeight} ·{' '}
-              {supportsFloatFbo ? 'GL2 16F' : 'GL2'}
-            </span>
-          )}
-          {isWorkerBusy && (
-            <span className="font-mono-num flex shrink-0 items-center gap-1 text-[11px] text-[var(--accent)]">
-              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-              CPU
-            </span>
-          )}
-        </div>
-
-        {/* Desktop Viewfinder Utility Pills */}
-        <div className="flex shrink-0 items-center gap-1.5">
-          <button
-            type="button"
-            onPointerDown={(e) => {
-              e.currentTarget.setPointerCapture(e.pointerId);
-              setComparingHold(true);
-            }}
-            onPointerUp={() => setComparingHold(false)}
-            onPointerCancel={() => setComparingHold(false)}
-            onLostPointerCapture={() => setComparingHold(false)}
-            onKeyDown={(e) => {
-              if (e.code === 'Space' || e.key === 'Enter') {
-                e.preventDefault();
-                setComparingHold(true);
-              }
-            }}
-            onKeyUp={() => setComparingHold(false)}
-            onBlur={() => setComparingHold(false)}
-            title="Segurar para ver a foto original (Espaço)"
-            aria-label="Segurar para comparar com original"
-            className={`kino-pill flex h-8 touch-none items-center gap-1.5 px-3 text-xs font-medium select-none ${
-              isComparingHold
-                ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
-                : 'text-[var(--ink-2)] hover:text-[var(--ink-1)]'
-            }`}
-          >
-            <Eye className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
-            <span>Original</span>
-          </button>
-
-          <button
-            type="button"
-            aria-pressed={splitCompareEnabled}
-            onClick={toggleSplitCompare}
-            title="Comparação dividida Antes / Depois (\)"
-            aria-label="Alternar comparação antes e depois"
-            className={`kino-pill flex h-8 items-center gap-1.5 px-3 text-xs font-medium ${
-              splitCompareEnabled
-                ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
-                : 'text-[var(--ink-2)] hover:text-[var(--ink-1)]'
-            }`}
-          >
-            <SplitSquareHorizontal className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
-            <span>Split</span>
-          </button>
-
-          {splitCompareEnabled && (
-            <button
-              type="button"
-              onClick={toggleSplitAxis}
-              title={splitAxis === 0 ? 'Trocar para corte horizontal' : 'Trocar para corte vertical'}
-              aria-label="Alternar eixo do comparador"
-              className="kino-pill flex h-8 w-8 items-center justify-center text-[var(--ink-2)] hover:text-[var(--ink-1)]"
-            >
-              {splitAxis === 0 ? (
-                <SplitSquareVertical className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
-              ) : (
-                <SplitSquareHorizontal className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
-              )}
-            </button>
-          )}
-
-          <button
-            type="button"
-            aria-pressed={showHistogram}
-            onClick={toggleHistogram}
-            title="Histograma RGB (H)"
-            aria-label="Alternar histograma RGB"
-            className={`kino-pill flex h-8 w-8 items-center justify-center ${
-              showHistogram
-                ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
-                : 'text-[var(--ink-2)] hover:text-[var(--ink-1)]'
-            }`}
-          >
-            <BarChart3 className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
-          </button>
-        </div>
-      </div>
-
-      {/* ─── MOBILE NON-OBSTRUCTIVE HISTOGRAM BAR (Sits ABOVE photo, never covers pixels!) ─── */}
-      {showHistogram && histogram && (
-        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--border-subtle)] bg-[var(--surface-1)]/85 px-3 py-1.5 lg:hidden">
-          <div className="flex items-center gap-2">
-            <span className="font-mono-num text-[11px] font-bold text-[var(--ink-2)]">RGB</span>
-            <span
-              className={`h-2 w-2 rounded-full ${shadowClip ? 'bg-blue-400' : 'bg-white/15'}`}
-              title="Clipping de sombras"
-            />
-            <span
-              className={`h-2 w-2 rounded-full ${highClip ? 'bg-[var(--danger-tone)]' : 'bg-white/15'}`}
-              title="Clipping de altas luzes"
-            />
-          </div>
-          <svg
-            role="img"
-            aria-label="Histograma RGB"
-            viewBox="0 0 64 24"
-            className="h-6 max-w-[200px] flex-1 overflow-visible"
-            preserveAspectRatio="none"
-          >
-            <HistogramPath values={histogram.r} color="rgba(248,113,113,0.52)" height={24} />
-            <HistogramPath values={histogram.g} color="rgba(74,222,128,0.52)" height={24} />
-            <HistogramPath values={histogram.b} color="rgba(96,165,250,0.52)" height={24} />
-            <HistogramPath values={histogram.luma} color="rgba(255,255,255,0.5)" stroke height={24} />
-          </svg>
-          <button
-            type="button"
-            onClick={toggleHistogram}
-            aria-label="Fechar histograma"
-            className="font-mono-num text-[11px] font-bold text-[var(--ink-3)]"
-          >
-            OK
-          </button>
-        </div>
-      )}
-
       {/* ─── UNOBSTRUCTED KINO FLUX PHOTOGRAPH STAGE ─── */}
       <div
         ref={stageRef}
@@ -576,7 +405,7 @@ export const CanvasViewport = memo(function CanvasViewport({
         {isDragOver && (
           <div className="pointer-events-none absolute inset-3 z-30 flex items-center justify-center rounded-3xl border-2 border-dashed border-[var(--accent)] bg-[var(--overlay-scrim)] backdrop-blur-sm">
             <span className="rounded-full border border-[var(--accent)] bg-[var(--surface-1)] px-5 py-2.5 text-xs font-bold text-[var(--accent)]">
-              Solte a foto para abrir em resolução nativa
+              Solte a foto para abrir
             </span>
           </div>
         )}
@@ -611,7 +440,7 @@ export const CanvasViewport = memo(function CanvasViewport({
               <div className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-2.5">
                 <Loader2 className="h-6 w-6 animate-spin text-[var(--accent)]" aria-hidden="true" />
                 <span className="font-mono-num text-xs text-[var(--ink-2)]">
-                  Decodificando negativo…
+                  Abrindo foto…
                 </span>
               </div>
             )}
@@ -932,22 +761,25 @@ export const CanvasViewport = memo(function CanvasViewport({
                       transform: `translateX(-50%) scale(${(1 / zoom).toFixed(3)})`,
                       transformOrigin: 'top center',
                     }}
-                    className="font-mono-num pointer-events-none absolute top-3 left-1/2 rounded-full bg-[var(--accent)] px-3 py-1 text-[11px] font-bold tracking-wider text-[var(--accent-ink)] uppercase shadow-lg"
+                    className="font-mono-num pointer-events-none absolute top-3 left-1/2 rounded-full bg-[var(--accent)] px-3 py-1 text-[11px] font-bold text-[var(--accent-ink)] shadow-lg"
                   >
-                    ORIGINAL RAW
+                    Original
                   </div>
                 )}
               </div>
             </div>
 
-            {/* Desktop RGB Histogram Floating Card */}
+            {/* Histogram: floats over the stage corner, never pushes the photo (B9) */}
             {showHistogram && histogram && (
-              <div
+              <button
+                type="button"
                 onPointerDown={(e) => e.stopPropagation()}
-                className="absolute bottom-3 left-3 z-20 hidden w-48 rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-1)]/90 p-3 shadow-xl backdrop-blur-md lg:block"
+                onClick={toggleHistogram}
+                aria-label="Fechar histograma"
+                className="absolute bottom-3 left-3 z-20 w-40 rounded-[var(--radius-card)] bg-[var(--surface-1)]/90 p-2.5 text-left shadow-xl backdrop-blur-md lg:w-48"
               >
-                <div className="font-mono-num mb-1.5 flex items-center justify-between text-[11px] font-bold text-[var(--ink-2)]">
-                  <span>RGB HIST</span>
+                <div className="mb-1.5 flex items-center justify-between text-xs font-semibold text-[var(--ink-2)]">
+                  <span>Histograma</span>
                   <div className="flex items-center gap-1.5">
                     <span
                       className={`h-2 w-2 rounded-full ${shadowClip ? 'bg-blue-400' : 'bg-white/15'}`}
@@ -971,7 +803,7 @@ export const CanvasViewport = memo(function CanvasViewport({
                   <HistogramPath values={histogram.b} color="rgba(96,165,250,0.48)" />
                   <HistogramPath values={histogram.luma} color="rgba(255,255,255,0.48)" stroke />
                 </svg>
-              </div>
+              </button>
             )}
 
             {/* Desktop Floating Zoom Pill */}
