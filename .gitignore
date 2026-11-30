@@ -37,3 +37,6 @@ Thumbs.db
 
 # Impeccable (saídas de revisão/capturas geradas pela skill)
 .impeccable/
+
+# Fotos para testar o editor (não versionar)
+test-photos/
