@@ -8,6 +8,11 @@ interface StudioDialogProps {
   subtitle?: string;
   footer?: ReactNode;
   children: ReactNode;
+  /**
+   * When false, Esc / Android back / tapping the backdrop do NOT close the dialog and the close
+   * button is hidden. Use while a long task (e.g. an export) is running, so a stray tap can't cancel it.
+   */
+  dismissible?: boolean;
 }
 
 /**
@@ -23,7 +28,10 @@ export function StudioDialog({
   subtitle,
   footer,
   children,
+  dismissible = true,
 }: StudioDialogProps) {
+  const dismissibleRef = useRef(dismissible);
+  dismissibleRef.current = dismissible;
   const dialogRef = useRef<HTMLDialogElement>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
@@ -50,6 +58,12 @@ export function StudioDialog({
     };
     dialog.addEventListener('close', handleClose);
 
+    // Esc / Android back fire 'cancel' before closing: block it while not dismissible.
+    const handleCancel = (e: Event) => {
+      if (!dismissibleRef.current) e.preventDefault();
+    };
+    dialog.addEventListener('cancel', handleCancel);
+
     let cleanupFallback: (() => void) | undefined;
     if (!('closedBy' in HTMLDialogElement.prototype)) {
       let pressedOutside = false;
@@ -61,7 +75,7 @@ export function StudioDialog({
         pressedOutside = isOutside(e);
       };
       const onUp = (e: PointerEvent) => {
-        if (pressedOutside && isOutside(e)) {
+        if (pressedOutside && isOutside(e) && dismissibleRef.current) {
           dialog.close();
         }
         pressedOutside = false;
@@ -76,6 +90,7 @@ export function StudioDialog({
 
     return () => {
       dialog.removeEventListener('close', handleClose);
+      dialog.removeEventListener('cancel', handleCancel);
       cleanupFallback?.();
     };
   }, []);
@@ -83,7 +98,7 @@ export function StudioDialog({
   return (
     <dialog
       ref={dialogRef}
-      {...({ closedby: 'any' } as Record<string, string>)}
+      {...({ closedby: dismissible ? 'any' : 'none' } as Record<string, string>)}
       aria-labelledby={titleId}
       className="studio-dialog"
     >
@@ -103,7 +118,10 @@ export function StudioDialog({
           type="button"
           onClick={() => dialogRef.current?.close()}
           aria-label="Fechar janela"
-          className="kino-pill flex h-11 w-11 shrink-0 items-center justify-center text-[var(--ink-2)] hover:text-[var(--ink-1)] lg:h-9 lg:w-9"
+          disabled={!dismissible}
+          className={`kino-pill flex h-11 w-11 shrink-0 items-center justify-center text-[var(--ink-2)] hover:text-[var(--ink-1)] lg:h-9 lg:w-9 ${
+            dismissible ? '' : 'invisible'
+          }`}
         >
           <X className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
         </button>

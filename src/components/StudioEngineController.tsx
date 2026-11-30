@@ -1,4 +1,4 @@
-import { useEffect, useRef, type RefObject } from 'react';
+import { useEffect, useRef, type MutableRefObject, type RefObject } from 'react';
 import { applyAtmosphereToRoot, resolveAtmosphere } from '../effects/atmosphere';
 import { toErrorDiffusionParams, toPixelSortParams } from '../engine/cpuParams';
 import { clampProportional, computeCropGeometry } from '../engine/cropMath';
@@ -26,7 +26,15 @@ interface StudioEngineControllerProps {
   onWorkerBusyChange: (busy: boolean) => void;
   onHistogramChange: (data: HistogramData | null) => void;
   onEngineError: (error: string | null) => void;
+  /**
+   * Filled by the controller: request a small JPEG of the EDITED frame (as rendered on screen,
+   * without split/compare/solo). Used by the export frame preview.
+   */
+  captureApiRef?: MutableRefObject<((cb: (dataUrl: string | null) => void) => void) | null>;
 }
+
+/** Longest edge, in px, of captured preview frames. */
+const CAPTURE_MAX_EDGE = 480;
 
 /**
  * Isolated WebGL2 + Web Worker + Chameleon Atmosphere controller.
@@ -41,7 +49,9 @@ export function StudioEngineController({
   onWorkerBusyChange,
   onHistogramChange,
   onEngineError,
+  captureApiRef,
 }: StudioEngineControllerProps) {
+  const captureRequestRef = useRef<((dataUrl: string | null) => void) | null>(null);
   const rendererRef = useRef<WebGLRenderer | null>(null);
   const workerRef = useRef<Worker | null>(null);
   const workerReqIdRef = useRef(0);
@@ -168,6 +178,43 @@ export function StudioEngineController({
       }
     };
 
+    /**
+     * Runs right after a successful on-screen render, while the drawing buffer is still valid
+     * (preserveDrawingBuffer is false). If split/compare/solo is active, re-render the plain edit
+     * for the capture and then restore the on-screen view.
+     */
+    const flushCapture = (
+      renderPlain: () => void,
+      restore: () => void,
+      needsPlainRender: boolean
+    ) => {
+      const cb = captureRequestRef.current;
+      if (!cb) return;
+      captureRequestRef.current = null;
+      const canvas = canvasRef.current;
+      if (!canvas || canvas.width === 0 || canvas.height === 0) {
+        cb(null);
+        return;
+      }
+      try {
+        if (needsPlainRender) renderPlain();
+        const scale = Math.min(1, CAPTURE_MAX_EDGE / Math.max(canvas.width, canvas.height));
+        const c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(canvas.width * scale));
+        c.height = Math.max(1, Math.round(canvas.height * scale));
+        const ctx = c.getContext('2d');
+        if (!ctx) throw new Error('2d context unavailable');
+        ctx.drawImage(canvas, 0, 0, c.width, c.height);
+        const url = c.toDataURL('image/jpeg', 0.85);
+        c.width = 0;
+        c.height = 0;
+        if (needsPlainRender) restore();
+        cb(url);
+      } catch {
+        cb(null);
+      }
+    };
+
     const runRender = () => {
       const r = rendererRef.current;
       const src = imageSourceRef.current;
@@ -211,7 +258,13 @@ export function StudioEngineController({
           rafRef.current = null;
           if (currentRunId !== workerReqIdRef.current || !rendererRef.current) return;
           try {
-            rendererRef.current.render(recipe, { splitCompare: splitVal, splitAxis, soloLayerId });
+            const r1 = rendererRef.current;
+            r1.render(recipe, { splitCompare: splitVal, splitAxis, soloLayerId });
+            flushCapture(
+              () => r1.render(recipe, { splitCompare: -1, splitAxis, soloLayerId: null }),
+              () => r1.render(recipe, { splitCompare: splitVal, splitAxis, soloLayerId }),
+              splitVal >= 0 || Boolean(soloLayerId)
+            );
             scheduleHistogram();
           } catch (err) {
             onEngineError(err instanceof Error ? err.message : 'Erro ao renderizar frame WebGL2.');
@@ -249,12 +302,19 @@ export function StudioEngineController({
           rafRef.current = null;
           if (currentRunId !== workerReqIdRef.current || !rendererRef.current) return;
           try {
-            rendererRef.current.render(recipe, {
+            const r2 = rendererRef.current;
+            r2.render(recipe, {
               splitCompare: splitVal,
               splitAxis,
               soloLayerId,
               workerOutputs: resolvedOutputs,
             });
+            flushCapture(
+              () =>
+                r2.render(recipe, { splitCompare: -1, splitAxis, soloLayerId: null, workerOutputs: resolvedOutputs }),
+              () => r2.render(recipe, { splitCompare: splitVal, splitAxis, soloLayerId, workerOutputs: resolvedOutputs }),
+              splitVal >= 0 || Boolean(soloLayerId)
+            );
             scheduleHistogram();
           } catch (err) {
             onEngineError(err instanceof Error ? err.message : 'Erro ao renderizar frame WebGL2.');
@@ -361,12 +421,18 @@ export function StudioEngineController({
         if (currentRunId !== workerReqIdRef.current || !rendererRef.current) return;
         onWorkerBusyChange(false);
         try {
-          rendererRef.current.render(recipe, {
+          const r3 = rendererRef.current;
+          r3.render(recipe, {
             splitCompare: splitVal,
             splitAxis,
             soloLayerId,
             workerOutputs: resolvedOutputs,
           });
+          flushCapture(
+            () => r3.render(recipe, { splitCompare: -1, splitAxis, soloLayerId: null, workerOutputs: resolvedOutputs }),
+            () => r3.render(recipe, { splitCompare: splitVal, splitAxis, soloLayerId, workerOutputs: resolvedOutputs }),
+            splitVal >= 0 || Boolean(soloLayerId)
+          );
           scheduleHistogram();
         } catch (err) {
           onEngineError(err instanceof Error ? err.message : 'Erro ao renderizar frame WebGL2.');
@@ -375,6 +441,14 @@ export function StudioEngineController({
     };
 
     scheduleRenderRef.current = runRender;
+    if (captureApiRef) {
+      captureApiRef.current = (cb) => {
+        // Only one pending capture at a time; a newer request supersedes an older one.
+        captureRequestRef.current?.(null);
+        captureRequestRef.current = cb;
+        runRender();
+      };
+    }
 
     // Upload current image/LUTs if already available on mount
     if (imageSourceRef.current) {
@@ -407,13 +481,16 @@ export function StudioEngineController({
       if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
       if (cpuTimerRef.current !== null) window.clearTimeout(cpuTimerRef.current);
       if (histTrailingTimerRef.current !== null) window.clearTimeout(histTrailingTimerRef.current);
+      if (captureApiRef) captureApiRef.current = null;
+      captureRequestRef.current?.(null);
+      captureRequestRef.current = null;
       worker.terminate();
       workerRef.current = null;
       // Never call loseContext() on a persistent React-mounted <canvas> (breaks StrictMode remounts!)
       renderer.dispose(false);
       rendererRef.current = null;
     };
-  }, [canvasRef, onEngineError, onHistogramChange, onSupportsFloatChange, onWorkerBusyChange]);
+  }, [canvasRef, captureApiRef, onEngineError, onHistogramChange, onSupportsFloatChange, onWorkerBusyChange]);
 
   // Upload new source image & clear CPU cache when photo changes
   useEffect(() => {

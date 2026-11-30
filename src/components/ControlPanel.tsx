@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { memo, useMemo, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
+import { switchToSingleModeSafely } from '../store/modeGuards';
 import {
   BLEND_MODE_LABELS,
   CROP_ASPECT_OPTIONS,
@@ -1011,7 +1012,9 @@ export const ControlPanel = memo(function ControlPanel({
                 </h2>
                 <button
                   type="button"
-                  onClick={() => setStudioMode(studioMode === 'layers' ? 'single' : 'layers')}
+                  onClick={() =>
+                    studioMode === 'layers' ? switchToSingleModeSafely() : setStudioMode('layers')
+                  }
                   className={`h-8 rounded-full border px-3 text-xs font-semibold ${
                     studioMode === 'layers'
                       ? 'border-[var(--film-tone)] bg-[var(--film-soft)] text-[var(--film-tone)]'

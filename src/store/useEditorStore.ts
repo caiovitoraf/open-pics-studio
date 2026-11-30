@@ -206,6 +206,8 @@ interface EditorState {
   selectEffectFromDock: (id: EffectId) => 'preview' | 'added' | 'replaced' | 'selected' | 'cleared' | 'limit';
   selectFilmFromDock: (stockId: FilmStockId) => 'preview' | 'added' | 'replaced' | 'selected' | 'cleared' | 'limit';
   confirmPendingLayer: () => 'added' | 'limit' | 'empty';
+  /** Commits a staged preview layer so export/share/presets match the screen. Returns true if one was added. */
+  commitPendingForOutput: () => boolean;
   clearPendingLayer: () => void;
   clearLayers: () => void;
 
@@ -237,6 +239,8 @@ interface EditorState {
 
   randomizeCreative: () => void;
   applyRecipe: (recipe: EditorRecipe) => void;
+  /** Restores a saved session recipe as the starting point (no undo step back to the default). */
+  hydrateRecipe: (recipe: EditorRecipe) => void;
   saveCustomPreset: (name: string) => boolean;
   deleteCustomPreset: (id: string) => void;
   importPresetsJson: (json: string) => number;
@@ -406,8 +410,20 @@ export const useEditorStore = create<EditorState>((set, get) => {
     setSplitComparePos: (splitComparePos) =>
       set({ splitComparePos: Math.min(0.98, Math.max(0.02, splitComparePos)) }),
     toggleHistogram: () => set((s) => ({ showHistogram: !s.showHistogram })),
-    setExportModalOpen: (exportModalOpen) => set({ exportModalOpen }),
-    setPresetModalOpen: (presetModalOpen) => set({ presetModalOpen }),
+    // WYSIWYG guard: anything that reads `recipe` (export, share link, saved preset) must see
+    // exactly what is on screen, so a staged preview layer is committed before those flows open.
+    setExportModalOpen: (exportModalOpen) => {
+      if (exportModalOpen) get().commitPendingForOutput();
+      set({ exportModalOpen });
+    },
+    setPresetModalOpen: (presetModalOpen) => {
+      if (presetModalOpen) get().commitPendingForOutput();
+      set({ presetModalOpen });
+    },
+    commitPendingForOutput: () => {
+      if (!get().pendingLayer) return false;
+      return get().confirmPendingLayer() === 'added';
+    },
     updateExportOptions: (patch) => {
       if (patch.format) {
         try {
@@ -959,6 +975,22 @@ export const useEditorStore = create<EditorState>((set, get) => {
         ...pushHistory(prev),
         studioMode: nextMode,
         recipe: normalized,
+        selectedLayerId: lastLayer?.id ?? null,
+        soloLayerId: null,
+        addLayerArmed: nextMode === 'layers',
+        pendingLayer: null,
+      });
+    },
+
+    hydrateRecipe: (incoming) => {
+      const normalized = cloneRecipe(normalizeRecipe(incoming));
+      const lastLayer = normalized.layers[normalized.layers.length - 1] ?? null;
+      const nextMode = normalized.layers.length > 1 ? 'layers' : get().studioMode;
+      set({
+        recipe: normalized,
+        past: [],
+        future: [],
+        studioMode: nextMode,
         selectedLayerId: lastLayer?.id ?? null,
         soloLayerId: null,
         addLayerArmed: nextMode === 'layers',

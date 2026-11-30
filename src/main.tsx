@@ -3,11 +3,25 @@ import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import { AppErrorBoundary } from './components/AppErrorBoundary';
 import './index.css';
+import { flushSessionNow, markReloadReason } from './store/sessionPersistence';
+
+/**
+ * Reload for an app update WITHOUT losing work: the current recipe is saved first and the
+ * photo is already in IndexedDB, so the next boot restores the session and tells the user why.
+ */
+let reloading = false;
+function reloadPreservingSession() {
+  if (reloading) return;
+  reloading = true;
+  markReloadReason('update');
+  const timeout = new Promise<void>((resolve) => window.setTimeout(resolve, 800));
+  void Promise.race([flushSessionNow(), timeout]).finally(() => window.location.reload());
+}
 
 // Recover cleanly from stale lazy chunk loads after a new PWA deploy
 window.addEventListener('vite:preloadError', (event) => {
   event.preventDefault();
-  window.location.reload();
+  reloadPreservingSession();
 });
 
 // Keep installed PWAs up-to-date automatically without ever getting stuck on a waiting SW
@@ -24,7 +38,7 @@ if ('serviceWorker' in navigator) {
     } catch {
       // ignore storage restrictions
     }
-    window.location.reload();
+    reloadPreservingSession();
   });
 
   // Check for SW updates whenever the user returns to the app/PWA

@@ -1,5 +1,22 @@
 import { RotateCcw } from 'lucide-react';
-import { useId, useRef, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from 'react';
+import {
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+  type WheelEvent as ReactWheelEvent,
+} from 'react';
+import {
+  computeRulerScale,
+  defaultRulerLength,
+  overscrollPx,
+  rawValueFromDrag,
+  rulerOffsetPx,
+  snapAndClamp,
+  visibleTicks,
+} from './rulerMath';
 
 interface SliderRowProps {
   label: string;
@@ -130,6 +147,7 @@ export function SliderRow({
 }
 
 interface TickDialProps {
+  /** @deprecated short code chips were removed from the dial header; kept for call-site compatibility. */
   code?: string;
   label: string;
   value: number;
@@ -138,24 +156,24 @@ interface TickDialProps {
   step?: number;
   unit?: string;
   defaultValue?: number;
-  /** Adaptive finer drag sensitivity for wide angular/hue ranges (default: auto) */
+  /** Physical length in px of the whole min→max range (default depends on step count). */
   dragWidthPx?: number;
   onStartDrag?: () => void;
   onChange: (value: number) => void;
 }
 
-const DIAL_TICK_COUNT = 25;
-const DIAL_TICK_INDICES = Array.from({ length: DIAL_TICK_COUNT }, (_, i) => i);
+/** Snap band around the default value, in px of finger travel. */
+const DETENT_BAND_PX = 6;
 
 /**
- * Kino Flux TickDial 2.0 — Luminous Optical Ribbon.
- * - Moves 1:1 in the SAME direction as the thumb/pointer
- * - Visual default detent dot + soft magnetic snap + subtle haptic tick
- * - Fixed 96px slot height with reserved Reset slot (zero layout shift!)
- * - Supports drag, double-tap reset, keyboard arrows, and desktop mouse-wheel
+ * Ruler dial (régua de ajuste).
+ * - Fixed centre needle; the ruler slides underneath and the value is always the tick under the needle.
+ * - True 1:1 mapping: dragging N px moves the ruler exactly N px (drag left = increase).
+ * - Ticks are generated from values (not array indices), so highlight and position never drift.
+ * - Magnetic detent + haptic tick at the default, elastic resistance at the ends,
+ *   double-tap to reset, keyboard and mouse-wheel support.
  */
 export function TickDial({
-  code,
   label,
   value,
   min,
@@ -176,27 +194,47 @@ export function TickDial({
   } | null>(null);
   const lastTapRef = useRef<{ time: number; x: number }>({ time: 0, x: 0 });
   const keyCommittedRef = useRef(false);
+  const rulerRef = useRef<HTMLDivElement>(null);
+  const [halfWidth, setHalfWidth] = useState(200);
+  const [overscroll, setOverscroll] = useState(0);
+  const [dragging, setDragging] = useState(false);
 
   const isBipolar = min < 0 && max > 0;
   const formatted = formatParamValue(value, step, unit, isBipolar);
   const span = Math.max(step, max - min);
-  const pct = Math.min(100, Math.max(0, ((value - min) / span) * 100));
   const defVal = defaultValue ?? (isBipolar ? 0 : min);
-  const defPct = Math.min(100, Math.max(0, ((defVal - min) / span) * 100));
-
-  // Positive offset moves ticks WITH the user's finger (right = right, left = left)
-  const offsetPx = ((pct - 50) / 50) * 68;
   const isDirty = defaultValue !== undefined && Math.abs(value - defaultValue) > step * 0.5;
 
-  // Adaptive sweep width: wide ranges with fine steps (e.g. Horizon -45..+45 step 0.5) get smoother control
-  const stepCount = span / Math.max(1e-6, step);
-  const sweepPx = dragWidthPx ?? (stepCount > 140 ? 280 : 210);
+  const lengthPx = dragWidthPx ?? defaultRulerLength(span, step);
+  const scale = useMemo(() => computeRulerScale(min, max, lengthPx), [min, max, lengthPx]);
+  const { pxPerUnit } = scale;
+  const ticks = useMemo(
+    () => visibleTicks(value, min, max, scale, halfWidth + 24),
+    [value, min, max, scale, halfWidth]
+  );
+  const offset = rulerOffsetPx(value, min, pxPerUnit) + overscroll;
+  const changedLo = Math.min(defVal, value);
+  const changedHi = Math.max(defVal, value);
+  const maxX = (max - min) * pxPerUnit;
+  const defX = (defVal - min) * pxPerUnit;
 
-  const snapAndClamp = (raw: number) => {
-    const snapped = Math.round((raw - min) / step) * step + min;
-    const clamped = Math.min(max, Math.max(min, snapped));
-    const decimals = step >= 1 ? 0 : step >= 0.1 ? 1 : step >= 0.01 ? 2 : 3;
-    return Number(clamped.toFixed(decimals));
+  useLayoutEffect(() => {
+    const el = rulerRef.current;
+    if (!el) return;
+    const measure = () => setHalfWidth(Math.max(80, el.clientWidth / 2));
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const commitOnce = () => {
+    const drag = dragRef.current;
+    if (drag && !drag.committed) {
+      drag.committed = true;
+      onStartDrag?.();
+    }
   };
 
   const handlePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
@@ -209,6 +247,7 @@ export function TickDial({
       moved: false,
       hitDetent: Math.abs(value - defVal) <= step * 0.5,
     };
+    setDragging(true);
   };
 
   const handlePointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
@@ -216,38 +255,43 @@ export function TickDial({
     if (!drag) return;
     const dx = e.clientX - drag.startX;
     if (Math.abs(dx) > 4) drag.moved = true;
+    if (!drag.moved) return;
 
-    let raw = drag.startVal + (dx / sweepPx) * span;
-    const detentBand = span * 0.022;
+    let raw = rawValueFromDrag(drag.startVal, dx, pxPerUnit);
+    const detentBand = DETENT_BAND_PX / pxPerUnit;
     const nearDetent = defaultValue !== undefined && Math.abs(raw - defVal) < detentBand;
     if (nearDetent) {
       raw = defVal;
       if (!drag.hitDetent) {
         drag.hitDetent = true;
         if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-          navigator.vibrate(6);
+          navigator.vibrate(8);
         }
       }
     } else {
       drag.hitDetent = false;
     }
 
-    const next = snapAndClamp(raw);
+    setOverscroll(overscrollPx(raw, min, max, pxPerUnit));
+    const next = snapAndClamp(raw, min, max, step);
     if (next !== value) {
-      if (!drag.committed) {
-        drag.committed = true;
-        onStartDrag?.();
-      }
+      commitOnce();
       onChange(next);
     }
   };
 
+  const endDrag = () => {
+    dragRef.current = null;
+    setDragging(false);
+    setOverscroll(0);
+  };
+
   const handlePointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
     const drag = dragRef.current;
-    dragRef.current = null;
+    endDrag();
     if (drag && !drag.moved && defaultValue !== undefined) {
       const now = performance.now();
-      if (now - lastTapRef.current.time < 280 && Math.abs(e.clientX - lastTapRef.current.x) < 18) {
+      if (now - lastTapRef.current.time < 300 && Math.abs(e.clientX - lastTapRef.current.x) < 24) {
         lastTapRef.current = { time: 0, x: 0 };
         if (Math.abs(value - defaultValue) > step * 0.25) {
           onStartDrag?.();
@@ -259,15 +303,10 @@ export function TickDial({
     }
   };
 
-  const endDrag = () => {
-    dragRef.current = null;
-  };
-
   const handleWheel = (e: ReactWheelEvent<HTMLDivElement>) => {
-    e.preventDefault();
     const mult = e.shiftKey ? 5 : 1;
-    const dir = e.deltaY < 0 || e.deltaX > 0 ? 1 : -1;
-    const next = snapAndClamp(value + dir * step * mult);
+    const dir = e.deltaY < 0 || e.deltaX < 0 ? 1 : -1;
+    const next = snapAndClamp(value + dir * step * mult, min, max, step);
     if (next !== value) {
       onStartDrag?.();
       onChange(next);
@@ -276,19 +315,16 @@ export function TickDial({
 
   return (
     <div className="flex h-[100px] w-full flex-col justify-between px-4 py-1 select-none">
-      {/* Header Row — Fixed 44px height so Reset never shifts layout and hits 44x44px touch target! */}
+      {/* Header: name · value · reset (reset slot always reserved, so nothing shifts) */}
       <div className="flex h-11 items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2">
-          {code && (
-            <span className="font-mono-num shrink-0 rounded-full border border-[var(--border-subtle)] bg-[var(--pill-bg)] px-2 py-0.5 text-[11px] font-bold text-[var(--ink-2)]">
-              {code}
-            </span>
-          )}
-          <span className="truncate text-sm font-semibold text-[var(--ink-1)]">{label}</span>
-        </div>
+        <span className="truncate text-sm font-semibold text-[var(--ink-1)]">{label}</span>
 
-        <div className="flex shrink-0 items-center gap-2">
-          <span className="font-mono-num text-lg font-bold tracking-tight text-[var(--accent)]">
+        <div className="flex shrink-0 items-center gap-1">
+          <span
+            className={`font-mono-num text-lg font-bold tracking-tight ${
+              isDirty ? 'text-[var(--accent)]' : 'text-[var(--ink-1)]'
+            }`}
+          >
             {formatted}
           </span>
           <button
@@ -299,21 +335,20 @@ export function TickDial({
               onStartDrag?.();
               onChange(defaultValue);
             }}
-            aria-label={`Resetar ${label}`}
-            title={`Resetar ${label}`}
-            className={`kino-pill flex h-11 w-11 items-center justify-center text-[var(--ink-1)] transition lg:h-9 lg:w-9 ${
-              isDirty && defaultValue !== undefined
-                ? 'opacity-100'
-                : 'pointer-events-none opacity-0'
+            aria-label={`Zerar ${label}`}
+            title={`Zerar ${label}`}
+            className={`flex h-11 w-11 items-center justify-center rounded-full text-[var(--ink-2)] transition hover:text-[var(--ink-1)] lg:h-9 lg:w-9 ${
+              isDirty && defaultValue !== undefined ? 'opacity-100' : 'pointer-events-none opacity-0'
             }`}
           >
-            <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+            <RotateCcw className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
           </button>
         </div>
       </div>
 
-      {/* Luminous Optical Focus Ribbon — 44px touch height with safe side margins */}
+      {/* Ruler */}
       <div
+        ref={rulerRef}
         role="slider"
         tabIndex={0}
         aria-label={label}
@@ -336,8 +371,8 @@ export function TickDial({
         onKeyDown={(e) => {
           const big = step * 5;
           let target: number | null = null;
-          if (e.key === 'ArrowRight' || e.key === 'ArrowUp') target = value + step;
-          else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') target = value - step;
+          if (e.key === 'ArrowRight' || e.key === 'ArrowUp') target = value + (e.shiftKey ? big : step);
+          else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') target = value - (e.shiftKey ? big : step);
           else if (e.key === 'PageUp') target = value + big;
           else if (e.key === 'PageDown') target = value - big;
           else if (e.key === 'Home') target = min;
@@ -348,49 +383,65 @@ export function TickDial({
               keyCommittedRef.current = true;
               onStartDrag?.();
             }
-            onChange(snapAndClamp(target));
+            onChange(snapAndClamp(target, min, max, step));
           }
         }}
-        className="relative flex h-11 cursor-ew-resize touch-none items-center overflow-hidden rounded-full border border-[var(--border-subtle)] bg-[var(--pill-bg)] px-4"
+        className="relative h-11 cursor-ew-resize touch-none overflow-hidden rounded-xl bg-[var(--pill-bg)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
       >
-        {/* Default Value Detent Dot */}
-        {defaultValue !== undefined && (
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute top-1 h-1.5 w-1.5 -translate-x-1/2 rounded-full bg-white/75"
-            style={{ left: `${defPct}%` }}
-          />
-        )}
-
-        {/* Luminous Ticks Moving 1:1 With Finger */}
+        {/* Sliding ruler (faded at both edges) */}
         <div
           aria-hidden="true"
-          className="pointer-events-none flex w-full items-center justify-between will-change-transform"
-          style={{ transform: `translate3d(${offsetPx.toFixed(1)}px, 0, 0)` }}
+          className="pointer-events-none absolute inset-0"
+          style={{
+            maskImage: 'linear-gradient(to right, transparent, #000 22%, #000 78%, transparent)',
+            WebkitMaskImage: 'linear-gradient(to right, transparent, #000 22%, #000 78%, transparent)',
+          }}
         >
-          {DIAL_TICK_INDICES.map((i) => {
-            const dist = Math.abs(i - 12);
-            const h = Math.max(5, 20 - dist * 1.15);
-            const op = Math.max(0.16, 0.9 - dist * 0.055);
-            return (
+          <div
+            className="absolute inset-y-0 left-1/2 will-change-transform"
+            style={{
+              transform: `translate3d(${offset.toFixed(2)}px, 0, 0)`,
+              transition: dragging ? 'none' : 'transform 160ms ease-out',
+            }}
+          >
+            {ticks.map((t) => {
+              const changed = t.value >= changedLo - 1e-9 && t.value <= changedHi + 1e-9 && isDirty;
+              return (
+                <span
+                  key={t.key}
+                  className="absolute top-1/2 w-[1.5px] rounded-full"
+                  style={{
+                    left: `${t.x.toFixed(2)}px`,
+                    height: t.major ? '20px' : '10px',
+                    transform: 'translate(-50%, -50%)',
+                    backgroundColor: changed ? 'var(--accent)' : 'var(--ink-1)',
+                    opacity: changed ? 0.9 : t.major ? 0.6 : 0.3,
+                  }}
+                />
+              );
+            })}
+            {/* End caps mark the real limits of the range */}
+            {[0, maxX].map((x, i) => (
               <span
-                key={i}
-                className="w-[2px] rounded-full"
-                style={{
-                  height: `${h.toFixed(0)}px`,
-                  backgroundColor: dist < 2 ? 'var(--accent)' : 'var(--ink-1)',
-                  opacity: op,
-                }}
+                key={`cap-${i}`}
+                className="absolute top-1/2 w-[2px] rounded-full bg-[var(--ink-1)]"
+                style={{ left: `${x.toFixed(2)}px`, height: '26px', transform: 'translate(-50%, -50%)', opacity: 0.75 }}
               />
-            );
-          })}
+            ))}
+            {/* Default value marker sits on its own tick and moves with the ruler */}
+            {defaultValue !== undefined && (
+              <span
+                className="absolute top-1 h-1.5 w-1.5 rounded-full bg-[var(--ink-1)]"
+                style={{ left: `${defX.toFixed(2)}px`, transform: 'translateX(-50%)', opacity: 0.85 }}
+              />
+            )}
+          </div>
         </div>
 
-        {/* Center Optical Needle */}
+        {/* Fixed centre needle */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-y-1.5 left-1/2 w-[2.5px] -translate-x-1/2 rounded-full bg-[var(--accent)]"
-          style={{ boxShadow: '0 0 10px var(--accent)' }}
+          className="pointer-events-none absolute inset-y-1 left-1/2 w-[2.5px] -translate-x-1/2 rounded-full bg-[var(--accent)]"
         />
       </div>
     </div>

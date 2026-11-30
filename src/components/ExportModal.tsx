@@ -353,6 +353,7 @@ function ExportModalInner({ imageSource, luts, previewThumbUrl, onToast }: Expor
     <StudioDialog
       open={open}
       onClose={handleClose}
+      dismissible={!busy}
       title="Exportar em Alta Resolução"
       subtitle="Renderização dedicada na GPU — 100% local, sem upload."
       footer={footerNode}
@@ -484,41 +485,57 @@ function ExportModalInner({ imageSource, luts, previewThumbUrl, onToast }: Expor
 
           {options.borderEnabled && (
             <div className="space-y-3.5 pt-1">
-              {/* REAL LIVE PHOTO PREVIEW INSIDE PASSE-PARTOUT (no more static bg-zinc-800!) */}
-              <div className="flex items-center justify-center rounded-2xl bg-[var(--surface-0)] p-5">
-                <div
-                  className="flex w-44 flex-col items-center shadow-2xl transition-colors"
-                  style={{
-                    backgroundColor: options.borderColor,
-                    padding: `${Math.round(8 + options.borderPadding * 110)}px`,
-                    paddingBottom: options.borderCaption
-                      ? `${Math.round(6 + options.borderPadding * 65)}px`
-                      : undefined,
-                  }}
-                >
-                  <div className="aspect-[4/5] w-full overflow-hidden bg-[var(--surface-2)]">
-                    {previewThumbUrl ? (
-                      <img
-                        src={previewThumbUrl}
-                        alt="Prévia da foto na moldura de galeria"
-                        className="h-full w-full object-cover"
-                      />
-                    ) : (
-                      <div className="flex h-full w-full items-center justify-center text-xs text-[var(--ink-3)]">
-                        Prévia
-                      </div>
-                    )}
-                  </div>
-                  {options.borderCaption && (
+              {/* Frame preview: same geometry as composeFinalCanvas (ExportPipeline) + the EDITED photo */}
+              {(() => {
+                const fw = Math.max(1, dims.finalWidth);
+                const fh = Math.max(1, dims.finalHeight);
+                const pad = Math.round(Math.max(dims.width, dims.height) * options.borderPadding);
+                const extraBottom = options.borderCaption ? Math.round(pad * 0.75) : 0;
+                const photoW = (dims.width / fw) * 100;
+                const photoH = (dims.height / fh) * 100;
+                const left = ((fw - dims.width) / 2 / fw) * 100;
+                const top = ((fh - dims.height - extraBottom) / 2 / fh) * 100;
+                const captionTop = top + photoH;
+                const aspect = fw / fh;
+                const boxW = aspect >= 0.8 ? 176 : Math.round(220 * aspect);
+                return (
+                  <div className="flex items-center justify-center rounded-2xl bg-[var(--surface-0)] p-5">
                     <div
-                      className="font-mono-num mt-2 w-full truncate text-center text-[10px] font-bold tracking-wider uppercase"
-                      style={{ color: paperInk }}
+                      className="relative shadow-2xl transition-colors"
+                      style={{ width: `${boxW}px`, aspectRatio: `${fw} / ${fh}`, backgroundColor: options.borderColor }}
                     >
-                      {captionPreview}
+                      <div
+                        className="absolute overflow-hidden bg-[var(--surface-2)]"
+                        style={{ left: `${left}%`, top: `${top}%`, width: `${photoW}%`, height: `${photoH}%` }}
+                      >
+                        {previewThumbUrl ? (
+                          <img
+                            src={previewThumbUrl}
+                            alt="Prévia da foto editada na moldura"
+                            className="h-full w-full object-fill"
+                          />
+                        ) : previewThumbUrl === '' ? (
+                          <div className="flex h-full w-full items-center justify-center px-1 text-center text-[10px] text-[var(--ink-3)]">
+                            Prévia indisponível
+                          </div>
+                        ) : (
+                          <div className="flex h-full w-full items-center justify-center">
+                            <Loader2 className="h-4 w-4 animate-spin text-[var(--ink-3)]" aria-hidden="true" />
+                          </div>
+                        )}
+                      </div>
+                      {options.borderCaption && (
+                        <div
+                          className="font-mono-num absolute inset-x-0 flex items-center justify-center truncate px-2 text-center text-[8px] tracking-wider"
+                          style={{ top: `${captionTop}%`, bottom: 0, color: paperInk }}
+                        >
+                          {captionPreview}
+                        </div>
+                      )}
                     </div>
-                  )}
-                </div>
-              </div>
+                  </div>
+                );
+              })()}
 
               {/* Paper Swatches */}
               <div className="grid grid-cols-3 gap-2">

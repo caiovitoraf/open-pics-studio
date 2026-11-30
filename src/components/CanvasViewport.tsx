@@ -27,7 +27,8 @@ interface CanvasViewportProps {
   histogram: HistogramData | null;
   supportsFloatFbo: boolean;
   onFileDrop: (file: File) => void;
-  onRetrySample?: () => void;
+  /** Remounts the WebGL engine with a fresh canvas/context, keeping the current photo and edit. */
+  onRetryEngine?: () => void;
 }
 
 function isDroppedImageFile(file: File): boolean {
@@ -44,7 +45,7 @@ export const CanvasViewport = memo(function CanvasViewport({
   histogram,
   supportsFloatFbo,
   onFileDrop,
-  onRetrySample,
+  onRetryEngine,
 }: CanvasViewportProps) {
   const {
     layers,
@@ -590,10 +591,14 @@ export const CanvasViewport = memo(function CanvasViewport({
             />
             <p className="mt-3 text-sm font-bold text-[var(--ink-1)]">Motor WebGL2 indisponível</p>
             <p className="mt-1 text-xs text-[var(--ink-2)]">{engineError}</p>
-            {onRetrySample && (
+            <p className="mt-2 text-xs text-[var(--ink-3)]">
+              Sua foto e suas edições continuam aqui. Se o erro voltar, feche outras abas pesadas ou ative a
+              aceleração de hardware nas configurações do navegador.
+            </p>
+            {onRetryEngine && (
               <button
                 type="button"
-                onClick={onRetrySample}
+                onClick={onRetryEngine}
                 className="mt-4 min-h-[44px] rounded-full bg-[var(--accent)] px-5 text-xs font-bold text-[var(--accent-ink)]"
               >
                 Tentar novamente
@@ -671,45 +676,72 @@ export const CanvasViewport = memo(function CanvasViewport({
                 {/* Spatial Mask Visual Guide (Circle / Linear line) + Draggable Crosshair */}
                 {showMaskHandle && selectedLayer && (
                   <>
-                    <svg
-                      aria-hidden="true"
-                      viewBox="0 0 100 100"
-                      preserveAspectRatio="none"
-                      className="pointer-events-none absolute inset-0 z-10 h-full w-full overflow-hidden rounded-2xl"
-                    >
-                      {selectedLayer.mask.mode === 'radial' ? (
-                        <circle
-                          cx={selectedLayer.mask.centerX * 100}
-                          cy={(1 - selectedLayer.mask.centerY) * 100}
-                          r={Math.max(4, selectedLayer.mask.radius * 70)}
-                          fill="none"
-                          stroke="var(--accent)"
-                          strokeWidth="0.6"
-                          strokeDasharray="2.5 2"
-                          opacity="0.85"
-                        />
-                      ) : (
-                        (() => {
-                          const cx = selectedLayer.mask.centerX * 100;
-                          const cy = (1 - selectedLayer.mask.centerY) * 100;
-                          const rad = ((selectedLayer.mask.angle + 90) * Math.PI) / 180;
-                          const dx = Math.cos(rad) * 140;
-                          const dy = -Math.sin(rad) * 140;
-                          return (
-                            <line
-                              x1={cx - dx}
-                              y1={cy - dy}
-                              x2={cx + dx}
-                              y2={cy + dy}
-                              stroke="var(--accent)"
-                              strokeWidth="0.65"
-                              strokeDasharray="2.5 2"
-                              opacity="0.85"
-                            />
-                          );
-                        })()
-                      )}
-                    </svg>
+                    {/*
+                      Mask guide drawn in the SAME geometry as the shader (shaders/common.ts):
+                      distances are aspect-corrected and measured in units of the output height,
+                      so the viewBox is (aspect*100) x 100 and radius/feather map 1:1.
+                    */}
+                    {(() => {
+                      const m = selectedLayer.mask;
+                      const A = outDims ? outDims.outWidth / Math.max(1, outDims.outHeight) : 1;
+                      const vbW = A * 100;
+                      const cx = m.centerX * vbW;
+                      const cy = (1 - m.centerY) * 100;
+                      const halfF = Math.max(0.005, m.feather) * 50;
+                      const stroke = {
+                        fill: 'none',
+                        stroke: 'var(--accent)',
+                        vectorEffect: 'non-scaling-stroke' as const,
+                      };
+                      let shapes: React.ReactNode;
+                      if (m.mode === 'radial') {
+                        const r = m.radius * 100;
+                        shapes = (
+                          <>
+                            <circle cx={cx} cy={cy} r={r} {...stroke} strokeWidth={1.5} opacity={0.95} />
+                            <circle cx={cx} cy={cy} r={Math.max(0, r - halfF)} {...stroke} strokeWidth={1} strokeDasharray="4 4" opacity={0.5} />
+                            <circle cx={cx} cy={cy} r={r + halfF} {...stroke} strokeWidth={1} strokeDasharray="4 4" opacity={0.5} />
+                          </>
+                        );
+                      } else {
+                        // Shader: proj = dot(d, (cos a, sin a)) with y up. In SVG (y down) the normal is (cos a, -sin a)
+                        // and the edge runs perpendicular to it.
+                        const a = (m.angle * Math.PI) / 180;
+                        const nx = Math.cos(a);
+                        const ny = -Math.sin(a);
+                        const tx = -ny * 400;
+                        const ty = nx * 400;
+                        const line = (off: number, width: number, opacity: number, dash?: string) => (
+                          <line
+                            x1={cx + nx * off - tx}
+                            y1={cy + ny * off - ty}
+                            x2={cx + nx * off + tx}
+                            y2={cy + ny * off + ty}
+                            {...stroke}
+                            strokeWidth={width}
+                            strokeDasharray={dash}
+                            opacity={opacity}
+                          />
+                        );
+                        shapes = (
+                          <>
+                            {line(0, 1.5, 0.95)}
+                            {line(-halfF, 1, 0.5, '4 4')}
+                            {line(halfF, 1, 0.5, '4 4')}
+                          </>
+                        );
+                      }
+                      return (
+                        <svg
+                          aria-hidden="true"
+                          viewBox={`0 0 ${vbW} 100`}
+                          preserveAspectRatio="none"
+                          className="pointer-events-none absolute inset-0 z-10 h-full w-full overflow-hidden rounded-2xl"
+                        >
+                          {shapes}
+                        </svg>
+                      );
+                    })()}
 
                     <div
                       role="slider"

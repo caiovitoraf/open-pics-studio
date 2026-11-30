@@ -5,6 +5,7 @@ import { FILM_FAMILIES, FILM_STOCKS, filterFilmStocks } from '../effects/filmSto
 import { EFFECTS, getEffectById, getLayerDisplayName } from '../effects/registry';
 import type { ThumbnailMap } from '../engine/ThumbnailGenerator';
 import { MAX_LAYERS, useEditorStore } from '../store/useEditorStore';
+import { switchToSingleModeSafely } from '../store/modeGuards';
 import type { EffectCategory, EffectId, FilmStockId } from '../types/editor';
 import { FilmCatalogModal } from './ui/FilmCatalogModal';
 
@@ -163,7 +164,7 @@ export const EffectDock = memo(function EffectDock({ thumbnails, onToast }: Effe
               <button
                 type="button"
                 aria-pressed={studioMode === 'single'}
-                onClick={() => setStudioMode('single')}
+                onClick={() => switchToSingleModeSafely()}
                 className={`h-7 rounded-full px-3 text-xs font-semibold transition ${
                   studioMode === 'single'
                     ? 'bg-white/[0.15] text-[var(--ink-1)]'

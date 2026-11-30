@@ -66,6 +66,7 @@ import type {
   PostSettings,
 } from '../types/editor';
 import { ColorRow, formatParamValue, SelectRow, TickDial, ToggleRow } from './SliderControl';
+import { switchToSingleModeSafely } from '../store/modeGuards';
 import { FilmCatalogModal } from './ui/FilmCatalogModal';
 
 interface MobileGridDeckProps {
@@ -1079,7 +1080,11 @@ export const MobileGridDeck = memo(function MobileGridDeck({
               type="button"
               onClick={() => {
                 const next = studioMode === 'layers' ? 'single' : 'layers';
-                setStudioMode(next);
+                if (next === 'single') {
+                  if (!switchToSingleModeSafely()) return;
+                } else {
+                  setStudioMode(next);
+                }
                 onToast(
                   next === 'layers'
                     ? 'Modo Pilha: toque nos efeitos para testar e confirme no botão +.'
@@ -1791,7 +1796,7 @@ export const MobileGridDeck = memo(function MobileGridDeck({
           step={CROP_BOUNDS.rotation.step}
           unit="°"
           defaultValue={0}
-          dragWidthPx={320}
+          dragWidthPx={720}
           onStartDrag={commitSnapshot}
           onChange={(v) => updateCrop({ rotation: v })}
         />

@@ -16,6 +16,14 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { AppErrorBoundary, readAndClearRecoveryRecipeToken } from './components/AppErrorBoundary';
 import { CanvasViewport } from './components/CanvasViewport';
 import { StudioEngineController } from './components/StudioEngineController';
+import {
+  consumeReloadReason,
+  flushSessionNow,
+  loadSession,
+  saveSessionImageFile,
+  saveSessionSample,
+  startRecipeAutosave,
+} from './store/sessionPersistence';
 import { BrandMark } from './components/ui/BrandMark';
 import {
   disposeImageSource,
@@ -98,6 +106,7 @@ export function App() {
   const { isDesktop, isCompactLandscape } = useViewportLayout();
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const captureApiRef = useRef<((cb: (dataUrl: string | null) => void) => void) | null>(null);
   const sampleLoadSeqRef = useRef(0);
   const thumbGenRef = useRef<ThumbnailGenerator | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -107,6 +116,12 @@ export function App() {
   const [imageSource, setImageSource] = useState<LoadedImageSource | null>(null);
   const [isLoadingImage, setIsLoadingImage] = useState(true);
   const [engineError, setEngineError] = useState<string | null>(null);
+  // Bumping this remounts the WebGL engine (fresh canvas + context) without touching the photo or edit.
+  const [engineKey, setEngineKey] = useState(0);
+  const handleRetryEngine = useCallback(() => {
+    setEngineError(null);
+    setEngineKey((k) => k + 1);
+  }, []);
   const [sampleIndex, setSampleIndex] = useState(0);
   const [thumbnails, setThumbnails] = useState<ThumbnailMap>({});
   const [luts, setLuts] = useState<StoredLutRecord[]>([]);
@@ -226,8 +241,10 @@ export function App() {
     setEngineError(null);
     loadSampleImage(SAMPLES[0].id)
       .then((src) => {
-        if (seq === sampleLoadSeqRef.current) installImageSource(src);
-        else disposeImageSource(src);
+        if (seq === sampleLoadSeqRef.current) {
+          installImageSource(src);
+          void saveSessionSample(SAMPLES[0].id);
+        } else disposeImageSource(src);
       })
       .catch(() => {
         if (seq === sampleLoadSeqRef.current) {
@@ -237,9 +254,71 @@ export function App() {
       });
   }, [installImageSource, showToast]);
 
+  // Startup: restore the previous session (photo + edit) if there is one, else load the sample.
+  const [sessionReady, setSessionReady] = useState(false);
   useEffect(() => {
-    loadInitialSample();
-  }, [loadInitialSample]);
+    let cancelled = false;
+    const recipeAtBoot = useEditorStore.getState().recipe;
+    const seq = ++sampleLoadSeqRef.current;
+    setIsLoadingImage(true);
+
+    (async () => {
+      const { image, recipe } = await loadSession();
+      if (cancelled) return;
+      const reloadReason = consumeReloadReason();
+      let restoredImage = false;
+      try {
+        if (image?.kind === 'file') {
+          const src = await loadImageFile(image.blob, image.name);
+          if (cancelled || seq !== sampleLoadSeqRef.current) {
+            disposeImageSource(src);
+          } else {
+            installImageSource(src);
+            restoredImage = true;
+          }
+        } else if (image?.kind === 'sample') {
+          const idx = Math.max(0, SAMPLES.findIndex((s) => s.id === image.id));
+          const src = await loadSampleImage(SAMPLES[idx].id);
+          if (cancelled || seq !== sampleLoadSeqRef.current) {
+            disposeImageSource(src);
+          } else {
+            installImageSource(src);
+            setSampleIndex(idx);
+            restoredImage = true;
+          }
+        }
+      } catch {
+        restoredImage = false;
+      }
+      if (cancelled) return;
+      if (!restoredImage && seq === sampleLoadSeqRef.current) loadInitialSample();
+
+      // Don't override a recipe that arrived explicitly (shared link, crash recovery) or edits already made.
+      const untouched = useEditorStore.getState().recipe === recipeAtBoot;
+      if (recipe && untouched) {
+        useEditorStore.getState().hydrateRecipe(recipe);
+        if (restoredImage) {
+          showToast(
+            reloadReason === 'update'
+              ? 'App atualizado. Sua edição foi restaurada.'
+              : 'Edição anterior restaurada.'
+          );
+        }
+      }
+      setSessionReady(true);
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [installImageSource, loadInitialSample, showToast]);
+
+  // Autosave only after the restore attempt, so the default recipe never overwrites the saved one.
+  useEffect(() => {
+    if (!sessionReady) return;
+    void flushSessionNow();
+    return startRecipeAutosave();
+  }, [sessionReady]);
 
   const handleCycleSample = useCallback(async () => {
     const nextIdx = (sampleIndex + 1) % SAMPLES.length;
@@ -253,6 +332,7 @@ export function App() {
         return;
       }
       installImageSource(src);
+      void saveSessionSample(SAMPLES[nextIdx].id);
       showToast(`Exemplo: ${SAMPLES[nextIdx].name}`);
     } catch {
       if (seq === sampleLoadSeqRef.current) {
@@ -273,6 +353,7 @@ export function App() {
           return;
         }
         installImageSource(src);
+        void saveSessionImageFile(file, file.name);
         showToast(`Carregada: ${file.name} (${src.meta.width}×${src.meta.height}px)`);
       } catch (err) {
         if (seq === sampleLoadSeqRef.current) setIsLoadingImage(false);
@@ -323,24 +404,25 @@ export function App() {
   );
 
   const handleOpenExport = useCallback(() => {
-    // Capture a quick preview thumbnail from the proxy/canvas for the live Gallery Frame Passe-Partout
-    const src = currentImageRef.current;
-    if (src) {
-      const c = document.createElement('canvas');
-      const ratio = src.proxyBitmap.width / Math.max(1, src.proxyBitmap.height);
-      c.width = 240;
-      c.height = Math.max(120, Math.round(240 / ratio));
-      const ctx = c.getContext('2d');
-      if (ctx) {
-        ctx.drawImage(src.proxyBitmap, 0, 0, c.width, c.height);
-        setExportPreviewUrl(c.toDataURL('image/jpeg', 0.82));
-      }
-      c.width = 0;
-      c.height = 0;
-    } else {
-      setExportPreviewUrl(null);
-    }
+    // Open first: this commits any staged preview layer, so the capture below and the export
+    // both use exactly what is on screen. The frame preview is a capture of the EDITED render.
+    setExportPreviewUrl(null);
     setExportModalOpen(true);
+    const capture = captureApiRef.current;
+    if (!capture || !currentImageRef.current) return;
+    let settled = false;
+    // '' = capture unavailable (the modal shows a note instead of a spinner)
+    const fallback = window.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      setExportPreviewUrl('');
+    }, 4000);
+    capture((url) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(fallback);
+      setExportPreviewUrl(url ?? '');
+    });
   }, [setExportModalOpen]);
 
   // Global keyboard shortcuts (Ctrl/Cmd+Z, Shift+Z, Paste image)
@@ -394,6 +476,7 @@ export function App() {
     <div className="flex h-[100dvh] w-full flex-col overflow-hidden bg-[var(--surface-0)] text-[var(--ink-1)]">
       {/* Headless 60fps WebGL2 + Worker + Chameleon Atmosphere Controller */}
       <StudioEngineController
+        key={engineKey}
         canvasRef={canvasRef}
         imageSource={imageSource}
         luts={luts}
@@ -401,6 +484,7 @@ export function App() {
         onWorkerBusyChange={setIsWorkerBusy}
         onHistogramChange={setHistogram}
         onEngineError={setEngineError}
+        captureApiRef={captureApiRef}
       />
 
       <input
@@ -732,7 +816,7 @@ export function App() {
             histogram={histogram}
             supportsFloatFbo={supportsFloatFbo}
             onFileDrop={handleFileLoad}
-            onRetrySample={loadInitialSample}
+            onRetryEngine={handleRetryEngine}
           />
           <AppErrorBoundary compact>
             <Suspense fallback={null}>
