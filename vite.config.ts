@@ -8,7 +8,7 @@ export default defineConfig({
     react(),
     tailwindcss(),
     VitePWA({
-      registerType: 'prompt',
+      registerType: 'autoUpdate',
       includeManifestIcons: false,
       manifest: {
         name: 'OpenPics Studio',
@@ -48,6 +48,9 @@ export default defineConfig({
         ],
       },
       workbox: {
+        clientsClaim: true,
+        skipWaiting: true,
+        cleanupOutdatedCaches: true,
         globPatterns: ['**/*.{js,css,html,svg,png,jpg,webp,woff2}'],
         globIgnores: ['**/jszip*', '**/qrcode*', '**/browser-*.js'],
       },
