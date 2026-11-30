@@ -2,7 +2,11 @@ import { useEffect, useRef, type MutableRefObject, type RefObject } from 'react'
 import { toErrorDiffusionParams, toPixelSortParams } from '../engine/cpuParams';
 import { clampProportional, computeCropGeometry } from '../engine/cropMath';
 import type { WorkerRequest, WorkerResponse } from '../engine/effectWorker';
-import type { LoadedImageSource } from '../engine/ImageLoader';
+import {
+  decodeSourceBitmapForExport,
+  type LoadedImageSource,
+} from '../engine/ImageLoader';
+import { getSafeCanvasMaxArea, isIOSDevice } from '../engine/iosDiagnostics';
 import type { StoredLutRecord } from '../engine/lutStorage';
 import {
   layerNeedsCpuWorker,
@@ -30,6 +34,11 @@ interface StudioEngineControllerProps {
    * without split/compare/solo). Used by the export frame preview.
    */
   captureApiRef?: MutableRefObject<((cb: (dataUrl: string | null) => void) => void) | null>;
+  /**
+   * Filled by the controller: samples a 5×5 average `[r, g, b]` in `0..1` from the uploaded
+   * source image at normalized output UV (`uvX` 0..1 left-to-right, `uvY` 0..1 bottom-to-top).
+   */
+  sampleRgbApiRef?: MutableRefObject<((uvX: number, uvY: number) => [number, number, number] | null) | null>;
 }
 
 /** Longest edge, in px, of captured preview frames. */
@@ -49,6 +58,7 @@ export function StudioEngineController({
   onHistogramChange,
   onEngineError,
   captureApiRef,
+  sampleRgbApiRef,
 }: StudioEngineControllerProps) {
   const captureRequestRef = useRef<((dataUrl: string | null) => void) | null>(null);
   const rendererRef = useRef<WebGLRenderer | null>(null);
@@ -66,7 +76,12 @@ export function StudioEngineController({
   const rafRef = useRef<number | null>(null);
   const cpuTimerRef = useRef<number | null>(null);
 
+  const hiResTimerRef = useRef<number | null>(null);
+  const hiResDecodeTokenRef = useRef(0);
+  const hiResBitmapRef = useRef<{ imgId: string; bitmap: ImageBitmap } | null>(null);
+
   const scheduleRenderRef = useRef<() => void>(() => {});
+  const syncHighZoomRef = useRef<(zoom: number) => void>(() => {});
 
   // Keep refs updated
   imageSourceRef.current = imageSource;
@@ -95,7 +110,12 @@ export function StudioEngineController({
     renderer.setOnContextRestored(() => {
       onSupportsFloatChange(renderer.supportsFloatFbo);
       if (imageSourceRef.current) {
-        renderer.uploadSourceImage(imageSourceRef.current.proxyBitmap);
+        const hi = hiResBitmapRef.current;
+        const activeBmp =
+          hi && hi.imgId === imageSourceRef.current.meta.id
+            ? hi.bitmap
+            : imageSourceRef.current.proxyBitmap;
+        renderer.uploadSourceImage(activeBmp);
       }
       renderer.syncLuts(lutsRef.current);
       onEngineError(null);
@@ -193,6 +213,124 @@ export function StudioEngineController({
       }
     };
 
+    const releaseHiResBitmap = (reuploadProxy: boolean) => {
+      if (hiResTimerRef.current !== null) {
+        window.clearTimeout(hiResTimerRef.current);
+        hiResTimerRef.current = null;
+      }
+      hiResDecodeTokenRef.current++;
+      if (hiResBitmapRef.current) {
+        try {
+          hiResBitmapRef.current.bitmap.close();
+        } catch {
+          // ignore
+        }
+        hiResBitmapRef.current = null;
+        if (
+          reuploadProxy &&
+          rendererRef.current &&
+          imageSourceRef.current &&
+          !rendererRef.current.isContextLost()
+        ) {
+          rendererRef.current.uploadSourceImage(imageSourceRef.current.proxyBitmap);
+          workerCacheRef.current.clear();
+          scheduleRenderRef.current();
+        }
+      }
+    };
+
+    const syncHighZoomProxy = (zoom: number) => {
+      const src = imageSourceRef.current;
+      const r = rendererRef.current;
+      if (!src || !r || r.isContextLost()) return;
+
+      if (zoom <= 1.4) {
+        releaseHiResBitmap(true);
+        return;
+      }
+      if (zoom <= 1.8) {
+        if (hiResTimerRef.current !== null) {
+          window.clearTimeout(hiResTimerRef.current);
+          hiResTimerRef.current = null;
+        }
+        return;
+      }
+
+      if (hiResBitmapRef.current?.imgId === src.meta.id) return;
+      const srcBlob = src.sourceBlob ?? (src as { file?: Blob | null }).file ?? null;
+      if (!srcBlob) return;
+
+      const proxyMax = Math.max(src.proxyBitmap.width, src.proxyBitmap.height);
+      const origMax = Math.max(src.meta.width, src.meta.height);
+      const ios = isIOSDevice();
+      const targetMaxEdge = ios
+        ? Math.min(2048, r.maxTextureSize)
+        : Math.min(3200, r.maxTextureSize);
+      if (origMax <= proxyMax || targetMaxEdge <= proxyMax) return;
+
+      if (hiResTimerRef.current !== null) {
+        window.clearTimeout(hiResTimerRef.current);
+      }
+      const reqImgId = src.meta.id;
+      const token = ++hiResDecodeTokenRef.current;
+      hiResTimerRef.current = window.setTimeout(async () => {
+        hiResTimerRef.current = null;
+        const curSrc = imageSourceRef.current;
+        const curRenderer = rendererRef.current;
+        if (
+          !curSrc ||
+          !curRenderer ||
+          curRenderer.isContextLost() ||
+          curSrc.meta.id !== reqImgId ||
+          token !== hiResDecodeTokenRef.current ||
+          useEditorStore.getState().stageZoom <= 1.4
+        ) {
+          return;
+        }
+        try {
+          const maxArea = ios ? getSafeCanvasMaxArea() : Number.POSITIVE_INFINITY;
+          const { bitmap, shouldClose } = await decodeSourceBitmapForExport(
+            { sourceBlob: srcBlob, meta: curSrc.meta },
+            targetMaxEdge,
+            maxArea
+          );
+          const stillValid =
+            rendererRef.current &&
+            !rendererRef.current.isContextLost() &&
+            imageSourceRef.current?.meta.id === reqImgId &&
+            token === hiResDecodeTokenRef.current &&
+            useEditorStore.getState().stageZoom > 1.4;
+          if (!stillValid) {
+            if (shouldClose) {
+              try {
+                bitmap.close();
+              } catch {
+                // ignore
+              }
+            }
+            return;
+          }
+          if (hiResBitmapRef.current) {
+            try {
+              hiResBitmapRef.current.bitmap.close();
+            } catch {
+              // ignore
+            }
+            hiResBitmapRef.current = null;
+          }
+          if (shouldClose) {
+            hiResBitmapRef.current = { imgId: reqImgId, bitmap };
+          }
+          rendererRef.current!.uploadSourceImage(bitmap);
+          workerCacheRef.current.clear();
+          scheduleRenderRef.current();
+        } catch {
+          // Keep standard 1600px proxy if on-demand high-zoom decode fails
+        }
+      }, 220);
+    };
+    syncHighZoomRef.current = syncHighZoomProxy;
+
     const runRender = () => {
       const r = rendererRef.current;
       const src = imageSourceRef.current;
@@ -206,7 +344,9 @@ export function StudioEngineController({
         splitCompareEnabled,
         splitComparePos,
         splitAxis,
+        editorTab,
       } = s;
+      const cropPreviewMode = editorTab === 'crop';
 
       if (rafRef.current !== null) {
         cancelAnimationFrame(rafRef.current);
@@ -233,11 +373,23 @@ export function StudioEngineController({
           if (currentRunId !== workerReqIdRef.current || !rendererRef.current) return;
           try {
             const r1 = rendererRef.current;
-            r1.render(recipe, { splitCompare: splitVal, splitAxis, soloLayerId });
+            r1.render(recipe, { splitCompare: splitVal, splitAxis, soloLayerId, cropPreviewMode });
             flushCapture(
-              () => r1.render(recipe, { splitCompare: -1, splitAxis, soloLayerId: null }),
-              () => r1.render(recipe, { splitCompare: splitVal, splitAxis, soloLayerId }),
-              splitVal >= 0 || Boolean(soloLayerId)
+              () =>
+                r1.render(recipe, {
+                  splitCompare: -1,
+                  splitAxis,
+                  soloLayerId: null,
+                  cropPreviewMode: false,
+                }),
+              () =>
+                r1.render(recipe, {
+                  splitCompare: splitVal,
+                  splitAxis,
+                  soloLayerId,
+                  cropPreviewMode,
+                }),
+              splitVal >= 0 || Boolean(soloLayerId) || cropPreviewMode
             );
             scheduleHistogram();
           } catch (err) {
@@ -256,6 +408,7 @@ export function StudioEngineController({
         const cacheKey = JSON.stringify({
           imgId: src.meta.id,
           crop: recipe.crop,
+          cropPreviewMode,
           pre: recipe.pre,
           upstream: activeLayers.slice(0, idx),
           effectId: layer.effectId,
@@ -282,12 +435,26 @@ export function StudioEngineController({
               splitAxis,
               soloLayerId,
               workerOutputs: resolvedOutputs,
+              cropPreviewMode,
             });
             flushCapture(
               () =>
-                r2.render(recipe, { splitCompare: -1, splitAxis, soloLayerId: null, workerOutputs: resolvedOutputs }),
-              () => r2.render(recipe, { splitCompare: splitVal, splitAxis, soloLayerId, workerOutputs: resolvedOutputs }),
-              splitVal >= 0 || Boolean(soloLayerId)
+                r2.render(recipe, {
+                  splitCompare: -1,
+                  splitAxis,
+                  soloLayerId: null,
+                  workerOutputs: resolvedOutputs,
+                  cropPreviewMode: false,
+                }),
+              () =>
+                r2.render(recipe, {
+                  splitCompare: splitVal,
+                  splitAxis,
+                  soloLayerId,
+                  workerOutputs: resolvedOutputs,
+                  cropPreviewMode,
+                }),
+              splitVal >= 0 || Boolean(soloLayerId) || cropPreviewMode
             );
             scheduleHistogram();
           } catch (err) {
@@ -310,8 +477,23 @@ export function StudioEngineController({
         const rend = rendererRef.current;
         if (!wk || !rend || workerBusyRef.current || currentRunId !== workerReqIdRef.current) return;
 
-        const geom = computeCropGeometry(src.proxyBitmap.width, src.proxyBitmap.height, recipe.crop);
-        const cpuDims = clampProportional(geom.outWidth, geom.outHeight, 1000);
+        const activeBmp =
+          hiResBitmapRef.current?.imgId === src.meta.id
+            ? hiResBitmapRef.current.bitmap
+            : src.proxyBitmap;
+        let cpuBaseW: number;
+        let cpuBaseH: number;
+        if (cropPreviewMode) {
+          const turns = ((recipe.crop.quarterTurns % 4) + 4) % 4;
+          const swapped = turns % 2 === 1;
+          cpuBaseW = swapped ? activeBmp.height : activeBmp.width;
+          cpuBaseH = swapped ? activeBmp.width : activeBmp.height;
+        } else {
+          const geom = computeCropGeometry(activeBmp.width, activeBmp.height, recipe.crop);
+          cpuBaseW = geom.outWidth;
+          cpuBaseH = geom.outHeight;
+        }
+        const cpuDims = clampProportional(cpuBaseW, cpuBaseH, 1000);
 
         for (const layer of cpuLayers) {
           if (currentRunId !== workerReqIdRef.current) return;
@@ -324,7 +506,8 @@ export function StudioEngineController({
             cpuDims.width,
             cpuDims.height,
             resolvedOutputs,
-            soloLayerId
+            soloLayerId,
+            cropPreviewMode
           );
           if (!upstream) continue;
 
@@ -332,6 +515,7 @@ export function StudioEngineController({
           const cacheKey = JSON.stringify({
             imgId: jobImageId,
             crop: recipe.crop,
+            cropPreviewMode,
             pre: recipe.pre,
             upstream: activeLayers.slice(0, idx),
             effectId: layer.effectId,
@@ -401,11 +585,26 @@ export function StudioEngineController({
             splitAxis,
             soloLayerId,
             workerOutputs: resolvedOutputs,
+            cropPreviewMode,
           });
           flushCapture(
-            () => r3.render(recipe, { splitCompare: -1, splitAxis, soloLayerId: null, workerOutputs: resolvedOutputs }),
-            () => r3.render(recipe, { splitCompare: splitVal, splitAxis, soloLayerId, workerOutputs: resolvedOutputs }),
-            splitVal >= 0 || Boolean(soloLayerId)
+            () =>
+              r3.render(recipe, {
+                splitCompare: -1,
+                splitAxis,
+                soloLayerId: null,
+                workerOutputs: resolvedOutputs,
+                cropPreviewMode: false,
+              }),
+            () =>
+              r3.render(recipe, {
+                splitCompare: splitVal,
+                splitAxis,
+                soloLayerId,
+                workerOutputs: resolvedOutputs,
+                cropPreviewMode,
+              }),
+            splitVal >= 0 || Boolean(soloLayerId) || cropPreviewMode
           );
           scheduleHistogram();
         } catch (err) {
@@ -423,16 +622,27 @@ export function StudioEngineController({
         runRender();
       };
     }
+    if (sampleRgbApiRef) {
+      sampleRgbApiRef.current = (uvX, uvY) => {
+        const r = rendererRef.current;
+        if (!r || r.isContextLost()) return null;
+        return r.sampleSourceRgbAt(uvX, uvY);
+      };
+    }
 
     // Upload current image/LUTs if already available on mount
     if (imageSourceRef.current) {
       renderer.uploadSourceImage(imageSourceRef.current.proxyBitmap);
       renderer.syncLuts(lutsRef.current);
       runRender();
+      syncHighZoomProxy(useEditorStore.getState().stageZoom);
     }
 
     // Subscribe to render-relevant store fields directly (ZERO React tree re-renders!)
     const unsubscribe = useEditorStore.subscribe((state, prev) => {
+      if (state.stageZoom !== prev.stageZoom) {
+        syncHighZoomProxy(state.stageZoom);
+      }
       if (
         state.recipe !== prev.recipe ||
         state.soloLayerId !== prev.soloLayerId ||
@@ -440,7 +650,8 @@ export function StudioEngineController({
         state.splitCompareEnabled !== prev.splitCompareEnabled ||
         state.splitComparePos !== prev.splitComparePos ||
         state.splitAxis !== prev.splitAxis ||
-        state.showHistogram !== prev.showHistogram
+        state.showHistogram !== prev.showHistogram ||
+        state.editorTab !== prev.editorTab
       ) {
         if (state.showHistogram !== prev.showHistogram && !state.showHistogram) {
           onHistogramChange(null);
@@ -454,7 +665,10 @@ export function StudioEngineController({
       if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
       if (cpuTimerRef.current !== null) window.clearTimeout(cpuTimerRef.current);
       if (histTrailingTimerRef.current !== null) window.clearTimeout(histTrailingTimerRef.current);
+      releaseHiResBitmap(false);
+      syncHighZoomRef.current = () => {};
       if (captureApiRef) captureApiRef.current = null;
+      if (sampleRgbApiRef) sampleRgbApiRef.current = null;
       captureRequestRef.current?.(null);
       captureRequestRef.current = null;
       worker.terminate();
@@ -463,14 +677,36 @@ export function StudioEngineController({
       renderer.dispose(false);
       rendererRef.current = null;
     };
-  }, [canvasRef, captureApiRef, onEngineError, onHistogramChange, onSupportsFloatChange, onWorkerBusyChange]);
+  }, [
+    canvasRef,
+    captureApiRef,
+    onEngineError,
+    onHistogramChange,
+    onSupportsFloatChange,
+    onWorkerBusyChange,
+    sampleRgbApiRef,
+  ]);
 
   // Upload new source image & clear CPU cache when photo changes
   useEffect(() => {
     workerCacheRef.current.clear();
+    if (hiResTimerRef.current !== null) {
+      window.clearTimeout(hiResTimerRef.current);
+      hiResTimerRef.current = null;
+    }
+    hiResDecodeTokenRef.current++;
+    if (hiResBitmapRef.current) {
+      try {
+        hiResBitmapRef.current.bitmap.close();
+      } catch {
+        // ignore
+      }
+      hiResBitmapRef.current = null;
+    }
     if (!imageSource || !rendererRef.current) return;
     rendererRef.current.uploadSourceImage(imageSource.proxyBitmap);
     scheduleRenderRef.current();
+    syncHighZoomRef.current(useEditorStore.getState().stageZoom);
   }, [imageSource]);
 
   // Sync LUTs when library changes

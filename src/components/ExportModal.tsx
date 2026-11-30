@@ -24,8 +24,8 @@ import {
 import type { LoadedImageSource } from '../engine/ImageLoader';
 import type { StoredLutRecord } from '../engine/lutStorage';
 import { useEditorStore } from '../store/useEditorStore';
-import type { ExportFormat, ExportOptions } from '../types/editor';
-import { Button, IconButton, SegmentedControl } from '../ui/primitives';
+import type { ExifMode, ExportFormat, ExportOptions } from '../types/editor';
+import { Button, ChoiceChips, IconButton, SegmentedControl } from '../ui/primitives';
 import { SliderRow, ToggleRow } from './SliderControl';
 import { StudioDialog } from './StudioDialog';
 
@@ -445,6 +445,34 @@ function ExportModalInner({ imageSource, luts, previewThumbUrl, onToast }: Expor
             />
           )}
         </section>
+
+        {/* Metadata (EXIF for JPEG) */}
+        {options.format === 'image/jpeg' && (
+          <section className="space-y-3 rounded-[var(--radius-card)] bg-[var(--surface-2)] p-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[13px] font-semibold text-[var(--ink-1)]">Metadados</span>
+              <span className="text-xs text-[var(--ink-3)]">
+                {(options.exifMode ?? 'strip-gps') === 'strip-gps'
+                  ? 'Mantém data e câmera, sem GPS'
+                  : options.exifMode === 'keep-all'
+                    ? 'Mantém todos os dados originais'
+                    : 'Remove todos os dados'}
+              </span>
+            </div>
+            <div className="-mx-3.5">
+              <ChoiceChips
+                label="Metadados"
+                value={options.exifMode ?? 'strip-gps'}
+                options={[
+                  { value: 'strip-gps', label: 'Sem GPS (padrão)' },
+                  { value: 'keep-all', label: 'Manter tudo' },
+                  { value: 'strip-all', label: 'Remover tudo' },
+                ]}
+                onChange={(v) => updateOptions({ exifMode: v as ExifMode })}
+              />
+            </div>
+          </section>
+        )}
 
         {/* Size */}
         <section className="space-y-3 rounded-[var(--radius-card)] bg-[var(--surface-2)] p-3.5">

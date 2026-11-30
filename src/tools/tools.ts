@@ -26,10 +26,12 @@ import {
   Lightbulb,
   Moon,
   Palette,
+  Pipette,
   Rainbow,
   RotateCcw,
   SlidersHorizontal,
   Sparkles,
+  Spline,
   Star,
   Sun,
   SunMedium,
@@ -38,19 +40,35 @@ import {
   Trash2,
   Tv,
 } from 'lucide-react';
-import { BLEND_MODE_LABELS, CROP_BOUNDS, FILM_BOUNDS, MASK_BOUNDS, POST_BOUNDS, PRE_SLIDER_SPECS } from '../effects/controlSchemas';
+import {
+  BLEND_MODE_LABELS,
+  CROP_BOUNDS,
+  FILM_BOUNDS,
+  HSL_BOUNDS,
+  HSL_CHANNEL_META,
+  MASK_BOUNDS,
+  POST_BOUNDS,
+  PRE_SLIDER_SPECS,
+  hasNonDefaultHsl,
+  hasNonDefaultToneCurve,
+} from '../effects/controlSchemas';
 import { getFilmStockById } from '../effects/filmStocks';
 import { createFilmLayerParams, DEFAULT_MASK, DEFAULT_PRE, getEffectById } from '../effects/registry';
 import type {
   BlendMode,
   EffectLayer,
   FilmLayerParams,
+  HslChannelAdjustment,
+  HslChannelId,
   MaskSettings,
   PostSettings,
   PreAdjustments,
+  ToneCurveChannel,
+  ToneCurvePoint,
+  ToneCurveSettings,
 } from '../types/editor';
 
-export type ToolKind = 'range' | 'toggle' | 'choice' | 'color' | 'action';
+export type ToolKind = 'range' | 'toggle' | 'choice' | 'color' | 'action' | 'curve';
 export type ToolValue = number | boolean | string;
 
 export interface ToolItem {
@@ -70,10 +88,14 @@ export interface ToolItem {
   // toggle
   checked?: boolean;
   // choice
-  options?: { value: string; label: string }[];
+  options?: { value: string; label: string; color?: string }[];
   selected?: string;
   // color
   color?: string;
+  // curve
+  toneCurve?: ToneCurveSettings;
+  onChangeCurve?: (channel: ToneCurveChannel, points: ToneCurvePoint[]) => void;
+  onResetCurve?: () => void;
   /** True when the value differs from its default (shown as a dot on the tool). */
   dirty: boolean;
   /** Destructive actions are styled in red. */
@@ -103,15 +125,84 @@ const PRE_META: Record<string, { label: string; icon: LucideIcon }> = {
   blur: { label: 'Desfoque', icon: Aperture },
 };
 
+export interface AdjustToolsContext {
+  eyedropperActive?: boolean;
+  setEyedropperActive?: (active: boolean) => void;
+  activeHslChannel?: HslChannelId;
+  setActiveHslChannel?: (ch: HslChannelId) => void;
+  setHslChannel?: (channel: HslChannelId, patch: Partial<HslChannelAdjustment>) => void;
+  resetHsl?: () => void;
+  setToneCurve?: (channel: ToneCurveChannel, points: ToneCurvePoint[]) => void;
+  resetToneCurve?: () => void;
+}
+
 export function buildAdjustTools(
   pre: PreAdjustments,
-  updatePre: (patch: Partial<PreAdjustments>) => void
+  updatePre: (patch: Partial<PreAdjustments>) => void,
+  ctx?: AdjustToolsContext
 ): ToolItem[] {
-  const tools: ToolItem[] = PRE_SLIDER_SPECS.map((spec) => {
+  const activeChannel: HslChannelId = ctx?.activeHslChannel ?? 'red';
+  const activeHsl = pre.hsl?.[activeChannel] ?? { hue: 0, saturation: 0, luminance: 0 };
+  const hslDirty = hasNonDefaultHsl(pre.hsl);
+
+  const hslChildren: ToolItem[] = [
+    {
+      id: 'adjust.hsl.hue',
+      label: 'Matiz',
+      icon: Palette,
+      kind: 'range',
+      value: activeHsl.hue,
+      min: HSL_BOUNDS.min,
+      max: HSL_BOUNDS.max,
+      step: HSL_BOUNDS.step,
+      defaultValue: 0,
+      dirty: Math.abs(activeHsl.hue) > 0.5,
+      apply: (v) => ctx?.setHslChannel?.(activeChannel, { hue: Number(v) }),
+    },
+    {
+      id: 'adjust.hsl.sat',
+      label: 'Saturação',
+      icon: Droplets,
+      kind: 'range',
+      value: activeHsl.saturation,
+      min: HSL_BOUNDS.min,
+      max: HSL_BOUNDS.max,
+      step: HSL_BOUNDS.step,
+      defaultValue: 0,
+      dirty: Math.abs(activeHsl.saturation) > 0.5,
+      apply: (v) => ctx?.setHslChannel?.(activeChannel, { saturation: Number(v) }),
+    },
+    {
+      id: 'adjust.hsl.lum',
+      label: 'Luminância',
+      icon: SunMedium,
+      kind: 'range',
+      value: activeHsl.luminance,
+      min: HSL_BOUNDS.min,
+      max: HSL_BOUNDS.max,
+      step: HSL_BOUNDS.step,
+      defaultValue: 0,
+      dirty: Math.abs(activeHsl.luminance) > 0.5,
+      apply: (v) => ctx?.setHslChannel?.(activeChannel, { luminance: Number(v) }),
+    },
+  ];
+  if (hslDirty && ctx?.resetHsl) {
+    hslChildren.push({
+      id: 'adjust.hsl.reset',
+      label: 'Zerar cores',
+      icon: RotateCcw,
+      kind: 'action',
+      dirty: false,
+      apply: () => ctx.resetHsl?.(),
+    });
+  }
+
+  const tools: ToolItem[] = [];
+  for (const spec of PRE_SLIDER_SPECS) {
     const meta = PRE_META[spec.key] ?? { label: spec.label, icon: SlidersHorizontal };
     const value = pre[spec.key];
     const def = DEFAULT_PRE[spec.key];
-    return {
+    tools.push({
       id: `pre.${spec.key}`,
       label: meta.label,
       icon: meta.icon,
@@ -124,8 +215,45 @@ export function buildAdjustTools(
       defaultValue: def,
       dirty: !near(value, def, spec.step),
       apply: (v) => updatePre({ [spec.key]: Number(v) }),
-    };
-  });
+    });
+
+    if (spec.key === 'gamma') {
+      tools.push({
+        id: 'adjust.curve',
+        label: 'Curva de tons',
+        icon: Spline,
+        kind: 'curve',
+        dirty: hasNonDefaultToneCurve(pre.toneCurve),
+        toneCurve: pre.toneCurve,
+        onChangeCurve: ctx?.setToneCurve,
+        onResetCurve: ctx?.resetToneCurve,
+        apply: () => {},
+      });
+    } else if (spec.key === 'tint') {
+      tools.push({
+        id: 'adjust.eyedropper',
+        label: 'Conta-gotas',
+        icon: Pipette,
+        kind: 'toggle',
+        checked: Boolean(ctx?.eyedropperActive),
+        dirty: Boolean(ctx?.eyedropperActive),
+        apply: (v) => ctx?.setEyedropperActive?.(Boolean(v)),
+      });
+    } else if (spec.key === 'hue') {
+      tools.push({
+        id: 'adjust.hsl',
+        label: 'Cor por faixa',
+        icon: Palette,
+        kind: 'choice',
+        options: HSL_CHANNEL_META.map((c) => ({ value: c.id, label: c.label, color: c.color })),
+        selected: activeChannel,
+        dirty: hslDirty,
+        apply: (v) => ctx?.setActiveHslChannel?.(v as HslChannelId),
+        children: hslChildren,
+      });
+    }
+  }
+
   tools.push({
     id: 'pre.invert',
     label: 'Negativo',

@@ -1,6 +1,19 @@
+import {
+  buildToneCurveLutRGBA,
+  hasNonDefaultHsl,
+  hasNonDefaultToneCurve,
+  HSL_CHANNELS_ORDER,
+} from '../effects/controlSchemas';
 import { getFilmStockById } from '../effects/filmStocks';
 import { getPaletteById, hexToRgbNorm } from '../effects/palettes';
-import type { BlendMode, EditorRecipe, EffectId, EffectLayer } from '../types/editor';
+import type {
+  BlendMode,
+  CropSettings,
+  EditorRecipe,
+  EffectId,
+  EffectLayer,
+  ToneCurveSettings,
+} from '../types/editor';
 import { computeCropGeometry, computeResolutionScale } from './cropMath';
 import type { StoredLutRecord } from './lutStorage';
 import { VERTEX_SHADER } from './shaders/common';
@@ -133,6 +146,8 @@ export interface RenderOptions {
   tileScale?: [number, number];
   /** Precomputed CPU worker outputs keyed by EffectLayer.id */
   workerOutputs?: Map<string, WorkerLayerOutput>;
+  /** When true (Crop tab), renders full rotated uncropped image at original post-turn aspect */
+  cropPreviewMode?: boolean;
 }
 
 export interface HistogramData {
@@ -167,10 +182,17 @@ export class WebGLRenderer {
   private programs = new Map<string, WebGLProgram>();
   private uniformCache = new Map<WebGLProgram, Map<string, WebGLUniformLocation | null>>();
   private paletteScratch = new Float32Array(16 * 3);
+  private hslScratch = new Float32Array(8 * 3);
   private mat3Scratch = new Float32Array(9);
   private sourceTex: WebGLTexture | null = null;
   private sourceWidth = 0;
   private sourceHeight = 0;
+
+  private curveLutTex: WebGLTexture | null = null;
+  private lastCurveKey: string | null = null;
+  private sampleFbo: WebGLFramebuffer | null = null;
+  private lastCrop: CropSettings | null = null;
+  private lastCropPreviewMode = false;
 
   private workerTex: WebGLTexture | null = null;
   private lutTextures = new Map<
@@ -232,6 +254,9 @@ export class WebGLRenderer {
       this.lutTextures.clear();
       this.workerTex = null;
       this.sourceTex = null;
+      this.curveLutTex = null;
+      this.lastCurveKey = null;
+      this.sampleFbo = null;
       this.initCoreResources();
       this.onContextRestoredCb?.();
     };
@@ -555,7 +580,8 @@ export class WebGLRenderer {
     fullW: number,
     fullH: number,
     tileOffset: [number, number],
-    tileScale: [number, number]
+    tileScale: [number, number],
+    cropPreviewMode = false
   ): void {
     const gl = this.gl;
     const geom = computeCropGeometry(this.sourceWidth, this.sourceHeight, recipe.crop);
@@ -565,11 +591,26 @@ export class WebGLRenderer {
     gl.uniform2f(this.uLoc(prog, 'u_outRes'), fullW, fullH);
     gl.uniform2f(this.uLoc(prog, 'u_tileOffset'), tileOffset[0], tileOffset[1]);
     gl.uniform2f(this.uLoc(prog, 'u_tileScale'), tileScale[0], tileScale[1]);
-    gl.uniform2f(this.uLoc(prog, 'u_cropScale'), geom.cropScaleX, geom.cropScaleY);
-    gl.uniform1f(this.uLoc(prog, 'u_rotationRad'), geom.rotationRad);
-    gl.uniform1f(this.uLoc(prog, 'u_autoZoom'), geom.autoZoom);
-    gl.uniform2f(this.uLoc(prog, 'u_flip'), geom.flipX, geom.flipY);
-    gl.uniform2f(this.uLoc(prog, 'u_panOffset'), geom.panOffsetX, geom.panOffsetY);
+
+    if (cropPreviewMode) {
+      const turns = ((recipe.crop.quarterTurns % 4) + 4) % 4;
+      const swapped = turns % 2 === 1;
+      const rotH = swapped ? this.sourceWidth : this.sourceHeight;
+      const fitScale = rotH / Math.max(1, this.sourceHeight);
+      gl.uniform2f(this.uLoc(prog, 'u_cropScale'), fitScale, fitScale);
+      gl.uniform1f(this.uLoc(prog, 'u_rotationRad'), geom.rotationRad);
+      gl.uniform1f(this.uLoc(prog, 'u_autoZoom'), 1.0);
+      gl.uniform2f(this.uLoc(prog, 'u_flip'), geom.flipX, geom.flipY);
+      gl.uniform2f(this.uLoc(prog, 'u_panOffset'), 0.0, 0.0);
+      gl.uniform1i(this.uLoc(prog, 'u_cropPreviewMode'), 1);
+    } else {
+      gl.uniform2f(this.uLoc(prog, 'u_cropScale'), geom.cropScaleX, geom.cropScaleY);
+      gl.uniform1f(this.uLoc(prog, 'u_rotationRad'), geom.rotationRad);
+      gl.uniform1f(this.uLoc(prog, 'u_autoZoom'), geom.autoZoom);
+      gl.uniform2f(this.uLoc(prog, 'u_flip'), geom.flipX, geom.flipY);
+      gl.uniform2f(this.uLoc(prog, 'u_panOffset'), geom.panOffsetX, geom.panOffsetY);
+      gl.uniform1i(this.uLoc(prog, 'u_cropPreviewMode'), 0);
+    }
   }
 
   private setLayerCompositeUniforms(prog: WebGLProgram, layer: EffectLayer): void {
@@ -951,20 +992,45 @@ export class WebGLRenderer {
     }
   }
 
+  private ensureCurveLutTexture(curve?: ToneCurveSettings): void {
+    const gl = this.gl;
+    const key = JSON.stringify(curve ?? null);
+    if (this.curveLutTex && this.lastCurveKey === key) return;
+
+    if (!this.curveLutTex) {
+      const tex = gl.createTexture()!;
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      this.curveLutTex = tex;
+    } else {
+      gl.bindTexture(gl.TEXTURE_2D, this.curveLutTex);
+    }
+
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 0);
+    const lutData = buildToneCurveLutRGBA(curve);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 256, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, lutData);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    this.lastCurveKey = key;
+  }
+
   private runPrePass(
     recipe: EditorRecipe,
     target: FBO,
     fullW: number,
     fullH: number,
     tileOffset: [number, number],
-    tileScale: [number, number]
+    tileScale: [number, number],
+    cropPreviewMode = false
   ): void {
     const gl = this.gl;
     const preProg = this.getProgram('preprocess', PREPROCESS_FRAG);
     gl.useProgram(preProg);
     gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer);
     gl.viewport(0, 0, target.width, target.height);
-    this.setCropUniforms(preProg, recipe, fullW, fullH, tileOffset, tileScale);
+    this.setCropUniforms(preProg, recipe, fullW, fullH, tileOffset, tileScale, cropPreviewMode);
 
     gl.uniform1f(this.uLoc(preProg, 'u_exposure'), recipe.pre.exposure);
     gl.uniform1f(this.uLoc(preProg, 'u_contrast'), recipe.pre.contrast);
@@ -979,6 +1045,29 @@ export class WebGLRenderer {
     gl.uniform1f(this.uLoc(preProg, 'u_sharpen'), recipe.pre.sharpen);
     gl.uniform1f(this.uLoc(preProg, 'u_blur'), recipe.pre.blur);
     gl.uniform1i(this.uLoc(preProg, 'u_invert'), recipe.pre.invert ? 1 : 0);
+
+    const hasHsl = hasNonDefaultHsl(recipe.pre.hsl);
+    gl.uniform1i(this.uLoc(preProg, 'u_hasHsl'), hasHsl ? 1 : 0);
+    if (hasHsl) {
+      for (let i = 0; i < HSL_CHANNELS_ORDER.length; i++) {
+        const ch = recipe.pre.hsl?.[HSL_CHANNELS_ORDER[i]];
+        this.hslScratch[i * 3] = (ch?.hue ?? 0) / 100;
+        this.hslScratch[i * 3 + 1] = (ch?.saturation ?? 0) / 100;
+        this.hslScratch[i * 3 + 2] = (ch?.luminance ?? 0) / 100;
+      }
+    } else {
+      this.hslScratch.fill(0);
+    }
+    gl.uniform3fv(this.uLoc(preProg, 'u_hsl'), this.hslScratch);
+
+    const hasCurve = hasNonDefaultToneCurve(recipe.pre.toneCurve);
+    gl.uniform1i(this.uLoc(preProg, 'u_hasCurve'), hasCurve ? 1 : 0);
+    if (hasCurve) {
+      this.ensureCurveLutTexture(recipe.pre.toneCurve);
+    }
+    this.bindTex(1, hasCurve ? this.curveLutTex : null);
+    gl.uniform1i(this.uLoc(preProg, 'u_curveLut'), 1);
+
     this.drawQuad();
   }
 
@@ -1164,7 +1253,8 @@ export class WebGLRenderer {
     targetW: number,
     targetH: number,
     workerOutputs?: Map<string, WorkerLayerOutput>,
-    soloLayerId?: string | null
+    soloLayerId?: string | null,
+    cropPreviewMode = false
   ): { data: Uint8ClampedArray; width: number; height: number; resScale: number } | null {
     if (!this.sourceTex || this.contextLost) return null;
     const gl = this.gl;
@@ -1182,7 +1272,7 @@ export class WebGLRenderer {
     const tempB = this.ensureFbo(null, targetW, targetH, true);
     const tempRead8 = this.ensureFbo(null, targetW, targetH, false);
     try {
-      this.runPrePass(recipe, tempA, targetW, targetH, [0, 0], [1, 1]);
+      this.runPrePass(recipe, tempA, targetW, targetH, [0, 0], [1, 1], cropPreviewMode);
 
       let src = tempA;
       let dst = tempB;
@@ -1255,9 +1345,19 @@ export class WebGLRenderer {
     if (!this.sourceTex || this.contextLost) return;
     const gl = this.gl;
 
+    const cropPreviewMode = Boolean(options.cropPreviewMode);
+    this.lastCrop = { ...recipe.crop };
+    this.lastCropPreviewMode = cropPreviewMode;
+
     const geom = computeCropGeometry(this.sourceWidth, this.sourceHeight, recipe.crop);
-    const fullW = options.fullWidth ?? geom.outWidth;
-    const fullH = options.fullHeight ?? geom.outHeight;
+    let fullW = options.fullWidth ?? geom.outWidth;
+    let fullH = options.fullHeight ?? geom.outHeight;
+    if (cropPreviewMode && options.fullWidth === undefined && options.fullHeight === undefined) {
+      const turns = ((recipe.crop.quarterTurns % 4) + 4) % 4;
+      const swapped = turns % 2 === 1;
+      fullW = swapped ? this.sourceHeight : this.sourceWidth;
+      fullH = swapped ? this.sourceWidth : this.sourceHeight;
+    }
     const w = options.targetWidth ?? fullW;
     const h = options.targetHeight ?? fullH;
     const resScale = computeResolutionScale(fullW, fullH);
@@ -1277,7 +1377,7 @@ export class WebGLRenderer {
       gl.useProgram(cropProg);
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.fboOriginal.framebuffer);
       gl.viewport(0, 0, w, h);
-      this.setCropUniforms(cropProg, recipe, fullW, fullH, tileOffset, tileScale);
+      this.setCropUniforms(cropProg, recipe, fullW, fullH, tileOffset, tileScale, cropPreviewMode);
       this.drawQuad();
     } else if (this.fboOriginal) {
       this.fboOriginal = this.releaseFbo(this.fboOriginal);
@@ -1286,7 +1386,7 @@ export class WebGLRenderer {
     // PASS 1: Darkroom Pre-Adjustments into fboPing (RGBA16F HDR)
     this.fboPing = this.ensureFbo(this.fboPing, w, h, true);
     this.fboPong = this.ensureFbo(this.fboPong, w, h, true);
-    this.runPrePass(recipe, this.fboPing, fullW, fullH, tileOffset, tileScale);
+    this.runPrePass(recipe, this.fboPing, fullW, fullH, tileOffset, tileScale, cropPreviewMode);
 
     // PASS 2..N: Ping-Pong Layer Stack Execution (Film / Disruptive Effect / LUT)
     let readFbo = this.fboPing;
@@ -1442,11 +1542,132 @@ export class WebGLRenderer {
     };
   }
 
+  /**
+   * Samples a 5×5 neighborhood directly from `sourceTex` at normalized output canvas UV
+   * (`normX` 0..1 left-to-right, `normY` 0..1 bottom-to-top, matching WebGL `v_uv` / `maskCenter`),
+   * mapped through the active crop & rotation back to source texels without disrupting main FBOs.
+   * Returns normalized `[r, g, b]` in `0..1`, or `null` if unavailable or outside source bounds.
+   */
+  sampleSourceRgbAt(normX: number, normY: number): [number, number, number] | null {
+    if (!this.sourceTex || this.contextLost || this.sourceWidth <= 0 || this.sourceHeight <= 0) {
+      return null;
+    }
+
+    const u = Math.min(1, Math.max(0, normX));
+    const v = Math.min(1, Math.max(0, normY));
+    const crop: CropSettings = this.lastCrop ?? {
+      aspect: 'original',
+      rotation: 0,
+      quarterTurns: 0,
+      flipH: false,
+      flipV: false,
+      panX: 0,
+      panY: 0,
+    };
+
+    const geom = computeCropGeometry(this.sourceWidth, this.sourceHeight, crop);
+    let outW = geom.outWidth;
+    let outH = geom.outHeight;
+    let cropScaleX = geom.cropScaleX;
+    let cropScaleY = geom.cropScaleY;
+    let autoZoom = geom.autoZoom;
+    let panX = geom.panOffsetX;
+    let panY = geom.panOffsetY;
+
+    if (this.lastCropPreviewMode) {
+      const turns = ((crop.quarterTurns % 4) + 4) % 4;
+      const swapped = turns % 2 === 1;
+      outW = swapped ? this.sourceHeight : this.sourceWidth;
+      outH = swapped ? this.sourceWidth : this.sourceHeight;
+      cropScaleX = outH / Math.max(1, this.sourceHeight);
+      cropScaleY = cropScaleX;
+      autoZoom = 1.0;
+      panX = 0;
+      panY = 0;
+    }
+
+    const px = ((u - 0.5) * geom.flipX) / Math.max(0.001, autoZoom);
+    const py = ((v - 0.5) * geom.flipY) / Math.max(0.001, autoZoom);
+    const outAspect = outW / Math.max(1, outH);
+    const srcAspect = this.sourceWidth / Math.max(1, this.sourceHeight);
+    const mx = px * outAspect + panX;
+    const my = py + panY;
+    const c = Math.cos(geom.rotationRad);
+    const s = Math.sin(geom.rotationRad);
+    const rx = mx * c - my * s;
+    const ry = mx * s + my * c;
+    const rawSrcU = (rx / srcAspect) * cropScaleX + 0.5;
+    const rawSrcV = 1.0 - (ry * cropScaleY + 0.5);
+
+    if (this.lastCropPreviewMode && (rawSrcU < 0 || rawSrcU > 1 || rawSrcV < 0 || rawSrcV > 1)) {
+      return null;
+    }
+
+    const srcU = Math.min(1, Math.max(0, rawSrcU));
+    const srcV = Math.min(1, Math.max(0, rawSrcV));
+    const cx = Math.round(srcU * Math.max(0, this.sourceWidth - 1));
+    const cy = Math.round(srcV * Math.max(0, this.sourceHeight - 1));
+    const x0 = Math.max(0, cx - 2);
+    const y0 = Math.max(0, cy - 2);
+    const x1 = Math.min(this.sourceWidth - 1, cx + 2);
+    const y1 = Math.min(this.sourceHeight - 1, cy + 2);
+    const bw = x1 - x0 + 1;
+    const bh = y1 - y0 + 1;
+    if (bw <= 0 || bh <= 0) return null;
+
+    const gl = this.gl;
+    if (!this.sampleFbo) {
+      this.sampleFbo = gl.createFramebuffer();
+      if (!this.sampleFbo) return null;
+    }
+
+    const prevReadFbo = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING) as WebGLFramebuffer | null;
+    try {
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.sampleFbo);
+      gl.framebufferTexture2D(
+        gl.READ_FRAMEBUFFER,
+        gl.COLOR_ATTACHMENT0,
+        gl.TEXTURE_2D,
+        this.sourceTex,
+        0
+      );
+      if (gl.checkFramebufferStatus(gl.READ_FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+        return null;
+      }
+      const buf = new Uint8Array(bw * bh * 4);
+      gl.readPixels(x0, y0, bw, bh, gl.RGBA, gl.UNSIGNED_BYTE, buf);
+      let rSum = 0;
+      let gSum = 0;
+      let bSum = 0;
+      const count = bw * bh;
+      for (let i = 0; i < buf.length; i += 4) {
+        rSum += buf[i];
+        gSum += buf[i + 1];
+        bSum += buf[i + 2];
+      }
+      const denom = count * 255;
+      return [rSum / denom, gSum / denom, bSum / denom];
+    } finally {
+      gl.framebufferTexture2D(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, null, 0);
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, prevReadFbo);
+    }
+  }
+
   dispose(releaseContext = false): void {
     const gl = this.gl;
     this.canvas.removeEventListener('webglcontextlost', this.handleLost);
     this.canvas.removeEventListener('webglcontextrestored', this.handleRestored);
     this.clearFbos();
+    if (this.sampleFbo) {
+      gl.deleteFramebuffer(this.sampleFbo);
+      this.sampleFbo = null;
+    }
+    if (this.curveLutTex) {
+      gl.deleteTexture(this.curveLutTex);
+      this.curveLutTex = null;
+    }
+    this.lastCurveKey = null;
+    this.lastCrop = null;
     if (this.sourceTex) {
       gl.deleteTexture(this.sourceTex);
       this.sourceTex = null;

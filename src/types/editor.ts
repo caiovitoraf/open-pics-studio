@@ -173,6 +173,40 @@ export interface EffectDefinition {
   params: ParamDefinition[];
 }
 
+export type HslChannelId =
+  | 'red'
+  | 'orange'
+  | 'yellow'
+  | 'green'
+  | 'cyan'
+  | 'blue'
+  | 'purple'
+  | 'magenta';
+
+export interface HslChannelAdjustment {
+  hue: number; // -100 to 100
+  saturation: number; // -100 to 100
+  luminance: number; // -100 to 100
+}
+
+export type HslAdjustments = Partial<Record<HslChannelId, HslChannelAdjustment>>;
+
+export interface ToneCurvePoint {
+  x: number; // 0 to 1
+  y: number; // 0 to 1
+}
+
+export type ToneCurveChannel = 'rgb' | 'r' | 'g' | 'b';
+
+export interface ToneCurveSettings {
+  rgb?: ToneCurvePoint[];
+  r?: ToneCurvePoint[];
+  g?: ToneCurvePoint[];
+  b?: ToneCurvePoint[];
+}
+
+export type ExifMode = 'strip-gps' | 'keep-all' | 'strip-all';
+
 export interface PreAdjustments {
   exposure: number; // -2 to 2
   contrast: number; // -100 to 100
@@ -187,6 +221,8 @@ export interface PreAdjustments {
   sharpen: number; // 0 to 100
   blur: number; // 0 to 8
   invert: boolean;
+  hsl?: HslAdjustments;
+  toneCurve?: ToneCurveSettings;
 }
 
 export interface FilmLayerParams {
@@ -321,4 +357,5 @@ export interface ExportOptions {
   borderPadding: number; // 0.03 to 0.15
   borderCaption: boolean;
   customCaption?: string;
+  exifMode?: ExifMode;
 }

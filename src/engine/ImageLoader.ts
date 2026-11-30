@@ -536,9 +536,6 @@ export async function loadImageFile(
           thumbBitmap = await createScaledBitmap(proxyBitmap, THUMB_MAX_EDGE);
         }
 
-        const needsOnDemandDecode =
-          headerDims.width > proxyBitmap.width || headerDims.height > proxyBitmap.height;
-
         return {
           meta: {
             id: nextImageId(),
@@ -550,18 +547,18 @@ export async function loadImageFile(
             sizeBytes: file.size,
             type: file.type || 'image/png',
           },
-          sourceBlob: needsOnDemandDecode ? file : null,
+          sourceBlob: file,
           proxyBitmap,
           thumbBitmap,
         };
       } catch {
         try {
-          thumbBitmap?.close();
+          (thumbBitmap as ImageBitmap | null)?.close();
         } catch {
           // ignore
         }
         try {
-          proxyBitmap?.close();
+          (proxyBitmap as ImageBitmap | null)?.close();
         } catch {
           // ignore
         }
@@ -596,7 +593,7 @@ export async function loadImageFile(
         sizeBytes: file.size,
         type: file.type || 'image/png',
       },
-      sourceBlob: needsOnDemandDecode ? file : null,
+      sourceBlob: file,
       proxyBitmap,
       thumbBitmap,
     };

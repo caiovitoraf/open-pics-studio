@@ -1,4 +1,16 @@
-import type { BlendMode, CropSettings, FilmLayerParams, MaskSettings, PostSettings, PreAdjustments } from '../types/editor';
+import type {
+  BlendMode,
+  CropSettings,
+  FilmLayerParams,
+  HslAdjustments,
+  HslChannelId,
+  MaskSettings,
+  PostSettings,
+  PreAdjustments,
+  ToneCurveChannel,
+  ToneCurvePoint,
+  ToneCurveSettings,
+} from '../types/editor';
 
 export interface RangeSpec<K extends string = string> {
   key: K;
@@ -16,7 +28,7 @@ export interface RangeSpec<K extends string = string> {
  * Single source of truth for Pre-adjustment bounds, labels, and groupings.
  * Consumed by src/tools/tools.ts and recipeCodec (Sanitizer).
  */
-export const PRE_SLIDER_SPECS: RangeSpec<Exclude<keyof PreAdjustments, 'invert'>>[] = [
+export const PRE_SLIDER_SPECS: RangeSpec<Exclude<keyof PreAdjustments, 'invert' | 'hsl' | 'toneCurve'>>[] = [
   // 01 · Luz & Tom
   { key: 'exposure', label: 'Exposição', shortLabel: 'EXP', min: -2, max: 2, step: 0.05, unit: ' EV', bipolar: true, group: 'light' },
   { key: 'contrast', label: 'Contraste', shortLabel: 'CNTR', min: -100, max: 100, step: 1, bipolar: true, group: 'light' },
@@ -36,7 +48,7 @@ export const PRE_SLIDER_SPECS: RangeSpec<Exclude<keyof PreAdjustments, 'invert'>
 
 export const PRE_BOUNDS = Object.fromEntries(
   PRE_SLIDER_SPECS.map((s) => [s.key, { min: s.min, max: s.max }])
-) as Record<Exclude<keyof PreAdjustments, 'invert'>, { min: number; max: number }>;
+) as Record<Exclude<keyof PreAdjustments, 'invert' | 'hsl' | 'toneCurve'>, { min: number; max: number }>;
 
 export const FILM_BOUNDS: Record<Exclude<keyof FilmLayerParams, 'stock' | 'colorOnly'>, { min: number; max: number; step: number }> = {
   fade: { min: 0, max: 0.35, step: 0.01 },
@@ -244,4 +256,178 @@ export function getParamShortLabel(key: string, explicitShortLabel?: string, fal
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/[^a-zA-Z0-9]/g, '');
   return clean.slice(0, 5).toUpperCase();
+}
+
+export const HSL_CHANNELS_ORDER: HslChannelId[] = [
+  'red',
+  'orange',
+  'yellow',
+  'green',
+  'cyan',
+  'blue',
+  'purple',
+  'magenta',
+];
+
+export const HSL_CHANNEL_META: { id: HslChannelId; label: string; centerDeg: number; color: string }[] = [
+  { id: 'red', label: 'Vermelho', centerDeg: 0, color: '#e04f4f' },
+  { id: 'orange', label: 'Laranja', centerDeg: 28, color: '#e58a3c' },
+  { id: 'yellow', label: 'Amarelo', centerDeg: 58, color: '#e2c541' },
+  { id: 'green', label: 'Verde', centerDeg: 120, color: '#58b368' },
+  { id: 'cyan', label: 'Ciano', centerDeg: 185, color: '#45b7c5' },
+  { id: 'blue', label: 'Azul', centerDeg: 225, color: '#4c84e8' },
+  { id: 'purple', label: 'Roxo', centerDeg: 272, color: '#8f63e6' },
+  { id: 'magenta', label: 'Magenta', centerDeg: 320, color: '#d858a5' },
+];
+
+export const HSL_BOUNDS = { min: -100, max: 100, step: 2 } as const;
+
+export const DEFAULT_CURVE_POINTS: ToneCurvePoint[] = [
+  { x: 0, y: 0 },
+  { x: 1, y: 1 },
+];
+
+export function sanitizeCurvePoints(points: unknown): ToneCurvePoint[] {
+  if (!Array.isArray(points)) return DEFAULT_CURVE_POINTS.map((p) => ({ ...p }));
+  const cleaned: ToneCurvePoint[] = [];
+  for (const pt of points.slice(0, 12)) {
+    if (!pt || typeof pt !== 'object') continue;
+    const raw = pt as Partial<ToneCurvePoint>;
+    if (typeof raw.x !== 'number' || typeof raw.y !== 'number' || !Number.isFinite(raw.x) || !Number.isFinite(raw.y)) {
+      continue;
+    }
+    cleaned.push({
+      x: Math.min(1, Math.max(0, Number(raw.x.toFixed(3)))),
+      y: Math.min(1, Math.max(0, Number(raw.y.toFixed(3)))),
+    });
+  }
+  cleaned.sort((a, b) => a.x - b.x);
+  // Deduplicate closely spaced x values cleanly
+  const deduped: ToneCurvePoint[] = [];
+  for (const pt of cleaned) {
+    const prev = deduped[deduped.length - 1];
+    if (prev && Math.abs(pt.x - prev.x) < 0.015) {
+      deduped[deduped.length - 1] = pt;
+    } else {
+      deduped.push(pt);
+    }
+  }
+  if (deduped.length < 2) return DEFAULT_CURVE_POINTS.map((p) => ({ ...p }));
+  return deduped;
+}
+
+export function isIdentityCurveChannel(points?: ToneCurvePoint[]): boolean {
+  if (!points || points.length === 0) return true;
+  if (points.length === 2) {
+    return (
+      Math.abs(points[0].x) < 0.005 &&
+      Math.abs(points[0].y) < 0.005 &&
+      Math.abs(points[1].x - 1) < 0.005 &&
+      Math.abs(points[1].y - 1) < 0.005
+    );
+  }
+  return points.every((p) => Math.abs(p.y - p.x) < 0.004);
+}
+
+export function hasNonDefaultHsl(hsl?: HslAdjustments): boolean {
+  if (!hsl) return false;
+  return HSL_CHANNELS_ORDER.some((id) => {
+    const c = hsl[id];
+    return Boolean(c && (Math.abs(c.hue) > 0.5 || Math.abs(c.saturation) > 0.5 || Math.abs(c.luminance) > 0.5));
+  });
+}
+
+export function hasNonDefaultToneCurve(curve?: ToneCurveSettings): boolean {
+  if (!curve) return false;
+  return (['rgb', 'r', 'g', 'b'] as ToneCurveChannel[]).some((ch) => !isIdentityCurveChannel(curve[ch]));
+}
+
+/**
+ * Evaluates a monotone-cubic Hermite (Fritsch-Carlson) spline at x in [0, 1].
+ */
+export function evaluateCurveChannel(rawPoints: ToneCurvePoint[] | undefined, x: number): number {
+  const pts = rawPoints && rawPoints.length >= 2 ? rawPoints : DEFAULT_CURVE_POINTS;
+  const n = pts.length;
+  const cx = Math.min(1, Math.max(0, x));
+  if (cx <= pts[0].x) return Math.min(1, Math.max(0, pts[0].y));
+  if (cx >= pts[n - 1].x) return Math.min(1, Math.max(0, pts[n - 1].y));
+
+  const dx: number[] = [];
+  const dy: number[] = [];
+  const ms: number[] = [];
+  for (let i = 0; i < n - 1; i++) {
+    const dxi = Math.max(1e-5, pts[i + 1].x - pts[i].x);
+    dx.push(dxi);
+    dy.push(pts[i + 1].y - pts[i].y);
+    ms.push((pts[i + 1].y - pts[i].y) / dxi);
+  }
+
+  const c1s: number[] = new Array(n).fill(0);
+  c1s[0] = ms[0];
+  for (let i = 1; i < n - 1; i++) {
+    const m0 = ms[i - 1];
+    const m1 = ms[i];
+    if (m0 * m1 <= 0) {
+      c1s[i] = 0;
+    } else {
+      const w1 = 2 * dx[i] + dx[i - 1];
+      const w2 = dx[i] + 2 * dx[i - 1];
+      c1s[i] = (w1 + w2) / (w1 / m0 + w2 / m1);
+    }
+  }
+  c1s[n - 1] = ms[n - 2];
+
+  let seg = 0;
+  for (let i = 0; i < n - 1; i++) {
+    if (cx >= pts[i].x && cx <= pts[i + 1].x) {
+      seg = i;
+      break;
+    }
+  }
+
+  const h = dx[seg];
+  const t = (cx - pts[seg].x) / h;
+  const t2 = t * t;
+  const t3 = t2 * t;
+  const h00 = 2 * t3 - 3 * t2 + 1;
+  const h10 = t3 - 2 * t2 + t;
+  const h01 = -2 * t3 + 3 * t2;
+  const h11 = t3 - t2;
+
+  const y = h00 * pts[seg].y + h10 * h * c1s[seg] + h01 * pts[seg + 1].y + h11 * h * c1s[seg + 1];
+  return Math.min(1, Math.max(0, y));
+}
+
+/**
+ * Builds a 256x1 RGBA Uint8Array 1D LUT texture combining RGB master + R/G/B per-channel curves.
+ * Channel order: R = rgb(r(x)), G = rgb(g(x)), B = rgb(b(x)), A = 255.
+ */
+export function buildToneCurveLutRGBA(curve?: ToneCurveSettings): Uint8Array {
+  const lut = new Uint8Array(256 * 4);
+  const cRgb = curve?.rgb;
+  const cR = curve?.r;
+  const cG = curve?.g;
+  const cB = curve?.b;
+  const hasMaster = !isIdentityCurveChannel(cRgb);
+  const hasR = !isIdentityCurveChannel(cR);
+  const hasG = !isIdentityCurveChannel(cG);
+  const hasB = !isIdentityCurveChannel(cB);
+
+  for (let i = 0; i < 256; i++) {
+    const x = i / 255;
+    let r = hasR ? evaluateCurveChannel(cR, x) : x;
+    let g = hasG ? evaluateCurveChannel(cG, x) : x;
+    let b = hasB ? evaluateCurveChannel(cB, x) : x;
+    if (hasMaster) {
+      r = evaluateCurveChannel(cRgb, r);
+      g = evaluateCurveChannel(cRgb, g);
+      b = evaluateCurveChannel(cRgb, b);
+    }
+    const base = i * 4;
+    lut[base] = Math.round(r * 255);
+    lut[base + 1] = Math.round(g * 255);
+    lut[base + 2] = Math.round(b * 255);
+    lut[base + 3] = 255;
+  }
+  return lut;
 }

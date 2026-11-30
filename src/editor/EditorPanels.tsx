@@ -32,7 +32,7 @@ import {
   type EditorTab,
 } from '../store/useEditorStore';
 import { buildAdjustTools, buildLayerTools, buildTextureTools, STRAIGHTEN, type ToolItem } from '../tools/tools';
-import type { CropSettings, EffectLayer, LoadedImageMeta } from '../types/editor';
+import type { CropSettings, EffectLayer, HslChannelId, LoadedImageMeta } from '../types/editor';
 import { Button, ChoiceChips, IconButton, SegmentedControl } from '../ui/primitives';
 import { toast } from '../ui/toast';
 import { FilmCatalogPanel } from './FilmCatalogPanel';
@@ -222,13 +222,46 @@ function resetTool(label: string, run: () => void, undo: () => void): ToolItem {
 }
 
 function AdjustPanel({ variant }: { variant: PanelVariant }) {
-  const { pre, updatePre, resetPre, undo } = useEditorStore(
-    useShallow((s) => ({ pre: s.recipe.pre, updatePre: s.updatePre, resetPre: s.resetPre, undo: s.undo }))
+  const {
+    pre,
+    updatePre,
+    resetPre,
+    undo,
+    eyedropperActive,
+    setEyedropperActive,
+    setHslChannel,
+    resetHsl,
+    setToneCurve,
+    resetToneCurve,
+  } = useEditorStore(
+    useShallow((s) => ({
+      pre: s.recipe.pre,
+      updatePre: s.updatePre,
+      resetPre: s.resetPre,
+      undo: s.undo,
+      eyedropperActive: s.eyedropperActive,
+      setEyedropperActive: s.setEyedropperActive,
+      setHslChannel: s.setHslChannel,
+      resetHsl: s.resetHsl,
+      setToneCurve: s.setToneCurve,
+      resetToneCurve: s.resetToneCurve,
+    }))
   );
+  const [activeHslChannel, setActiveHslChannel] = useState<HslChannelId>('red');
+
   return (
     <ToolPanel
       variant={variant}
-      tools={buildAdjustTools(pre, updatePre)}
+      tools={buildAdjustTools(pre, updatePre, {
+        eyedropperActive,
+        setEyedropperActive,
+        activeHslChannel,
+        setActiveHslChannel,
+        setHslChannel,
+        resetHsl,
+        setToneCurve,
+        resetToneCurve,
+      })}
       trailing={hasNonDefaultPre(pre) ? [resetTool('Redefinir tudo', resetPre, undo)] : []}
     />
   );

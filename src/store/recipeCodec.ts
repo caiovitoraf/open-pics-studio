@@ -1,5 +1,17 @@
 import { FILM_STOCKS } from '../effects/filmStocks';
-import { CROP_BOUNDS, FILM_BOUNDS, MASK_BOUNDS, POST_BOUNDS, PRE_BOUNDS } from '../effects/controlSchemas';
+import {
+  CROP_BOUNDS,
+  FILM_BOUNDS,
+  hasNonDefaultHsl,
+  hasNonDefaultToneCurve,
+  HSL_BOUNDS,
+  HSL_CHANNELS_ORDER,
+  isIdentityCurveChannel,
+  MASK_BOUNDS,
+  POST_BOUNDS,
+  PRE_BOUNDS,
+  sanitizeCurvePoints,
+} from '../effects/controlSchemas';
 import {
   createDefaultRecipe,
   createEffectLayer,
@@ -24,9 +36,12 @@ import type {
   EffectLayer,
   FilmLayerParams,
   FilmStockId,
+  HslAdjustments,
   MaskSettings,
   PostSettings,
   PreAdjustments,
+  ToneCurveChannel,
+  ToneCurveSettings,
 } from '../types/editor';
 
 const MAX_LAYERS = 8;
@@ -87,9 +102,61 @@ function pickSafeObject<T extends object>(defaults: T, incoming: unknown): T {
   return result;
 }
 
+function sanitizeHsl(incoming: unknown): HslAdjustments | undefined {
+  if (!incoming || typeof incoming !== 'object' || Array.isArray(incoming)) return undefined;
+  const raw = incoming as Record<string, unknown>;
+  const out: HslAdjustments = {};
+  let any = false;
+  for (const ch of HSL_CHANNELS_ORDER) {
+    if (FORBIDDEN_KEYS.has(ch)) continue;
+    const entry = raw[ch];
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const rec = entry as Record<string, unknown>;
+    const hue = clampNum(typeof rec.hue === 'number' ? rec.hue : 0, HSL_BOUNDS.min, HSL_BOUNDS.max);
+    const saturation = clampNum(
+      typeof rec.saturation === 'number' ? rec.saturation : 0,
+      HSL_BOUNDS.min,
+      HSL_BOUNDS.max
+    );
+    const luminance = clampNum(
+      typeof rec.luminance === 'number' ? rec.luminance : 0,
+      HSL_BOUNDS.min,
+      HSL_BOUNDS.max
+    );
+    if (Math.abs(hue) > 0.5 || Math.abs(saturation) > 0.5 || Math.abs(luminance) > 0.5) {
+      out[ch] = {
+        hue: Math.round(hue),
+        saturation: Math.round(saturation),
+        luminance: Math.round(luminance),
+      };
+      any = true;
+    }
+  }
+  return any ? out : undefined;
+}
+
+function sanitizeToneCurve(incoming: unknown): ToneCurveSettings | undefined {
+  if (!incoming || typeof incoming !== 'object' || Array.isArray(incoming)) return undefined;
+  const raw = incoming as Record<string, unknown>;
+  const out: ToneCurveSettings = {};
+  let any = false;
+  for (const ch of ['rgb', 'r', 'g', 'b'] as ToneCurveChannel[]) {
+    if (!Array.isArray(raw[ch])) continue;
+    const pts = sanitizeCurvePoints(raw[ch]);
+    if (!isIdentityCurveChannel(pts)) {
+      out[ch] = pts;
+      any = true;
+    }
+  }
+  return any ? out : undefined;
+}
+
 function sanitizePre(incoming: unknown): PreAdjustments {
   const p = pickSafeObject(DEFAULT_PRE, incoming);
-  return {
+  const rawObj = incoming && typeof incoming === 'object' ? (incoming as Record<string, unknown>) : null;
+  const hsl = rawObj ? sanitizeHsl(rawObj.hsl) : undefined;
+  const toneCurve = rawObj ? sanitizeToneCurve(rawObj.toneCurve) : undefined;
+  const res: PreAdjustments = {
     exposure: clampNum(p.exposure, PRE_BOUNDS.exposure.min, PRE_BOUNDS.exposure.max),
     contrast: clampNum(p.contrast, PRE_BOUNDS.contrast.min, PRE_BOUNDS.contrast.max),
     highlights: clampNum(p.highlights, PRE_BOUNDS.highlights.min, PRE_BOUNDS.highlights.max),
@@ -104,6 +171,9 @@ function sanitizePre(incoming: unknown): PreAdjustments {
     blur: clampNum(p.blur, PRE_BOUNDS.blur.min, PRE_BOUNDS.blur.max),
     invert: Boolean(p.invert),
   };
+  if (hsl) res.hsl = hsl;
+  if (toneCurve) res.toneCurve = toneCurve;
+  return res;
 }
 
 function sanitizePost(incoming: unknown): PostSettings {
@@ -407,7 +477,13 @@ export function encodeRecipeToToken(recipe: EditorRecipe): string {
   }
 
   const payload: CompactRecipe = { v: 2, l: compactLayers };
-  const preDiff = diffObject(recipe.pre, DEFAULT_PRE);
+  let preDiff = diffObject(recipe.pre, DEFAULT_PRE);
+  if (hasNonDefaultHsl(recipe.pre.hsl)) {
+    preDiff = { ...(preDiff ?? {}), hsl: recipe.pre.hsl };
+  }
+  if (hasNonDefaultToneCurve(recipe.pre.toneCurve)) {
+    preDiff = { ...(preDiff ?? {}), toneCurve: recipe.pre.toneCurve };
+  }
   const postDiff = diffObject(recipe.post, DEFAULT_POST);
   const cropDiff = diffObject(recipe.crop, DEFAULT_CROP);
   if (preDiff) payload.pre = preDiff;

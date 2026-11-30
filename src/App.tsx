@@ -91,6 +91,7 @@ export function App() {
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const captureApiRef = useRef<((cb: (dataUrl: string | null) => void) => void) | null>(null);
+  const sampleRgbApiRef = useRef<((uvX: number, uvY: number) => [number, number, number] | null) | null>(null);
   const sampleLoadSeqRef = useRef(0);
   const thumbGenRef = useRef<ThumbnailGenerator | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -539,6 +540,35 @@ export function App() {
   }, [undo, redo, handleFileLoad]);
 
   const openLutPicker = useCallback(() => lutInputRef.current?.click(), []);
+  const handleSampleWhiteBalance = useCallback(
+    (uvX: number, uvY: number) => {
+      const sampler = sampleRgbApiRef.current;
+      if (!sampler) return;
+      const rgb = sampler(uvX, 1 - uvY);
+      if (!rgb) {
+        showToast('Toque dentro da foto para amostrar.');
+        return;
+      }
+      const [r, g, b] = rgb;
+      const lum = r * 0.2126 + g * 0.7152 + b * 0.0722;
+      if (lum < 0.02 || lum > 0.99) {
+        showToast('Escolha um ponto neutro com mais detalhe.');
+        return;
+      }
+      const temperature = Math.max(-100, Math.min(100, Math.round((b - r) * 200)));
+      const tint = Math.max(-100, Math.min(100, Math.round(((g - (r + b) * 0.5) * 400) / 1.5)));
+      const st = useEditorStore.getState();
+      st.commitSnapshot();
+      st.updatePre({ temperature, tint });
+      st.setEyedropperActive(false);
+      showToast('Balanço de branco ajustado.', {
+        label: 'Desfazer',
+        run: () => useEditorStore.getState().undo(),
+      });
+    },
+    [showToast]
+  );
+
   const openRecipes = useCallback(() => setPresetModalOpen(true), [setPresetModalOpen]);
 
   const panels = (variant: 'mobile' | 'desktop') => (
@@ -569,6 +599,7 @@ export function App() {
         onHistogramChange={setHistogram}
         onEngineError={setEngineError}
         captureApiRef={captureApiRef}
+        sampleRgbApiRef={sampleRgbApiRef}
       />
 
       <input
@@ -614,6 +645,7 @@ export function App() {
             onFileDrop={handleFileLoad}
             onRetryEngine={handleRetryEngine}
             onOpenPhoto={() => fileInputRef.current?.click()}
+            onSampleWhiteBalance={handleSampleWhiteBalance}
           />
           {interruptedBanner && !hasImage && (
             <div

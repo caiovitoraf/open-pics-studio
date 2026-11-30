@@ -1,5 +1,6 @@
 import { ChevronLeft } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { CurveEditor } from '../components/CurveEditor';
 import { ColorRow, SelectRow, SliderRow, TickDial, ToggleRow } from '../components/SliderControl';
 import { useEditorStore } from '../store/useEditorStore';
 import type { ToolItem, ToolValue } from '../tools/tools';
@@ -79,9 +80,11 @@ export function ToolPanel({ tools, variant, exit, trailing = [], emptyHint, scop
 
   useEffect(() => () => setMaskEditingActive(false), [setMaskEditingActive]);
 
-  // Actions record their own history; value changes get one snapshot each.
+  // Actions record their own history; UI-only modes (eyedropper / HSL channel focus) don't push history.
   const discrete = (tool: ToolItem, v?: ToolValue) => {
-    if (tool.kind !== 'action') commitSnapshot();
+    if (tool.kind !== 'action' && tool.id !== 'adjust.eyedropper' && tool.id !== 'adjust.hsl') {
+      commitSnapshot();
+    }
     if (editorTab === 'layers') {
       if (tool.id.startsWith('layer.mask')) {
         setMaskEditingActive(v !== 'none');
@@ -117,8 +120,8 @@ export function ToolPanel({ tools, variant, exit, trailing = [], emptyHint, scop
     }
     const hasKids = Boolean(tool.children && tool.children.length > 0);
     if (!parent && hasKids) {
-      // UX-10: mask opens sub-controls immediately; UX-15: 1st tap selects, 2nd tap opens sub-controls
-      if (tool.id === 'layer.mask' || selected?.id === tool.id) {
+      // UX-10: mask & HSL open sub-controls immediately; UX-15: 1st tap selects, 2nd tap opens sub-controls
+      if (tool.id === 'layer.mask' || tool.id === 'adjust.hsl' || selected?.id === tool.id) {
         setParentId(tool.id);
         setSelectedId(tool.id);
         return;
@@ -126,9 +129,16 @@ export function ToolPanel({ tools, variant, exit, trailing = [], emptyHint, scop
       setSelectedId(tool.id);
       return;
     }
-    if (tool.kind === 'toggle' && selected?.id === tool.id) {
-      discrete(tool, !tool.checked);
-      return;
+    if (tool.kind === 'toggle') {
+      if (tool.id === 'adjust.eyedropper') {
+        setSelectedId(tool.id);
+        discrete(tool, !tool.checked);
+        return;
+      }
+      if (selected?.id === tool.id) {
+        discrete(tool, !tool.checked);
+        return;
+      }
     }
     setSelectedId(tool.id);
   };
@@ -229,11 +239,53 @@ function ActiveControl({
       </div>
     );
   }
+  if (tool.kind === 'curve') {
+    return (
+      <CurveEditor
+        variant="mobile"
+        toneCurve={tool.toneCurve}
+        onChangeChannel={(ch, pts) => tool.onChangeCurve?.(ch, pts)}
+        onReset={() => tool.onResetCurve?.()}
+        onStartDrag={onStart}
+        onEndDrag={onEnd}
+      />
+    );
+  }
   if (tool.kind === 'choice' && tool.options) {
+    const hasColors = tool.options.some((o) => Boolean(o.color));
     return (
       <div className="flex w-full flex-col gap-2">
         <span className="px-4 text-sm font-semibold text-[var(--ink-1)]">{tool.label}</span>
-        <ChoiceChips label={tool.label} value={tool.selected ?? ''} options={tool.options} onChange={(v) => onDiscrete(tool, v)} />
+        {hasColors ? (
+          <div role="radiogroup" aria-label={tool.label} className="dock-scroll flex items-center gap-1.5 overflow-x-auto px-4 [@media(pointer:coarse)]:-my-1">
+            {tool.options.map((o) => {
+              const sel = o.value === (tool.selected ?? '');
+              return (
+                <button
+                  key={o.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={sel}
+                  onClick={() => onDiscrete(tool, o.value)}
+                  className="flex h-9 shrink-0 touch-manipulation items-center justify-center rounded-full select-none [@media(pointer:coarse)]:h-11"
+                >
+                  <span
+                    className={`flex h-9 items-center gap-1.5 rounded-full px-3 text-[13px] font-semibold transition-colors ${
+                      sel ? 'bg-[var(--ink-1)] text-[var(--surface-0)]' : 'bg-[var(--surface-2)] text-[var(--ink-2)] hover:text-[var(--ink-1)]'
+                    }`}
+                  >
+                    {o.color && (
+                      <span aria-hidden="true" className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: o.color }} />
+                    )}
+                    <span>{o.label}</span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <ChoiceChips label={tool.label} value={tool.selected ?? ''} options={tool.options} onChange={(v) => onDiscrete(tool, v)} />
+        )}
       </div>
     );
   }
@@ -290,10 +342,52 @@ function DesktopToolList({
         />
       );
     }
+    if (t.kind === 'curve') {
+      return (
+        <CurveEditor
+          key={t.id}
+          variant="desktop"
+          toneCurve={t.toneCurve}
+          onChangeChannel={(ch, pts) => t.onChangeCurve?.(ch, pts)}
+          onReset={() => t.onResetCurve?.()}
+          onStartDrag={onStart}
+          onEndDrag={onEnd}
+        />
+      );
+    }
     if (t.kind === 'toggle') {
       return <ToggleRow key={t.id} label={t.label} checked={Boolean(t.checked)} onChange={(v) => onDiscrete(t, v)} />;
     }
     if (t.kind === 'choice' && t.options) {
+      if (t.options.some((o) => Boolean(o.color))) {
+        return (
+          <div key={t.id} className="space-y-1.5">
+            <span className="block text-[13px] font-medium text-[var(--ink-2)]">{t.label}</span>
+            <div role="radiogroup" aria-label={t.label} className="flex flex-wrap gap-1.5">
+              {t.options.map((o) => {
+                const sel = o.value === (t.selected ?? '');
+                return (
+                  <button
+                    key={o.value}
+                    type="button"
+                    role="radio"
+                    aria-checked={sel}
+                    onClick={() => onDiscrete(t, o.value)}
+                    className={`inline-flex h-8 touch-manipulation items-center gap-1.5 rounded-full px-2.5 text-xs font-semibold transition-colors ${
+                      sel ? 'bg-[var(--ink-1)] text-[var(--surface-0)]' : 'bg-[var(--surface-2)] text-[var(--ink-2)] hover:text-[var(--ink-1)]'
+                    }`}
+                  >
+                    {o.color && (
+                      <span aria-hidden="true" className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: o.color }} />
+                    )}
+                    <span>{o.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        );
+      }
       if (t.options.length <= 4) {
         return (
           <div key={t.id} className="space-y-1.5">
@@ -306,6 +400,21 @@ function DesktopToolList({
     }
     if (t.kind === 'color') {
       return <ColorRow key={t.id} label={t.label} value={t.color ?? '#ffffff'} onStartEdit={onStart} onChange={(hex) => t.apply(hex)} />;
+    }
+    if (t.kind === 'action') {
+      return (
+        <button
+          key={t.id}
+          type="button"
+          onClick={() => onDiscrete(t)}
+          className={`inline-flex h-9 items-center gap-1.5 rounded-[var(--radius-control)] px-3 text-xs font-semibold ${
+            t.danger ? 'bg-[var(--danger-soft)] text-[var(--danger-tone)]' : 'bg-[var(--surface-2)] text-[var(--ink-2)] hover:text-[var(--ink-1)]'
+          }`}
+        >
+          <t.icon className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+          {t.label}
+        </button>
+      );
     }
     return null;
   };

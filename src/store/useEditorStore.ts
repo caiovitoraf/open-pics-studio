@@ -1,6 +1,12 @@
 import { create } from 'zustand';
 import { FILM_STOCKS } from '../effects/filmStocks';
 import {
+  hasNonDefaultHsl,
+  hasNonDefaultToneCurve,
+  isIdentityCurveChannel,
+  sanitizeCurvePoints,
+} from '../effects/controlSchemas';
+import {
   createDefaultRecipe,
   createEffectLayer,
   createFilmLayer,
@@ -23,10 +29,16 @@ import type {
   ExportOptions,
   FilmLayerParams,
   FilmStockId,
+  HslAdjustments,
+  HslChannelAdjustment,
+  HslChannelId,
   MaskSettings,
   PostSettings,
   PreAdjustments,
   SavedPreset,
+  ToneCurveChannel,
+  ToneCurvePoint,
+  ToneCurveSettings,
 } from '../types/editor';
 import { normalizeRecipe } from './recipeCodec';
 
@@ -199,14 +211,32 @@ interface EditorState {
   resetLayerParams: (id: string) => void;
   resetLayerMask: (id: string) => void;
 
-  // Global Pre / Post / Crop
+  // Global Pre / Post / Crop / Pro Color
   updatePre: (patch: Partial<PreAdjustments>) => void;
+  setHslChannel: (channel: HslChannelId, patch: Partial<HslChannelAdjustment>) => void;
+  resetHsl: () => void;
+  setToneCurve: (channel: ToneCurveChannel, points: ToneCurvePoint[]) => void;
+  resetToneCurve: () => void;
   updatePost: (patch: Partial<PostSettings>) => void;
   updateCrop: (patch: Partial<CropSettings>) => void;
   resetPre: () => void;
   resetPost: () => void;
   resetCrop: () => void;
   resetAll: () => void;
+
+  // Clipboard & A/B Snapshots & Eyedropper
+  copiedRecipe: EditorRecipe | null;
+  copyRecipe: () => void;
+  pasteRecipe: () => boolean;
+  snapshotA: EditorRecipe | null;
+  snapshotB: EditorRecipe | null;
+  activeSnapshot: 'A' | 'B' | null;
+  saveSnapshot: (slot: 'A' | 'B') => void;
+  loadSnapshot: (slot: 'A' | 'B') => boolean;
+  eyedropperActive: boolean;
+  setEyedropperActive: (active: boolean) => void;
+  stageZoom: number;
+  setStageZoom: (zoom: number) => void;
 
   randomizeCreative: () => void;
   applyRecipe: (recipe: EditorRecipe) => void;
@@ -232,6 +262,7 @@ function createDefaultExportOptions(): ExportOptions {
     borderPadding: 0.06,
     borderCaption: true,
     customCaption: '',
+    exifMode: 'strip-gps',
   };
 }
 
@@ -337,6 +368,12 @@ export const useEditorStore = create<EditorState>((set, get) => {
     exportModalOpen: false,
     presetModalOpen: false,
     exportOptions: createDefaultExportOptions(),
+    copiedRecipe: null,
+    snapshotA: null,
+    snapshotB: null,
+    activeSnapshot: null,
+    eyedropperActive: false,
+    stageZoom: 1,
 
     commitSnapshot: () => set(pushHistory(get().recipe)),
     beginGesture: () => {
@@ -392,6 +429,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
         editorTab,
         lastTabViaKeyboard: viaKeyboard,
         maskEditingActive: editorTab === 'layers' ? s.maskEditingActive : false,
+        eyedropperActive: editorTab === 'adjust' ? s.eyedropperActive : false,
         addingLayer: editorTab === 'looks' ? s.addingLayer : false,
       })),
     setMaskEditingActive: (maskEditingActive) => set({ maskEditingActive }),
@@ -609,8 +647,108 @@ export const useEditorStore = create<EditorState>((set, get) => {
     },
 
     updatePre: (patch) => set((s) => ({ recipe: { ...s.recipe, pre: { ...s.recipe.pre, ...patch } } })),
+    setHslChannel: (channel, patch) =>
+      set((s) => {
+        const currMap: HslAdjustments = { ...(s.recipe.pre.hsl ?? {}) };
+        const prevCh: HslChannelAdjustment = currMap[channel] ?? { hue: 0, saturation: 0, luminance: 0 };
+        const nextCh: HslChannelAdjustment = { ...prevCh, ...patch };
+        if (Math.abs(nextCh.hue) <= 0.5 && Math.abs(nextCh.saturation) <= 0.5 && Math.abs(nextCh.luminance) <= 0.5) {
+          delete currMap[channel];
+        } else {
+          currMap[channel] = nextCh;
+        }
+        const nextPre: PreAdjustments = { ...s.recipe.pre };
+        if (hasNonDefaultHsl(currMap)) {
+          nextPre.hsl = currMap;
+        } else {
+          delete nextPre.hsl;
+        }
+        return { recipe: { ...s.recipe, pre: nextPre } };
+      }),
+    resetHsl: () =>
+      set((s) => {
+        const nextPre: PreAdjustments = { ...s.recipe.pre };
+        delete nextPre.hsl;
+        return { ...pushHistory(s.recipe), recipe: { ...s.recipe, pre: nextPre } };
+      }),
+    setToneCurve: (channel, points) =>
+      set((s) => {
+        const cleanPts = sanitizeCurvePoints(points);
+        const nextCurve: ToneCurveSettings = { ...(s.recipe.pre.toneCurve ?? {}) };
+        if (isIdentityCurveChannel(cleanPts)) {
+          delete nextCurve[channel];
+        } else {
+          nextCurve[channel] = cleanPts;
+        }
+        const nextPre: PreAdjustments = { ...s.recipe.pre };
+        if (hasNonDefaultToneCurve(nextCurve)) {
+          nextPre.toneCurve = nextCurve;
+        } else {
+          delete nextPre.toneCurve;
+        }
+        return { recipe: { ...s.recipe, pre: nextPre } };
+      }),
+    resetToneCurve: () =>
+      set((s) => {
+        const nextPre: PreAdjustments = { ...s.recipe.pre };
+        delete nextPre.toneCurve;
+        return { ...pushHistory(s.recipe), recipe: { ...s.recipe, pre: nextPre } };
+      }),
     updatePost: (patch) => set((s) => ({ recipe: { ...s.recipe, post: { ...s.recipe.post, ...patch } } })),
     updateCrop: (patch) => set((s) => ({ recipe: { ...s.recipe, crop: { ...s.recipe.crop, ...patch } } })),
+
+    copyRecipe: () => {
+      set({ copiedRecipe: cloneRecipe(get().recipe) });
+    },
+    pasteRecipe: () => {
+      const { copiedRecipe, recipe: prev } = get();
+      if (!copiedRecipe) return false;
+      const cloned = cloneRecipe(copiedRecipe);
+      // Preserve destination framing while transferring look layers, adjustments, and texture.
+      const next: EditorRecipe = {
+        ...cloned,
+        crop: { ...prev.crop },
+      };
+      const lastLayer = next.layers[next.layers.length - 1] ?? null;
+      set({
+        ...pushHistory(prev),
+        recipe: next,
+        selectedLayerId: lastLayer?.id ?? null,
+        soloLayerId: null,
+        addingLayer: false,
+        lastTransitionTs: Date.now(),
+      });
+      return true;
+    },
+
+    saveSnapshot: (slot) => {
+      const snap = cloneRecipe(get().recipe);
+      if (slot === 'A') {
+        set({ snapshotA: snap, activeSnapshot: 'A' });
+      } else {
+        set({ snapshotB: snap, activeSnapshot: 'B' });
+      }
+    },
+    loadSnapshot: (slot) => {
+      const st = get();
+      const target = slot === 'A' ? st.snapshotA : st.snapshotB;
+      if (!target) return false;
+      const next = cloneRecipe(target);
+      const lastLayer = next.layers[next.layers.length - 1] ?? null;
+      set({
+        ...pushHistory(st.recipe),
+        recipe: next,
+        activeSnapshot: slot,
+        selectedLayerId: lastLayer?.id ?? null,
+        soloLayerId: null,
+        addingLayer: false,
+        lastTransitionTs: Date.now(),
+      });
+      return true;
+    },
+
+    setEyedropperActive: (eyedropperActive) => set({ eyedropperActive }),
+    setStageZoom: (stageZoom) => set({ stageZoom }),
 
     resetPre: () => set((s) => ({ ...pushHistory(s.recipe), recipe: { ...s.recipe, pre: { ...DEFAULT_PRE } } })),
     resetPost: () => set((s) => ({ ...pushHistory(s.recipe), recipe: { ...s.recipe, post: { ...DEFAULT_POST } } })),
@@ -828,7 +966,8 @@ export function getSelectedLayer(
 }
 
 export function hasNonDefaultPre(pre: PreAdjustments): boolean {
-  return (Object.keys(DEFAULT_PRE) as (keyof PreAdjustments)[]).some((k) => pre[k] !== DEFAULT_PRE[k]);
+  const baseDirty = (Object.keys(DEFAULT_PRE) as (keyof PreAdjustments)[]).some((k) => pre[k] !== DEFAULT_PRE[k]);
+  return baseDirty || hasNonDefaultHsl(pre.hsl) || hasNonDefaultToneCurve(pre.toneCurve);
 }
 
 export function hasActivePost(post: PostSettings): boolean {

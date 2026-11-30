@@ -29,6 +29,8 @@ interface CanvasViewportProps {
   /** Remounts the WebGL engine with a fresh canvas/context, keeping the current photo and edit. */
   onRetryEngine?: () => void;
   onOpenPhoto?: () => void;
+  /** Samples neutral white-balance RGB at normalized canvas coordinates (0..1, top-down). */
+  onSampleWhiteBalance?: (uvX: number, uvY: number) => void;
 }
 
 function isDroppedImageFile(file: File): boolean {
@@ -43,10 +45,11 @@ export const CanvasViewport = memo(function CanvasViewport({
   isLoadingImage = false,
   engineError = null,
   histogram,
-  supportsFloatFbo,
+  supportsFloatFbo: _supportsFloatFbo,
   onFileDrop,
   onRetryEngine,
   onOpenPhoto,
+  onSampleWhiteBalance,
 }: CanvasViewportProps) {
   const {
     layers,
@@ -54,6 +57,7 @@ export const CanvasViewport = memo(function CanvasViewport({
     selectedLayerId,
     editorTab,
     maskEditingActive,
+    eyedropperActive,
     lastTransitionTs,
     isComparingHold,
     splitCompareEnabled,
@@ -61,6 +65,8 @@ export const CanvasViewport = memo(function CanvasViewport({
     splitAxis,
     showHistogram,
     setComparingHold,
+    setEyedropperActive,
+    setStageZoom,
     toggleSplitCompare,
     setSplitComparePos,
     toggleHistogram,
@@ -74,6 +80,7 @@ export const CanvasViewport = memo(function CanvasViewport({
       selectedLayerId: s.selectedLayerId,
       editorTab: s.editorTab,
       maskEditingActive: s.maskEditingActive,
+      eyedropperActive: s.eyedropperActive,
       lastTransitionTs: s.lastTransitionTs,
       isComparingHold: s.isComparingHold,
       splitCompareEnabled: s.splitCompareEnabled,
@@ -81,6 +88,8 @@ export const CanvasViewport = memo(function CanvasViewport({
       splitAxis: s.splitAxis,
       showHistogram: s.showHistogram,
       setComparingHold: s.setComparingHold,
+      setEyedropperActive: s.setEyedropperActive,
+      setStageZoom: s.setStageZoom,
       toggleSplitCompare: s.toggleSplitCompare,
       setSplitComparePos: s.setSplitComparePos,
       toggleHistogram: s.toggleHistogram,
@@ -147,13 +156,52 @@ export const CanvasViewport = memo(function CanvasViewport({
     return () => window.clearTimeout(id);
   }, [lastTransitionTs]);
 
+  // Debounce stageZoom updates (~180ms) after zoom settles so controller renders crisp detail tiles (PF-04).
+  useEffect(() => {
+    const id = window.setTimeout(() => setStageZoom(zoom), 180);
+    return () => window.clearTimeout(id);
+  }, [zoom, setStageZoom]);
+
   const outDims = imageMeta ? computeCropGeometry(imageMeta.width, imageMeta.height, crop) : null;
+  const turns = ((crop.quarterTurns % 4) + 4) % 4;
+  const swapped = turns % 2 === 1;
+  const uncroppedW = imageMeta ? (swapped ? imageMeta.height : imageMeta.width) : 1;
+  const uncroppedH = imageMeta ? (swapped ? imageMeta.width : imageMeta.height) : 1;
+
+  const cropOverlayMetrics = (() => {
+    if (!imageMeta || !outDims) return null;
+    const theta = Math.abs((crop.rotation * Math.PI) / 180);
+    const cosT = Math.cos(theta);
+    const sinT = Math.sin(theta);
+    const cropWFrac = Math.min(1, Math.max(0.05, outDims.outWidth / outDims.autoZoom / uncroppedW));
+    const cropHFrac = Math.min(1, Math.max(0.05, outDims.outHeight / outDims.autoZoom / uncroppedH));
+    const effRotW = (outDims.outWidth * cosT + outDims.outHeight * sinT) / outDims.autoZoom;
+    const effRotH = (outDims.outWidth * sinT + outDims.outHeight * cosT) / outDims.autoZoom;
+    const maxOffsetX = Math.max(0, 0.5 * (1 - effRotW / uncroppedW));
+    const maxOffsetY = Math.max(0, 0.5 * (1 - effRotH / uncroppedH));
+    const cx = 0.5 + (crop.panX ?? 0) * maxOffsetX;
+    const cy = 0.5 - (crop.panY ?? 0) * maxOffsetY;
+    const left = Math.max(0, Math.min(1 - cropWFrac, cx - cropWFrac * 0.5));
+    const top = Math.max(0, Math.min(1 - cropHFrac, cy - cropHFrac * 0.5));
+    return {
+      left,
+      top,
+      width: cropWFrac,
+      height: cropHFrac,
+      maxOffsetX,
+      maxOffsetY,
+      hasSlack: maxOffsetX > 0.002 || maxOffsetY > 0.002,
+    };
+  })();
+
   const fittedFrame = (() => {
     if (!outDims || stageSize.width <= 32 || stageSize.height <= 32) return null;
     const pad = stageSize.width < 640 ? 16 : 28;
     const availW = Math.max(64, stageSize.width - pad);
     const availH = Math.max(64, stageSize.height - pad);
-    const ratio = outDims.outWidth / Math.max(1, outDims.outHeight);
+    const frameW = editorTab === 'crop' ? uncroppedW : outDims.outWidth;
+    const frameH = editorTab === 'crop' ? uncroppedH : outDims.outHeight;
+    const ratio = frameW / Math.max(1, frameH);
     let w = availW;
     let h = w / ratio;
     if (h > availH) {
@@ -257,7 +305,9 @@ export const CanvasViewport = memo(function CanvasViewport({
     };
   }, [cancelHoldTimer, setComparingHold, toggleHistogram, toggleSplitCompare]);
 
-  const canDirectCropPan = editorTab === 'crop' && crop.aspect !== 'original' && zoom <= 1.02;
+  const isEyedropper = eyedropperActive && editorTab === 'adjust' && Boolean(imageMeta);
+  const canDirectCropPan =
+    !isEyedropper && editorTab === 'crop' && Boolean(cropOverlayMetrics?.hasSlack) && zoom <= 1.02;
 
   const handlePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if ((e.target as HTMLElement).closest('button, input, a, select, [role="slider"]')) return;
@@ -269,6 +319,10 @@ export const CanvasViewport = memo(function CanvasViewport({
 
     if (pointers.current.size === 1) {
       downOriginRef.current = { x: e.clientX, y: e.clientY };
+      if (isEyedropper) {
+        cancelHoldTimer();
+        return;
+      }
       const now = Date.now();
       const distFromLast = Math.hypot(e.clientX - lastTap.current.x, e.clientY - lastTap.current.y);
       if (now - lastTap.current.time < 280 && distFromLast < 28) {
@@ -343,7 +397,7 @@ export const CanvasViewport = memo(function CanvasViewport({
         const dy = midY - pinchStartMid.current.y;
         setPan(clampPan(pinchStartMid.current.px + dx, pinchStartMid.current.py + dy, nextZoom));
       }
-    } else if (pointers.current.size === 1 && cropPanAnchor.current && fittedFrame) {
+    } else if (pointers.current.size === 1 && cropPanAnchor.current && fittedFrame && cropOverlayMetrics) {
       const dx = e.clientX - cropPanAnchor.current.x;
       const dy = e.clientY - cropPanAnchor.current.y;
       if (Math.hypot(dx, dy) > 3) {
@@ -351,14 +405,36 @@ export const CanvasViewport = memo(function CanvasViewport({
           cropPanAnchor.current.committed = true;
           commitSnapshot();
         }
-        const nextPanX = Math.max(
-          -1,
-          Math.min(1, Number((cropPanAnchor.current.panX - (dx / fittedFrame.width) * 2.2).toFixed(2)))
-        );
-        const nextPanY = Math.max(
-          -1,
-          Math.min(1, Number((cropPanAnchor.current.panY - (dy / fittedFrame.height) * 2.2).toFixed(2)))
-        );
+        const nextPanX =
+          cropOverlayMetrics.maxOffsetX > 0.002
+            ? Math.max(
+                -1,
+                Math.min(
+                  1,
+                  Number(
+                    (
+                      cropPanAnchor.current.panX +
+                      dx / (fittedFrame.width * cropOverlayMetrics.maxOffsetX)
+                    ).toFixed(2)
+                  )
+                )
+              )
+            : cropPanAnchor.current.panX;
+        const nextPanY =
+          cropOverlayMetrics.maxOffsetY > 0.002
+            ? Math.max(
+                -1,
+                Math.min(
+                  1,
+                  Number(
+                    (
+                      cropPanAnchor.current.panY -
+                      dy / (fittedFrame.height * cropOverlayMetrics.maxOffsetY)
+                    ).toFixed(2)
+                  )
+                )
+              )
+            : cropPanAnchor.current.panY;
         updateCrop({ panX: nextPanX, panY: nextPanY });
       }
     } else if (pointers.current.size === 1 && panAnchor.current && zoomRef.current > 1.02) {
@@ -369,6 +445,13 @@ export const CanvasViewport = memo(function CanvasViewport({
   };
 
   const handlePointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const wasSingleTap =
+      isEyedropper &&
+      e.type === 'pointerup' &&
+      pointers.current.size === 1 &&
+      downOriginRef.current !== null &&
+      Math.hypot(e.clientX - downOriginRef.current.x, e.clientY - downOriginRef.current.y) <= 8;
+
     pointers.current.delete(e.pointerId);
     cancelHoldTimer();
     if (pointers.current.size < 2) {
@@ -380,6 +463,14 @@ export const CanvasViewport = memo(function CanvasViewport({
       const remaining = Array.from(pointers.current.values())[0];
       panAnchor.current = { x: remaining.x, y: remaining.y, px: panRef.current.x, py: panRef.current.y };
     } else if (pointers.current.size === 0) {
+      if (wasSingleTap && canvasRef.current) {
+        const rect = canvasRef.current.getBoundingClientRect();
+        const uvX = (e.clientX - rect.left) / Math.max(1, rect.width);
+        const uvY = (e.clientY - rect.top) / Math.max(1, rect.height);
+        if (uvX >= 0 && uvX <= 1 && uvY >= 0 && uvY <= 1) {
+          onSampleWhiteBalance?.(uvX, uvY);
+        }
+      }
       panAnchor.current = null;
       cropPanAnchor.current = null;
       downOriginRef.current = null;
@@ -420,8 +511,25 @@ export const CanvasViewport = memo(function CanvasViewport({
           const file = e.dataTransfer.files?.[0];
           if (file && isDroppedImageFile(file)) onFileDrop(file);
         }}
-        className="relative flex min-h-0 flex-1 touch-none items-center justify-center overflow-hidden p-2 select-none [-webkit-touch-callout:none] sm:p-4"
+        className={`relative flex min-h-0 flex-1 touch-none items-center justify-center overflow-hidden p-2 select-none [-webkit-touch-callout:none] sm:p-4 ${
+          isEyedropper ? 'cursor-crosshair' : ''
+        }`}
       >
+        {isEyedropper && (
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            className="absolute top-3 left-1/2 z-30 flex max-w-[92vw] -translate-x-1/2 items-center gap-2 rounded-full border border-[var(--border-strong)] bg-[var(--surface-1)] py-1 pr-1.5 pl-3.5 text-xs text-[var(--ink-1)] shadow-lg"
+          >
+            <span className="truncate font-medium">Toque em uma área neutra (cinza/branco)</span>
+            <button
+              type="button"
+              onClick={() => setEyedropperActive(false)}
+              className="flex h-8 shrink-0 touch-manipulation items-center rounded-full bg-[var(--surface-3)] px-3 text-xs font-semibold text-[var(--accent)] hover:brightness-110 [@media(pointer:coarse)]:min-h-[44px]"
+            >
+              Cancelar
+            </button>
+          </div>
+        )}
         {isDragOver && (
           <div className="pointer-events-none absolute inset-3 z-30 flex items-center justify-center rounded-3xl border-2 border-dashed border-[var(--accent)] bg-[var(--overlay-scrim)]">
             <span className="rounded-full border border-[var(--accent)] bg-[var(--surface-1)] px-5 py-2.5 text-xs font-bold text-[var(--accent)]">
@@ -534,19 +642,47 @@ export const CanvasViewport = memo(function CanvasViewport({
                   }`}
                 />
 
-                {showCropOverlay && (
-                  <div className="pointer-events-none absolute inset-0 overflow-hidden border-2 border-[var(--accent)]">
-                    <div className="absolute inset-y-0 left-1/3 w-px bg-white/35" />
-                    <div className="absolute inset-y-0 left-2/3 w-px bg-white/35" />
-                    <div className="absolute inset-x-0 top-1/3 h-px bg-white/35" />
-                    <div className="absolute inset-x-0 top-2/3 h-px bg-white/35" />
-                    {canDirectCropPan && (
-                      <span className="absolute bottom-2 left-1/2 -translate-x-1/2 rounded-full border border-[var(--border-subtle)] bg-[#0b0b0c]/88 px-3 py-1 text-xs font-medium whitespace-nowrap text-[var(--ink-1)]">
-                        Arraste a foto para enquadrar
-                      </span>
-                    )}
-                  </div>
-                )}
+                {showCropOverlay && cropOverlayMetrics && (() => {
+                  const x = Number((cropOverlayMetrics.left * 100).toFixed(3));
+                  const y = Number((cropOverlayMetrics.top * 100).toFixed(3));
+                  const w = Number((cropOverlayMetrics.width * 100).toFixed(3));
+                  const h = Number((cropOverlayMetrics.height * 100).toFixed(3));
+                  return (
+                    <div className="pointer-events-none absolute inset-0 overflow-hidden">
+                      <svg
+                        aria-hidden="true"
+                        viewBox="0 0 100 100"
+                        preserveAspectRatio="none"
+                        className="absolute inset-0 h-full w-full"
+                      >
+                        <path
+                          fillRule="evenodd"
+                          fill="rgba(6, 6, 7, 0.62)"
+                          d={`M0,0 H100 V100 H0 Z M${x},${y} h${w} v${h} h${-w} z`}
+                        />
+                      </svg>
+                      <div
+                        className="absolute border border-white/75"
+                        style={{ left: `${x}%`, top: `${y}%`, width: `${w}%`, height: `${h}%` }}
+                      >
+                        <div className="absolute inset-y-0 left-1/3 w-px bg-white/35" />
+                        <div className="absolute inset-y-0 left-2/3 w-px bg-white/35" />
+                        <div className="absolute inset-x-0 top-1/3 h-px bg-white/35" />
+                        <div className="absolute inset-x-0 top-2/3 h-px bg-white/35" />
+                        {/* Corner brackets */}
+                        <span className="absolute -top-[2px] -left-[2px] h-3.5 w-3.5 border-t-2 border-l-2 border-[var(--accent)]" />
+                        <span className="absolute -top-[2px] -right-[2px] h-3.5 w-3.5 border-t-2 border-r-2 border-[var(--accent)]" />
+                        <span className="absolute -bottom-[2px] -left-[2px] h-3.5 w-3.5 border-b-2 border-l-2 border-[var(--accent)]" />
+                        <span className="absolute -right-[2px] -bottom-[2px] h-3.5 w-3.5 border-r-2 border-b-2 border-[var(--accent)]" />
+                      </div>
+                      {canDirectCropPan && (
+                        <span className="absolute bottom-2 left-1/2 -translate-x-1/2 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-1)] px-3 py-1 text-xs font-medium whitespace-nowrap text-[var(--ink-1)]">
+                          Arraste para enquadrar
+                        </span>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 {/* Spatial Mask Visual Guide (Circle / Linear line) + Draggable Crosshair */}
                 {showMaskHandle && selectedLayer && (

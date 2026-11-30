@@ -12,8 +12,9 @@ uniform float u_rotationRad;
 uniform float u_autoZoom;
 uniform vec2 u_flip;
 uniform vec2 u_panOffset;
+uniform int u_cropPreviewMode;
 
-vec2 mapCropUv(vec2 outUv) {
+vec2 mapCropUvRaw(vec2 outUv) {
   vec2 p = (outUv - 0.5) * u_flip;
   p /= max(0.001, u_autoZoom);
 
@@ -29,7 +30,11 @@ vec2 mapCropUv(vec2 outUv) {
   // Source texture is uploaded top-down (UNPACK_FLIP_Y_WEBGL = 0), while WebGL output is bottom-up
   vec2 srcUv = vec2(rot.x / srcAspect, rot.y) * u_cropScale + 0.5;
   srcUv.y = 1.0 - srcUv.y;
-  return clamp(srcUv, 0.0, 1.0);
+  return srcUv;
+}
+
+vec2 mapCropUv(vec2 outUv) {
+  return clamp(mapCropUvRaw(outUv), 0.0, 1.0);
 }
 `;
 
@@ -47,13 +52,20 @@ ${CROP_UV_HELPER}
 
 void main() {
   vec2 fullUv = u_tileOffset + v_uv * u_tileScale;
-  fragColor = vec4(texture(u_tex, mapCropUv(fullUv)).rgb, 1.0);
+  vec2 rawSrcUv = mapCropUvRaw(fullUv);
+  if (u_cropPreviewMode == 1) {
+    if (rawSrcUv.x < 0.0 || rawSrcUv.x > 1.0 || rawSrcUv.y < 0.0 || rawSrcUv.y > 1.0) {
+      fragColor = vec4(0.043, 0.043, 0.047, 1.0);
+      return;
+    }
+  }
+  fragColor = vec4(texture(u_tex, clamp(rawSrcUv, 0.0, 1.0)).rgb, 1.0);
 }
 `;
 
 /**
  * Pass 1: Crop/Rotate/Pan/Flip + Darkroom Pre-Adjustments
- * (Exposure, Contrast, Highlights, Shadows, Gamma, Vibrance, Saturation, Hue, Temp/Tint, Sharpen/Blur, Invert)
+ * (Exposure, Contrast, Highlights, Shadows, Gamma, Vibrance, Saturation, Hue, Temp/Tint, Sharpen/Blur, 8-Band HSL, ToneCurve, Invert)
  */
 export const PREPROCESS_FRAG = `#version 300 es
 precision highp float;
@@ -78,7 +90,20 @@ uniform float u_sharpen;
 uniform float u_blur;
 uniform int u_invert;
 
+uniform int u_hasHsl;
+uniform vec3 u_hsl[8];
+uniform int u_hasCurve;
+uniform sampler2D u_curveLut;
+
 ${GLSL_COMMON}
+
+const float HSL_CENTERS[8] = float[8](0.0, 28.0, 58.0, 120.0, 185.0, 225.0, 272.0, 320.0);
+
+float preHueBandWeight(float hDeg, float centerDeg) {
+  float d = abs(mod(hDeg - centerDeg + 540.0, 360.0) - 180.0);
+  float t = clamp(1.0 - d / 45.0, 0.0, 1.0);
+  return 0.5 - 0.5 * cos(t * 3.14159265);
+}
 
 vec3 sampleSrc(vec2 fullOutUv) {
   return texture(u_tex, mapCropUv(fullOutUv)).rgb;
@@ -86,6 +111,13 @@ vec3 sampleSrc(vec2 fullOutUv) {
 
 void main() {
   vec2 fullUv = u_tileOffset + v_uv * u_tileScale;
+  if (u_cropPreviewMode == 1) {
+    vec2 rawSrcUv = mapCropUvRaw(fullUv);
+    if (rawSrcUv.x < 0.0 || rawSrcUv.x > 1.0 || rawSrcUv.y < 0.0 || rawSrcUv.y > 1.0) {
+      fragColor = vec4(0.043, 0.043, 0.047, 1.0);
+      return;
+    }
+  }
   vec2 px = 1.0 / max(u_outRes, vec2(1.0));
   vec3 col = sampleSrc(fullUv);
 
@@ -173,6 +205,45 @@ void main() {
     hsl.x = fract(hsl.x + u_hue / 360.0);
     hsl.y = clamp(hsl.y * (1.0 + u_saturation * 0.01), 0.0, 1.0);
     col = hsl2rgb(hsl) * peak;
+  }
+
+  // 8-band selective HSL (Vermelho..Magenta) applied BEFORE ToneCurve with smooth chroma gate
+  if (u_hasHsl == 1) {
+    float peak = max(1.0, max(col.r, max(col.g, col.b)));
+    vec3 normCol = clamp(col / peak, 0.0, 1.0);
+    vec3 hsl = rgb2hsl(normCol);
+    float chromaGate = smoothstep(0.03, 0.22, hsl.y);
+    if (chromaGate > 0.001) {
+      float hDeg = hsl.x * 360.0;
+      float dHue = 0.0;
+      float dSat = 0.0;
+      float dLum = 0.0;
+      float sumW = 0.0;
+      for (int i = 0; i < 8; i++) {
+        float w = preHueBandWeight(hDeg, HSL_CENTERS[i]);
+        dHue += w * u_hsl[i].x;
+        dSat += w * u_hsl[i].y;
+        dLum += w * u_hsl[i].z;
+        sumW += w;
+      }
+      float norm = max(1.0, sumW);
+      dHue = (dHue / norm) * chromaGate;
+      dSat = (dSat / norm) * chromaGate;
+      dLum = (dLum / norm) * chromaGate;
+      hsl.x = fract(hsl.x + (dHue * 32.0) / 360.0);
+      hsl.y = clamp(hsl.y * (1.0 + dSat), 0.0, 1.0);
+      hsl.z = clamp(hsl.z + dLum * 0.35 * (0.25 + 0.75 * hsl.z) * (1.0 - hsl.z * 0.35), 0.0, 1.0);
+      col = hsl2rgb(hsl) * peak;
+    }
+  }
+
+  // 1D ToneCurve LUT (256x1 RGBA) preserving HDR headroom > 1.0
+  if (u_hasCurve == 1) {
+    vec3 cIn = clamp(col, 0.0, 1.0);
+    float cr = texture(u_curveLut, vec2((cIn.r * 255.0 + 0.5) / 256.0, 0.5)).r;
+    float cg = texture(u_curveLut, vec2((cIn.g * 255.0 + 0.5) / 256.0, 0.5)).g;
+    float cb = texture(u_curveLut, vec2((cIn.b * 255.0 + 0.5) / 256.0, 0.5)).b;
+    col = mix(col, vec3(cr, cg, cb), step(vec3(0.0), col) * (1.0 - step(vec3(1.0001), col)));
   }
 
   if (u_invert == 1) {

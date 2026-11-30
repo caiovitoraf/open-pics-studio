@@ -4,6 +4,7 @@ import { toErrorDiffusionParams, toPixelSortParams } from './cpuParams';
 import { clampProportional, computeCropGeometry, computeResolutionScale } from './cropMath';
 import { triggerBlobDownload } from './downloadHelper';
 import type { WorkerRequest, WorkerResponse } from './effectWorker';
+import { extractSanitizedExifSegment, injectExifIntoJpegBlob } from './exifHelper';
 import {
   decodeSourceBitmapForExport,
   type LoadedImageSource,
@@ -334,7 +335,8 @@ async function renderWithRenderer(
   options: ExportOptions,
   luts: StoredLutRecord[],
   onProgress?: (pct: number) => void,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  exifSegment: Uint8Array | null = null
 ): Promise<ExportResult> {
   throwIfAborted(signal);
   onProgress?.(5);
@@ -528,13 +530,17 @@ async function renderWithRenderer(
 
     const finalW = finalCanvas.width;
     const finalH = finalCanvas.height;
-    const blob = await new Promise<Blob>((resolve, reject) => {
+    let blob = await new Promise<Blob>((resolve, reject) => {
       finalCanvas!.toBlob(
         (b) => (b ? resolve(b) : reject(new Error('Falha ao codificar imagem final.'))),
         effectiveFormat,
         effectiveFormat === 'image/png' ? undefined : options.quality
       );
     });
+
+    if (effectiveFormat === 'image/jpeg' && exifSegment) {
+      blob = await injectExifIntoJpegBlob(blob, exifSegment);
+    }
 
     throwIfAborted(signal);
     onProgress?.(100);
@@ -585,6 +591,17 @@ export async function renderFullResolutionExport(
 
     const ios = isIOSDevice();
     const maxArea = ios ? getSafeCanvasMaxArea() : Number.POSITIVE_INFINITY;
+    const willEncodeJpeg =
+      options.format === 'image/jpeg' ||
+      (options.format === 'image/webp' && !isWebpEncodingSupported());
+    const exifSourceBlob =
+      'proxyBitmap' in source
+        ? (source.sourceBlob ?? (source as { file?: Blob | null }).file ?? null)
+        : null;
+    const exifSegment =
+      exifSourceBlob && willEncodeJpeg
+        ? await extractSanitizedExifSegment(exifSourceBlob, options.exifMode ?? 'strip-gps')
+        : null;
 
     if ('proxyBitmap' in source) {
       const resolved = await decodeSourceBitmapForExport(
@@ -607,7 +624,8 @@ export async function renderFullResolutionExport(
       options,
       luts,
       onProgress,
-      signal
+      signal,
+      exifSegment
     );
   } catch (err) {
     if (!(err instanceof DOMException && err.name === 'AbortError')) {
@@ -792,6 +810,10 @@ export async function runBatchExport(
   const renderer = new WebGLRenderer(glCanvas, true);
   const ios = isIOSDevice();
   const maxArea = ios ? getSafeCanvasMaxArea() : Number.POSITIVE_INFINITY;
+  const exifMode = options.exifMode ?? 'strip-gps';
+  const willEncodeJpeg =
+    options.format === 'image/jpeg' ||
+    (options.format === 'image/webp' && !isWebpEncodingSupported());
 
   try {
     for (let i = 0; i < files.length; i++) {
@@ -799,6 +821,9 @@ export async function runBatchExport(
       const file = files[i];
       onProgress(i + 1, files.length, file.name);
       try {
+        const exifSegment = willEncodeJpeg
+          ? await extractSanitizedExifSegment(file, exifMode)
+          : null;
         const { bitmap: fullBitmap, shouldClose } = await decodeSourceBitmapForExport(
           {
             file,
@@ -816,7 +841,8 @@ export async function runBatchExport(
             options,
             luts,
             undefined,
-            signal
+            signal,
+            exifSegment
           );
           let finalName = res.filename;
           let dup = 2;
