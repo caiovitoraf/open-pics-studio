@@ -396,6 +396,9 @@ export function App() {
       } else if (e.key === '?' && !e.ctrlKey && !e.metaKey) {
         e.preventDefault();
         setShortcutsOpen(true);
+      } else if (!e.ctrlKey && !e.metaKey && !e.altKey && /^[1-5]$/.test(e.key)) {
+        const tabs = ['looks', 'adjust', 'texture', 'crop', 'layers'] as const;
+        useEditorStore.getState().setEditorTab(tabs[Number(e.key) - 1]);
       }
     };
     const onPaste = (e: ClipboardEvent) => {
@@ -502,6 +505,12 @@ export function App() {
             <div className="studio-scroll min-h-0 flex-1 overflow-y-auto p-4">
               <AppErrorBoundary compact>{panels('desktop')}</AppErrorBoundary>
             </div>
+            {imageSource && (
+              <p className="truncate border-t border-[var(--border-subtle)] px-4 py-2 text-xs text-[var(--ink-3)]">
+                {imageSource.meta.name} · {imageSource.meta.width} × {imageSource.meta.height} px
+                {isWorkerBusy ? ' · processando…' : ''}
+              </p>
+            )}
           </aside>
         )}
       </div>
