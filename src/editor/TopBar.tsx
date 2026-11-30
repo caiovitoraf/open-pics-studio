@@ -1,4 +1,5 @@
 import {
+  Activity,
   BarChart3,
   Bookmark,
   Dices,
@@ -19,6 +20,7 @@ import {
 import { useShallow } from 'zustand/react/shallow';
 import { StudioDialog } from '../components/StudioDialog';
 import { BrandMark } from '../components/ui/BrandMark';
+import { formatDiagnosticReport } from '../engine/iosDiagnostics';
 import { hasActivePost, hasNonDefaultCrop, hasNonDefaultPre, useEditorStore } from '../store/useEditorStore';
 import { Button, IconButton } from '../ui/primitives';
 import { toast, useToast } from '../ui/toast';
@@ -125,10 +127,11 @@ interface AppMenuProps {
   onOpenRecipes: () => void;
   onImportLut: () => void;
   onShowShortcuts: () => void;
+  hasImage: boolean;
 }
 
 /** "⋯" sheet: secondary actions, in plain words. */
-export function AppMenu({ open, onClose, onOpenRecipes, onImportLut, onShowShortcuts }: AppMenuProps) {
+export function AppMenu({ open, onClose, onOpenRecipes, onImportLut, onShowShortcuts, hasImage }: AppMenuProps) {
   const s = useEditorStore(
     useShallow((st) => ({
       split: st.splitCompareEnabled,
@@ -147,6 +150,17 @@ export function AppMenu({ open, onClose, onOpenRecipes, onImportLut, onShowShort
     fn();
   };
 
+  const copyDiagnosticReport = async () => {
+    onClose();
+    const report = formatDiagnosticReport();
+    try {
+      await navigator.clipboard.writeText(report);
+      toast('Relatório de diagnóstico copiado.');
+    } catch {
+      toast('Não foi possível copiar o diagnóstico.');
+    }
+  };
+
   return (
     <StudioDialog open={open} onClose={onClose} title="Mais opções">
       <div className="space-y-4 pb-2">
@@ -154,14 +168,15 @@ export function AppMenu({ open, onClose, onOpenRecipes, onImportLut, onShowShort
           <MenuItem icon={Bookmark} label="Receitas e sincronização" hint="Salvar, compartilhar por link ou QR" onClick={run(onOpenRecipes)} />
           <MenuItem
             icon={Dices}
-            label="Surpreenda-me"
+            label="Explorar"
             hint="Uma combinação aleatória de looks"
+            disabled={!hasImage}
             onClick={run(() => {
               s.randomizeCreative();
               toast('Combinação aleatória aplicada.', { label: 'Desfazer', run: s.undo });
             })}
           />
-          <MenuItem icon={FileUp} label="Importar LUT .cube" onClick={run(onImportLut)} />
+          <MenuItem icon={FileUp} label="Importar LUT .cube" disabled={!hasImage} onClick={run(onImportLut)} />
         </MenuGroup>
 
         <MenuGroup>
@@ -169,20 +184,22 @@ export function AppMenu({ open, onClose, onOpenRecipes, onImportLut, onShowShort
             icon={SplitSquareHorizontal}
             label="Antes e depois lado a lado"
             checked={s.split}
+            disabled={!hasImage}
             onChange={s.toggleSplitCompare}
           />
-          {s.split && (
+          {hasImage && s.split && (
             <MenuItem
               icon={s.axis === 0 ? SplitSquareVertical : SplitSquareHorizontal}
               label={s.axis === 0 ? 'Dividir na horizontal' : 'Dividir na vertical'}
               onClick={s.toggleSplitAxis}
             />
           )}
-          <MenuSwitch icon={BarChart3} label="Histograma" checked={s.histogram} onChange={s.toggleHistogram} />
+          <MenuSwitch icon={BarChart3} label="Histograma" checked={s.histogram} disabled={!hasImage} onChange={s.toggleHistogram} />
         </MenuGroup>
 
         <MenuGroup>
           <MenuItem icon={HelpCircle} label="Gestos e atalhos" onClick={run(onShowShortcuts)} />
+          <MenuItem icon={Activity} label="Copiar diagnóstico" hint="Dados técnicos locais, sem suas fotos" onClick={copyDiagnosticReport} />
         </MenuGroup>
 
         <MenuGroup>
@@ -191,6 +208,7 @@ export function AppMenu({ open, onClose, onOpenRecipes, onImportLut, onShowShort
             label="Restaurar original"
             hint="Tira todas as edições desta foto"
             danger
+            disabled={!hasImage}
             onClick={run(() => {
               s.resetAll();
               toast('Foto restaurada ao original.', { label: 'Desfazer', run: s.undo });
@@ -211,19 +229,22 @@ function MenuItem({
   label,
   hint,
   danger,
+  disabled,
   onClick,
 }: {
   icon: LucideIcon;
   label: string;
   hint?: string;
   danger?: boolean;
+  disabled?: boolean;
   onClick: () => void;
 }) {
   return (
     <button
       type="button"
+      disabled={disabled}
       onClick={onClick}
-      className="flex min-h-[52px] w-full items-center gap-3 border-b border-[var(--border-subtle)] px-4 py-2 text-left last:border-b-0 hover:bg-[var(--pill-bg)]"
+      className="flex min-h-[52px] w-full items-center gap-3 border-b border-[var(--border-subtle)] px-4 py-2 text-left last:border-b-0 enabled:hover:bg-[var(--pill-bg)] disabled:cursor-not-allowed disabled:opacity-40"
     >
       <Icon className={`h-5 w-5 shrink-0 ${danger ? 'text-[var(--danger-tone)]' : 'text-[var(--ink-2)]'}`} strokeWidth={1.75} aria-hidden="true" />
       <span className="min-w-0">
@@ -238,11 +259,13 @@ function MenuSwitch({
   icon: Icon,
   label,
   checked,
+  disabled,
   onChange,
 }: {
   icon: LucideIcon;
   label: string;
   checked: boolean;
+  disabled?: boolean;
   onChange: () => void;
 }) {
   return (
@@ -250,8 +273,9 @@ function MenuSwitch({
       type="button"
       role="switch"
       aria-checked={checked}
+      disabled={disabled}
       onClick={onChange}
-      className="flex min-h-[52px] w-full items-center gap-3 border-b border-[var(--border-subtle)] px-4 py-2 text-left last:border-b-0 hover:bg-[var(--pill-bg)]"
+      className="flex min-h-[52px] w-full items-center gap-3 border-b border-[var(--border-subtle)] px-4 py-2 text-left last:border-b-0 enabled:hover:bg-[var(--pill-bg)] disabled:cursor-not-allowed disabled:opacity-40"
     >
       <Icon className="h-5 w-5 shrink-0 text-[var(--ink-2)]" strokeWidth={1.75} aria-hidden="true" />
       <span className="flex-1 text-[15px] text-[var(--ink-1)]">{label}</span>
@@ -260,7 +284,7 @@ function MenuSwitch({
         className={`relative h-6 w-10 shrink-0 rounded-full transition-colors ${checked ? 'bg-[var(--accent)]' : 'bg-[var(--surface-3)]'}`}
       >
         <span
-          className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform ${checked ? 'translate-x-[18px]' : 'translate-x-0.5'}`}
+          className={`absolute top-0.5 h-5 w-5 rounded-full bg-[#f4f4f5] shadow transition-transform ${checked ? 'translate-x-[18px]' : 'translate-x-0.5'}`}
         />
       </span>
     </button>

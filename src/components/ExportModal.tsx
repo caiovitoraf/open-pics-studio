@@ -66,6 +66,8 @@ function ExportModalInner({ imageSource, luts, previewThumbUrl, onToast }: Expor
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState(0);
   const [batchStatus, setBatchStatus] = useState<string | null>(null);
+  const [batchIosWarning, setBatchIosWarning] = useState<string | null>(null);
+  const [pendingBatchFiles, setPendingBatchFiles] = useState<File[] | null>(null);
   const [lastInfo, setLastInfo] = useState<string | null>(null);
   const [pendingShare, setPendingShare] = useState<ExportResult | null>(null);
   const batchInputRef = useRef<HTMLInputElement>(null);
@@ -106,9 +108,11 @@ function ExportModalInner({ imageSource, luts, previewThumbUrl, onToast }: Expor
 
   const estMegapixels = (dims.finalWidth * dims.finalHeight) / 1_000_000;
   const estMb =
-    options.format === 'image/png'
-      ? (estMegapixels * 1.45).toFixed(1)
-      : (estMegapixels * (0.18 + (options.quality - 0.8) * 1.8)).toFixed(1);
+    estMegapixels <= 0
+      ? '0.0'
+      : options.format === 'image/png'
+        ? Math.max(0.1, estMegapixels * 1.45).toFixed(1)
+        : Math.max(0.1, estMegapixels * (0.08 + Math.pow(options.quality, 4) * 0.42)).toFixed(1);
 
   const handleCancel = () => {
     abortRef.current?.abort();
@@ -118,6 +122,8 @@ function ExportModalInner({ imageSource, luts, previewThumbUrl, onToast }: Expor
   const handleClose = () => {
     handleCancel();
     setPendingShare(null);
+    setBatchIosWarning(null);
+    setPendingBatchFiles(null);
     setOpen(false);
   };
 
@@ -221,14 +227,15 @@ function ExportModalInner({ imageSource, luts, previewThumbUrl, onToast }: Expor
     }
   };
 
-  const handleBatchFiles = async (files: FileList | null) => {
-    if (!files || files.length === 0 || busy) return;
+  const executeBatchFiles = async (arr: File[]) => {
+    if (arr.length === 0 || busy) return;
     const ac = new AbortController();
     abortRef.current = ac;
     setBusy(true);
-    setBatchStatus(`Preparando ${files.length} fotos…`);
+    setBatchIosWarning(null);
+    setPendingBatchFiles(null);
+    setBatchStatus(`Preparando ${arr.length} fotos…`);
     try {
-      const arr = Array.from(files);
       const batch = await runBatchExport(
         arr,
         recipe,
@@ -258,6 +265,23 @@ function ExportModalInner({ imageSource, luts, previewThumbUrl, onToast }: Expor
       setBatchStatus(null);
       setProgress(0);
     }
+  };
+
+  const handleBatchFiles = async (files: FileList | null) => {
+    if (!files || files.length === 0 || busy) return;
+    const arr = Array.from(files);
+    const isIOS =
+      typeof navigator !== 'undefined' &&
+      (/iPad|iPhone|iPod/.test(navigator.userAgent) ||
+        (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
+    if (isIOS && arr.length > 10) {
+      const msg = 'No iPhone, lotes acima de 10 fotos podem fechar a aba por falta de memória.';
+      setBatchIosWarning(msg);
+      setPendingBatchFiles(arr);
+      onToast(msg);
+      return;
+    }
+    await executeBatchFiles(arr);
   };
 
   const formatOptions: { id: ExportFormat; label: string; note: string }[] = [
@@ -622,7 +646,7 @@ function ExportModalInner({ imageSource, luts, previewThumbUrl, onToast }: Expor
             ref={batchInputRef}
             type="file"
             multiple
-            accept="image/*,.heic,.heif"
+            accept="image/*"
             className="hidden"
             onChange={(e) => {
               handleBatchFiles(e.target.files);
@@ -643,6 +667,34 @@ function ExportModalInner({ imageSource, luts, previewThumbUrl, onToast }: Expor
             <span>Escolher fotos</span>
           </button>
           </div>
+          {batchIosWarning && (
+            <div className="mt-3 space-y-2 rounded-[var(--radius-card)] bg-[var(--warning-soft)] p-3 text-xs text-[var(--warning-tone)]">
+              <p>{batchIosWarning}</p>
+              {pendingBatchFiles && (
+                <div className="flex gap-2">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => executeBatchFiles(pendingBatchFiles)}
+                  >
+                    Exportar {pendingBatchFiles.length} fotos mesmo assim
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => {
+                      setBatchIosWarning(null);
+                      setPendingBatchFiles(null);
+                    }}
+                  >
+                    Cancelar
+                  </Button>
+                </div>
+              )}
+            </div>
+          )}
         </details>
       </div>
     </StudioDialog>

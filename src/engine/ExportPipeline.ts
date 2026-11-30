@@ -5,10 +5,15 @@ import { clampProportional, computeCropGeometry, computeResolutionScale } from '
 import { triggerBlobDownload } from './downloadHelper';
 import type { WorkerRequest, WorkerResponse } from './effectWorker';
 import {
-  decodeFullBitmapOnly,
-  resolveFullBitmapForExport,
+  decodeSourceBitmapForExport,
   type LoadedImageSource,
 } from './ImageLoader';
+import {
+  beginStage,
+  getSafeCanvasMaxArea,
+  isIOSDevice,
+  pushDiagnostic,
+} from './iosDiagnostics';
 import type { StoredLutRecord } from './lutStorage';
 import {
   layerNeedsCpuWorker,
@@ -66,21 +71,11 @@ export function isWebpEncodingSupported(): boolean {
 }
 
 /**
- * Returns a safe maximum 2D canvas pixel area for the current platform.
+ * Re-exported from iosDiagnostics for backward compatibility.
  * iOS Safari / WebKit enforces a strict 16,777,216 px (4096×4096) 2D canvas cap;
  * exceeding it yields null 2D contexts or transparent PNGs / Jetsam crashes.
  */
-export function getSafeCanvasMaxArea(): number {
-  if (typeof navigator === 'undefined') return 67_108_864;
-  const ua = navigator.userAgent || '';
-  const isIOS =
-    /iPad|iPhone|iPod/.test(ua) ||
-    (navigator.platform === 'MacIntel' && (navigator.maxTouchPoints ?? 0) > 1);
-  if (isIOS) return 16_000_000; // ~4000×4000 safe below WebKit's 16.77 MP wall
-  const isMobile = /Android|Mobile/i.test(ua);
-  if (isMobile) return 24_000_000;
-  return 67_108_864; // 8192×8192 desktop ceiling
-}
+export { getSafeCanvasMaxArea };
 
 export function clampDimensionsToMaxArea(
   width: number,
@@ -341,15 +336,23 @@ async function renderWithRenderer(
   onProgress?.(5);
   renderer.syncLuts(luts);
 
+  const ios = isIOSDevice();
+  const maxArea = getSafeCanvasMaxArea();
   let effectiveSrcW = sourceBitmap.width;
   let effectiveSrcH = sourceBitmap.height;
   let cappedForPlatform = false;
 
-  if (sourceBitmap.width > renderer.maxTextureSize || sourceBitmap.height > renderer.maxTextureSize) {
-    const clamped = clampProportional(sourceBitmap.width, sourceBitmap.height, renderer.maxTextureSize);
+  const needsTexClamp = effectiveSrcW > renderer.maxTextureSize || effectiveSrcH > renderer.maxTextureSize;
+  const needsIosAreaClamp = ios && effectiveSrcW * effectiveSrcH > maxArea;
+
+  if (needsTexClamp || needsIosAreaClamp) {
+    const texClamped = clampProportional(effectiveSrcW, effectiveSrcH, renderer.maxTextureSize);
+    const areaClamped = ios
+      ? clampDimensionsToMaxArea(texClamped.width, texClamped.height, maxArea)
+      : { width: texClamped.width, height: texClamped.height, capped: false };
     const resized = await createImageBitmap(sourceBitmap, {
-      resizeWidth: clamped.width,
-      resizeHeight: clamped.height,
+      resizeWidth: areaClamped.width,
+      resizeHeight: areaClamped.height,
       resizeQuality: 'high',
     });
     try {
@@ -366,7 +369,6 @@ async function renderWithRenderer(
 
   throwIfAborted(signal);
   const geom = computeCropGeometry(effectiveSrcW, effectiveSrcH, recipe.crop);
-  const maxArea = getSafeCanvasMaxArea();
   const safeBase = clampDimensionsToMaxArea(geom.outWidth, geom.outHeight, maxArea);
   const baseW = safeBase.width;
   const baseH = safeBase.height;
@@ -379,7 +381,8 @@ async function renderWithRenderer(
   const hasHeavyShader = recipe.layers.some(
     (l) => l.enabled && l.kind === 'effect' && (l.effectId === 'kuwahara' || l.effectId === 'rutt-etra')
   );
-  const tileCap = hasHeavyShader ? 1024 : 3072;
+  const baseTileCap = ios ? 1536 : 3072;
+  const tileCap = hasHeavyShader ? Math.min(baseTileCap, 1024) : baseTileCap;
   const maxSafeTile = Math.min(tileCap, Math.max(512, renderer.maxTextureSize - pad * 2));
   const usedTiling =
     !exceedsSafePad && willRecipeUseTiling(baseW, baseH, recipe, maxSafeTile);
@@ -439,7 +442,7 @@ async function renderWithRenderer(
         throwIfAborted(signal);
         const layer = cpuLayers[i];
         const kind = layerNeedsCpuWorker(layer)!;
-        const cpuDims = clampProportional(renderW, renderH, 3200);
+        const cpuDims = clampProportional(renderW, renderH, ios ? 1600 : 3200);
         const upstream = renderer.readUpstreamPixelsForLayer(
           recipe,
           layer.id,
@@ -554,23 +557,44 @@ export async function renderFullResolutionExport(
   options: ExportOptions,
   luts: StoredLutRecord[] = [],
   onProgress?: (pct: number) => void,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  onBeforeHeavyExport?: () => void
 ): Promise<ExportResult> {
   throwIfAborted(signal);
-  let bitmap: ImageBitmap;
-  let ownsBitmap = false;
 
-  if ('proxyBitmap' in source) {
-    const resolved = await resolveFullBitmapForExport(source);
-    bitmap = resolved.bitmap;
-    ownsBitmap = resolved.ownsBitmap;
-  } else {
-    bitmap = source;
-  }
+  const sourceMp =
+    'proxyBitmap' in source
+      ? Math.round((source.meta.width * source.meta.height) / 1_000_000)
+      : Math.round((source.width * source.height) / 1_000_000);
+  beginStage('exportando', `${sourceMp}MP · ${recipe.layers.length} camadas`);
 
-  const glCanvas = document.createElement('canvas');
-  const renderer = new WebGLRenderer(glCanvas, true);
+  let bitmap: ImageBitmap | null = null;
+  let shouldClose = false;
+  let renderer: WebGLRenderer | null = null;
+  let glCanvas: HTMLCanvasElement | null = null;
+
   try {
+    onBeforeHeavyExport?.();
+
+    glCanvas = document.createElement('canvas');
+    renderer = new WebGLRenderer(glCanvas, true);
+
+    const ios = isIOSDevice();
+    const maxArea = ios ? getSafeCanvasMaxArea() : Number.POSITIVE_INFINITY;
+
+    if ('proxyBitmap' in source) {
+      const resolved = await decodeSourceBitmapForExport(
+        source,
+        renderer.maxTextureSize,
+        maxArea
+      );
+      bitmap = resolved.bitmap;
+      shouldClose = resolved.shouldClose;
+    } else {
+      bitmap = source;
+    }
+
+    throwIfAborted(signal);
     return await renderWithRenderer(
       renderer,
       bitmap,
@@ -581,16 +605,22 @@ export async function renderFullResolutionExport(
       onProgress,
       signal
     );
+  } catch (err) {
+    if (!(err instanceof DOMException && err.name === 'AbortError')) {
+      pushDiagnostic('export-erro', err instanceof Error ? err.message : 'Erro na exportação');
+    }
+    throw err;
   } finally {
-    renderer.dispose(true);
+    renderer?.dispose(true);
     releaseCanvas(glCanvas);
-    if (ownsBitmap) {
+    if (shouldClose && bitmap) {
       try {
         bitmap.close();
       } catch {
         // ignore
       }
     }
+    beginStage('editando');
   }
 }
 
@@ -740,9 +770,13 @@ export async function runBatchExport(
   options: ExportOptions,
   luts: StoredLutRecord[],
   onProgress: (index: number, total: number, currentName: string) => void,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  onBeforeHeavyExport?: () => void
 ): Promise<BatchExportResult> {
   throwIfAborted(signal);
+  beginStage('exportando', `lote ${files.length} fotos`);
+  onBeforeHeavyExport?.();
+
   const { default: JSZip } = await import('jszip');
   const zip = new JSZip();
   const usedNames = new Set<string>();
@@ -752,6 +786,8 @@ export async function runBatchExport(
   // Reuse ONE WebGL2 renderer across all batch files (zero context pool exhaustion!)
   const glCanvas = document.createElement('canvas');
   const renderer = new WebGLRenderer(glCanvas, true);
+  const ios = isIOSDevice();
+  const maxArea = ios ? getSafeCanvasMaxArea() : Number.POSITIVE_INFINITY;
 
   try {
     for (let i = 0; i < files.length; i++) {
@@ -759,7 +795,14 @@ export async function runBatchExport(
       const file = files[i];
       onProgress(i + 1, files.length, file.name);
       try {
-        const fullBitmap = await decodeFullBitmapOnly(file);
+        const { bitmap: fullBitmap, shouldClose } = await decodeSourceBitmapForExport(
+          {
+            file,
+            meta: { width: 0, height: 0, name: file.name },
+          },
+          renderer.maxTextureSize,
+          maxArea
+        );
         try {
           const res = await renderWithRenderer(
             renderer,
@@ -780,7 +823,13 @@ export async function runBatchExport(
           zip.file(finalName, res.blob);
           succeeded++;
         } finally {
-          fullBitmap.close();
+          if (shouldClose) {
+            try {
+              fullBitmap.close();
+            } catch {
+              // ignore
+            }
+          }
         }
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') throw err;
@@ -793,8 +842,14 @@ export async function runBatchExport(
     }
     const blob = await zip.generateAsync({ type: 'blob' });
     return { blob, succeeded, failed };
+  } catch (err) {
+    if (!(err instanceof DOMException && err.name === 'AbortError')) {
+      pushDiagnostic('batch-erro', err instanceof Error ? err.message : 'Erro no lote');
+    }
+    throw err;
   } finally {
     renderer.dispose(true);
     releaseCanvas(glCanvas);
+    beginStage('editando');
   }
 }

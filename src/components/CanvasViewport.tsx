@@ -408,7 +408,7 @@ export const CanvasViewport = memo(function CanvasViewport({
         className="relative flex min-h-0 flex-1 touch-none items-center justify-center overflow-hidden p-2 select-none [-webkit-touch-callout:none] sm:p-4"
       >
         {isDragOver && (
-          <div className="pointer-events-none absolute inset-3 z-30 flex items-center justify-center rounded-3xl border-2 border-dashed border-[var(--accent)] bg-[var(--overlay-scrim)] backdrop-blur-sm">
+          <div className="pointer-events-none absolute inset-3 z-30 flex items-center justify-center rounded-3xl border-2 border-dashed border-[var(--accent)] bg-[var(--overlay-scrim)]">
             <span className="rounded-full border border-[var(--accent)] bg-[var(--surface-1)] px-5 py-2.5 text-xs font-bold text-[var(--accent)]">
               Solte a foto para abrir
             </span>
@@ -454,11 +454,14 @@ export const CanvasViewport = memo(function CanvasViewport({
                 onPointerDown={(e) => e.stopPropagation()}
                 className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-5 px-8 text-center"
               >
-                <BrandMark size={44} className="text-[var(--ink-3)]" />
-                <div className="space-y-1">
+                <BrandMark size={44} className="text-[#f4f4f5]" />
+                <div className="space-y-1.5">
                   <p className="text-base font-semibold text-[var(--ink-1)]">Abra uma foto para começar</p>
-                  <p className="text-[13px] text-[var(--ink-3)]">
-                    Fica tudo no seu aparelho.<span className="hidden lg:inline"> Você também pode arrastar ou colar aqui.</span>
+                  <p className="text-[13px] text-[var(--ink-2)]">
+                    68 filmes, efeitos e camadas. Tudo no seu aparelho, sem enviar nada.
+                  </p>
+                  <p className="hidden text-xs text-[var(--ink-3)] lg:block">
+                    Você também pode arrastar ou colar uma foto aqui.
                   </p>
                 </div>
                 {onOpenPhoto && (
@@ -476,7 +479,7 @@ export const CanvasViewport = memo(function CanvasViewport({
                 onPointerDown={(e) => e.stopPropagation()}
                 onClick={resetView}
                 aria-label="Resetar zoom para 100%"
-                className="font-mono-num absolute top-2.5 right-2.5 z-20 flex min-h-[40px] items-center gap-1.5 rounded-full border border-[var(--accent-border)] bg-[var(--surface-1)]/90 px-3.5 text-xs font-bold text-[var(--accent)] shadow-lg backdrop-blur-md lg:hidden"
+                className="font-mono-num absolute top-2.5 right-2.5 z-20 flex min-h-[44px] items-center gap-1.5 rounded-full border border-[var(--accent-border)] bg-[var(--surface-1)]/92 px-3.5 text-xs font-bold text-[var(--accent)] shadow-lg lg:hidden"
               >
                 <span>{Math.round(zoom * 100)}%</span>
                 <Maximize2 className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
@@ -485,7 +488,7 @@ export const CanvasViewport = memo(function CanvasViewport({
 
             {/* Mobile CPU worker busy badge */}
             {isWorkerBusy && (
-              <div className="font-mono-num pointer-events-none absolute top-2.5 left-2.5 z-20 flex items-center gap-1.5 rounded-full border border-[var(--accent-border)] bg-[var(--surface-1)]/90 px-3 py-1.5 text-xs font-bold text-[var(--accent)] backdrop-blur-md lg:hidden">
+              <div className="pointer-events-none absolute top-2.5 left-2.5 z-20 flex items-center gap-1.5 rounded-full border border-[var(--accent-border)] bg-[var(--surface-1)]/92 px-3 py-1.5 text-xs font-bold text-[var(--accent)] lg:hidden">
                 <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
                 <span>Processando…</span>
               </div>
@@ -493,7 +496,9 @@ export const CanvasViewport = memo(function CanvasViewport({
 
             {/* Live WebGL2 Canvas + Precision Interactive Overlays */}
             <div
-              className="relative flex h-full w-full items-center justify-center will-change-transform"
+              className={`relative flex h-full w-full items-center justify-center ${
+                isInteracting || zoom > 1.02 ? 'will-change-transform' : ''
+              }`}
               style={{
                 transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
                 transition: isInteracting ? 'none' : 'transform 140ms cubic-bezier(0.22, 1, 0.36, 1)',
@@ -519,7 +524,7 @@ export const CanvasViewport = memo(function CanvasViewport({
                     <div className="absolute inset-x-0 top-1/3 h-px bg-white/35" />
                     <div className="absolute inset-x-0 top-2/3 h-px bg-white/35" />
                     {canDirectCropPan && (
-                      <span className="absolute bottom-2 left-1/2 -translate-x-1/2 rounded-full bg-black/70 px-3 py-1 text-xs font-medium whitespace-nowrap text-white/90 backdrop-blur-sm">
+                      <span className="absolute bottom-2 left-1/2 -translate-x-1/2 rounded-full border border-[var(--border-subtle)] bg-[#0b0b0c]/88 px-3 py-1 text-xs font-medium whitespace-nowrap text-[var(--ink-1)]">
                         Arraste a foto para enquadrar
                       </span>
                     )}
@@ -684,7 +689,7 @@ export const CanvasViewport = memo(function CanvasViewport({
                         transform: `translate(-50%, -50%) scale(${(1 / zoom).toFixed(3)})`,
                       }}
                       title="Arraste para mover o centro da máscara"
-                      className="absolute z-20 flex h-11 w-11 cursor-move touch-none items-center justify-center rounded-full border-2 border-[var(--accent)] bg-black/70 shadow-lg backdrop-blur-sm"
+                      className="absolute z-20 flex h-11 w-11 cursor-move touch-none items-center justify-center rounded-full border-2 border-[var(--accent)] bg-[#0b0b0c]/88 shadow-lg"
                     >
                       <Plus className="h-4 w-4 text-[var(--accent)]" strokeWidth={2} aria-hidden="true" />
                     </div>
@@ -696,15 +701,15 @@ export const CanvasViewport = memo(function CanvasViewport({
                   <>
                     <span
                       style={{ transform: `scale(${(1 / zoom).toFixed(3)})`, transformOrigin: 'top left' }}
-                      className="font-mono-num pointer-events-none absolute top-2.5 left-2.5 z-10 rounded-full border border-white/15 bg-black/75 px-2.5 py-0.5 text-xs font-bold text-white backdrop-blur-sm"
+                      className="pointer-events-none absolute top-2.5 left-2.5 z-10 rounded-full border border-[var(--border-subtle)] bg-[#0b0b0c]/88 px-2.5 py-0.5 text-xs font-bold text-[var(--ink-1)]"
                     >
-                      ANTES
+                      Antes
                     </span>
                     <span
                       style={{ transform: `scale(${(1 / zoom).toFixed(3)})`, transformOrigin: 'bottom right' }}
-                      className="font-mono-num pointer-events-none absolute right-2.5 bottom-2.5 z-10 rounded-full bg-[var(--accent)] px-2.5 py-0.5 text-xs font-bold text-[var(--accent-ink)]"
+                      className="pointer-events-none absolute right-2.5 bottom-2.5 z-10 rounded-full bg-[var(--accent)] px-2.5 py-0.5 text-xs font-bold text-[var(--accent-ink)]"
                     >
-                      DEPOIS
+                      Depois
                     </span>
                     <div
                       role="slider"
@@ -785,7 +790,7 @@ export const CanvasViewport = memo(function CanvasViewport({
                       transform: `translateX(-50%) scale(${(1 / zoom).toFixed(3)})`,
                       transformOrigin: 'top center',
                     }}
-                    className="font-mono-num pointer-events-none absolute top-3 left-1/2 rounded-full bg-[var(--accent)] px-3 py-1 text-xs font-bold text-[var(--accent-ink)] shadow-lg"
+                    className="pointer-events-none absolute top-3 left-1/2 rounded-full bg-[var(--accent)] px-3 py-1 text-xs font-bold text-[var(--accent-ink)] shadow-lg"
                   >
                     Original
                   </div>
@@ -800,13 +805,13 @@ export const CanvasViewport = memo(function CanvasViewport({
                 onPointerDown={(e) => e.stopPropagation()}
                 onClick={toggleHistogram}
                 aria-label="Fechar histograma"
-                className="absolute bottom-3 left-3 z-20 w-40 rounded-[var(--radius-card)] bg-[var(--surface-1)]/90 p-2.5 text-left shadow-xl backdrop-blur-md lg:w-48"
+                className="absolute bottom-3 left-3 z-20 w-40 rounded-[var(--radius-card)] border border-[var(--border-subtle)] bg-[var(--surface-1)]/92 p-2.5 text-left shadow-xl lg:w-48"
               >
                 <div className="mb-1.5 flex items-center justify-between text-xs font-semibold text-[var(--ink-2)]">
                   <span>Histograma</span>
                   <div className="flex items-center gap-1.5">
                     <span
-                      className={`h-2 w-2 rounded-full ${shadowClip ? 'bg-blue-400' : 'bg-white/15'}`}
+                      className={`h-2 w-2 rounded-full ${shadowClip ? 'bg-[var(--ink-2)]' : 'bg-white/15'}`}
                       title="Clipping de sombras"
                     />
                     <span
@@ -833,7 +838,7 @@ export const CanvasViewport = memo(function CanvasViewport({
             {/* Desktop Floating Zoom Pill */}
             <div
               onPointerDown={(e) => e.stopPropagation()}
-              className="absolute right-3 bottom-3 z-20 hidden items-center gap-0.5 rounded-full border border-[var(--border-strong)] bg-[var(--surface-1)]/90 p-1 shadow-xl backdrop-blur-md lg:flex"
+              className="absolute right-3 bottom-3 z-20 hidden items-center gap-0.5 rounded-full border border-[var(--border-strong)] bg-[var(--surface-1)]/92 p-1 shadow-xl lg:flex"
             >
               <button
                 type="button"

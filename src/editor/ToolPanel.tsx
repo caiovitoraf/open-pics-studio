@@ -1,5 +1,5 @@
 import { ChevronLeft } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ColorRow, SelectRow, SliderRow, TickDial, ToggleRow } from '../components/SliderControl';
 import { useEditorStore } from '../store/useEditorStore';
 import type { ToolItem, ToolValue } from '../tools/tools';
@@ -30,10 +30,38 @@ export function ToolPanel({ tools, variant, exit, trailing = [], emptyHint, scop
   const [parentId, setParentId] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
+  const parent = parentId ? tools.find((t) => t.id === parentId) ?? null : null;
+  const level: ToolItem[] = parent ? [parent, ...(parent.children ?? [])] : [...tools, ...trailing];
+  const selectable = level.filter((t) => t.kind !== 'action');
+  const selected =
+    selectable.find((t) => t.id === selectedId) ?? selectable.find((t) => t.kind === 'range') ?? selectable[0] ?? null;
+
+  const maskTool = tools.find((t) => t.id === 'layer.mask');
+  const maskChildrenCount = maskTool?.children?.length ?? 0;
+  const prevScopeRef = useRef(scopeKey);
+  const prevMaskChildrenRef = useRef(maskChildrenCount);
+
   useEffect(() => {
-    setParentId(null);
-    setSelectedId(null);
-  }, [scopeKey]);
+    if (prevScopeRef.current !== scopeKey) {
+      prevScopeRef.current = scopeKey;
+      prevMaskChildrenRef.current = maskChildrenCount;
+      setParentId(null);
+      setSelectedId(null);
+      return;
+    }
+
+    const prevCount = prevMaskChildrenRef.current;
+    prevMaskChildrenRef.current = maskChildrenCount;
+
+    if (variant !== 'mobile') return;
+    if (prevCount === 0 && maskChildrenCount > 0 && !parentId && selected?.id === 'layer.mask') {
+      setParentId('layer.mask');
+      setSelectedId('layer.mask');
+    } else if (parentId === 'layer.mask' && maskChildrenCount === 0) {
+      setParentId(null);
+      setSelectedId('layer.mask');
+    }
+  }, [scopeKey, maskChildrenCount, variant, parentId, selected?.id]);
 
   // Actions record their own history; value changes get one snapshot each.
   const discrete = (tool: ToolItem, v?: ToolValue) => {
@@ -44,12 +72,6 @@ export function ToolPanel({ tools, variant, exit, trailing = [], emptyHint, scop
   if (variant === 'desktop') {
     return <DesktopToolList tools={tools} trailing={trailing} emptyHint={emptyHint} onDiscrete={discrete} onStart={commitSnapshot} />;
   }
-
-  const parent = parentId ? tools.find((t) => t.id === parentId) ?? null : null;
-  const level: ToolItem[] = parent ? [parent, ...(parent.children ?? [])] : [...tools, ...trailing];
-  const selectable = level.filter((t) => t.kind !== 'action');
-  const selected =
-    selectable.find((t) => t.id === selectedId) ?? selectable.find((t) => t.kind === 'range') ?? selectable[0] ?? null;
 
   const onTool = (tool: ToolItem) => {
     if (tool.kind === 'action') {

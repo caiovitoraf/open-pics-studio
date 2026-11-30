@@ -1,5 +1,6 @@
+import { createDefaultRecipe } from '../effects/registry';
 import type { SampleId } from '../engine/ImageLoader';
-import type { EditorRecipe } from '../types/editor';
+import type { EditorRecipe, SavedPreset } from '../types/editor';
 import { normalizeRecipe } from './recipeCodec';
 import { useEditorStore } from './useEditorStore';
 
@@ -13,6 +14,7 @@ const DB_NAME = 'openpics_session_v1';
 const STORE_NAME = 'kv';
 const RECIPE_KEY = 'recipe';
 const IMAGE_KEY = 'image';
+const IMAGE_META_KEY = 'image_meta';
 /** Sessions older than this are ignored on startup. */
 const MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
 const RELOAD_FLAG_KEY = 'openpics-reload-reason';
@@ -20,6 +22,14 @@ const RELOAD_FLAG_KEY = 'openpics-reload-reason';
 export type SessionImage =
   | { kind: 'file'; blob: Blob; name: string; savedAt: number }
   | { kind: 'sample'; id: SampleId; savedAt: number };
+
+interface SessionImageMetaRecord {
+  kind: 'file' | 'sample';
+  name?: string;
+  size?: number;
+  id?: SampleId;
+  savedAt: number;
+}
 
 interface SessionRecipeRecord {
   recipe: EditorRecipe;
@@ -29,6 +39,14 @@ interface SessionRecipeRecord {
 export interface RestoredSession {
   image: SessionImage | null;
   recipe: EditorRecipe | null;
+}
+
+export interface SessionMetaPreview {
+  hasImage: boolean;
+  fileName?: string;
+  fileSize?: number;
+  recipe: EditorRecipe;
+  customPresets: SavedPreset[];
 }
 
 let dbPromise: Promise<IDBDatabase> | null = null;
@@ -97,7 +115,16 @@ export async function saveSessionRecipe(recipe: EditorRecipe): Promise<void> {
 
 export async function saveSessionImageFile(blob: Blob, name: string): Promise<void> {
   try {
-    await put(IMAGE_KEY, { kind: 'file', blob, name, savedAt: Date.now() } satisfies SessionImage);
+    const savedAt = Date.now();
+    await Promise.all([
+      put(IMAGE_KEY, { kind: 'file', blob, name, savedAt } satisfies SessionImage),
+      put(IMAGE_META_KEY, {
+        kind: 'file',
+        name,
+        size: blob.size,
+        savedAt,
+      } satisfies SessionImageMetaRecord),
+    ]);
   } catch {
     // ignore
   }
@@ -105,7 +132,88 @@ export async function saveSessionImageFile(blob: Blob, name: string): Promise<vo
 
 export async function saveSessionSample(id: SampleId): Promise<void> {
   try {
-    await put(IMAGE_KEY, { kind: 'sample', id, savedAt: Date.now() } satisfies SessionImage);
+    const savedAt = Date.now();
+    await Promise.all([
+      put(IMAGE_KEY, { kind: 'sample', id, savedAt } satisfies SessionImage),
+      put(IMAGE_META_KEY, { kind: 'sample', id, savedAt } satisfies SessionImageMetaRecord),
+    ]);
+  } catch {
+    // ignore
+  }
+}
+
+/**
+ * Reads saved session metadata, normalized recipe, and custom presets WITHOUT decoding
+ * the stored photo pixels (used on boot after an abrupt iOS termination).
+ */
+export async function peekSessionMeta(): Promise<SessionMetaPreview | null> {
+  try {
+    const [imageMeta, recipeRec] = await Promise.all([
+      get<SessionImageMetaRecord>(IMAGE_META_KEY),
+      get<SessionRecipeRecord>(RECIPE_KEY),
+    ]);
+
+    const now = Date.now();
+    let freshMeta = imageMeta && now - imageMeta.savedAt < MAX_AGE_MS ? imageMeta : null;
+
+    // Legacy sessions saved before IMAGE_META_KEY existed: inspect record metadata without decoding pixels
+    if (!freshMeta) {
+      const legacyImage = await get<SessionImage>(IMAGE_KEY);
+      if (legacyImage && now - legacyImage.savedAt < MAX_AGE_MS) {
+        freshMeta =
+          legacyImage.kind === 'file'
+            ? {
+                kind: 'file',
+                name: legacyImage.name,
+                size: legacyImage.blob.size,
+                savedAt: legacyImage.savedAt,
+              }
+            : { kind: 'sample', id: legacyImage.id, savedAt: legacyImage.savedAt };
+      }
+    }
+
+    let recipe: EditorRecipe | null = null;
+    if (recipeRec && now - recipeRec.savedAt < MAX_AGE_MS) {
+      try {
+        recipe = normalizeRecipe(recipeRec.recipe);
+      } catch {
+        recipe = null;
+      }
+    }
+
+    if (!freshMeta && !recipe) {
+      return null;
+    }
+
+    return {
+      hasImage: Boolean(freshMeta),
+      ...(freshMeta?.name ? { fileName: freshMeta.name } : {}),
+      ...(typeof freshMeta?.size === 'number' ? { fileSize: freshMeta.size } : {}),
+      recipe: recipe ?? createDefaultRecipe(),
+      customPresets: useEditorStore.getState().customPresets,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function hasSavedSessionImage(): Promise<boolean> {
+  const meta = await peekSessionMeta();
+  return Boolean(meta?.hasImage);
+}
+
+export async function clearSessionImage(): Promise<void> {
+  try {
+    const db = await openDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      const store = tx.objectStore(STORE_NAME);
+      store.delete(IMAGE_KEY);
+      store.delete(IMAGE_META_KEY);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
+    });
   } catch {
     // ignore
   }

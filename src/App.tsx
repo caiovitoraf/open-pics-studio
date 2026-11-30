@@ -4,11 +4,20 @@ import { CanvasViewport } from './components/CanvasViewport';
 import { StudioEngineController } from './components/StudioEngineController';
 import { EditorPanels, EditorTabBar } from './editor/EditorPanels';
 import { AppMenu, ToastHost, TopBar } from './editor/TopBar';
+import { FILM_STOCKS } from './effects/filmStocks';
+import { EFFECTS } from './effects/registry';
 import {
   disposeImageSource,
   loadImageFile,
   type LoadedImageSource,
 } from './engine/ImageLoader';
+import {
+  beginStage,
+  dismissInterruptedSession,
+  getInterruptedSession,
+  isIOSDevice,
+  markStageDone,
+} from './engine/iosDiagnostics';
 import { MAX_CUBE_TEXT_BYTES, parseCubeLut } from './engine/LutLoader';
 import {
   deleteLutRecord,
@@ -20,9 +29,11 @@ import { ThumbnailGenerator, type ThumbnailMap } from './engine/ThumbnailGenerat
 import type { HistogramData } from './engine/WebGLRenderer';
 import { decodeRecipeFromToken, readRecipeFromCurrentUrl } from './store/recipeCodec';
 import {
+  clearSessionImage,
   consumeReloadReason,
   flushSessionNow,
   loadSession,
+  peekSessionMeta,
   saveSessionImageFile,
   startRecipeAutosave,
 } from './store/sessionPersistence';
@@ -86,7 +97,8 @@ export function App() {
   const currentImageRef = useRef<LoadedImageSource | null>(null);
 
   const [imageSource, setImageSource] = useState<LoadedImageSource | null>(null);
-  const [isLoadingImage, setIsLoadingImage] = useState(true);
+  const [isLoadingImage, setIsLoadingImage] = useState(false);
+  const [interruptedBanner, setInterruptedBanner] = useState<{ stage?: string } | null>(null);
   const [engineError, setEngineError] = useState<string | null>(null);
   // Bumping this remounts the WebGL engine (fresh canvas + context) without touching the photo or edit.
   const [engineKey, setEngineKey] = useState(0);
@@ -166,25 +178,65 @@ export function App() {
     }
     setImageSource(next);
     setIsLoadingImage(false);
+    setInterruptedBanner(null);
     setThumbnails({});
 
     if (!thumbGenRef.current) {
       thumbGenRef.current = new ThumbnailGenerator();
     }
-    thumbGenRef.current.generateAll(next.thumbBitmap, (partial) => {
+    const essentialIds = FILM_STOCKS.filter((s) => s.featured).map((s) => s.id);
+    void thumbGenRef.current.generateEssentials(next.thumbBitmap, essentialIds, (partial) => {
       setThumbnails((curr) => ({ ...curr, ...partial }));
     });
+    if (!isIOSDevice()) {
+      const effectIds = EFFECTS.map((e) => e.id);
+      window.setTimeout(() => {
+        if (currentImageRef.current !== next || !thumbGenRef.current) return;
+        void thumbGenRef.current.generateEffects(next.thumbBitmap, effectIds, (partial) => {
+          setThumbnails((curr) => ({ ...curr, ...partial }));
+        });
+      }, 400);
+    }
   }, []);
 
-  // Startup: restore the previous photo + edit if there is one. Otherwise start empty (no demo photo).
+  // Lazily generate remaining catalog films when catalog opens.
+  useEffect(() => {
+    if (!imageSource || !catalogOpen || editorTab !== 'looks') return;
+    if (!thumbGenRef.current) thumbGenRef.current = new ThumbnailGenerator();
+    const allFilmIds = FILM_STOCKS.map((s) => s.id);
+    void thumbGenRef.current.generateFilmList(imageSource.thumbBitmap, allFilmIds, (partial) => {
+      setThumbnails((curr) => ({ ...curr, ...partial }));
+    });
+  }, [imageSource, catalogOpen, editorTab]);
+
+  // Startup: restore the previous photo + edit if there is one (unless previous session crashed during open/export).
   const [sessionReady, setSessionReady] = useState(false);
   useEffect(() => {
     let cancelled = false;
     const recipeAtBoot = useEditorStore.getState().recipe;
     const seq = ++sampleLoadSeqRef.current;
-    setIsLoadingImage(true);
 
     (async () => {
+      const meta = await peekSessionMeta();
+      if (cancelled) return;
+
+      if (!meta?.hasImage) {
+        markStageDone();
+        setIsLoadingImage(false);
+        setSessionReady(true);
+        return;
+      }
+
+      const interrupted = getInterruptedSession();
+      if (interrupted.interrupted) {
+        setInterruptedBanner({ stage: interrupted.stage });
+        setIsLoadingImage(false);
+        setSessionReady(true);
+        return;
+      }
+
+      setIsLoadingImage(true);
+      beginStage('abrindo', 'restaurando');
       const { image, recipe } = await loadSession();
       if (cancelled) return;
       const reloadReason = consumeReloadReason();
@@ -196,6 +248,7 @@ export function App() {
             disposeImageSource(src);
           } else {
             installImageSource(src);
+            beginStage('editando');
             restoredImage = true;
           }
         }
@@ -203,7 +256,10 @@ export function App() {
         restoredImage = false;
       }
       if (cancelled) return;
-      if (!restoredImage && seq === sampleLoadSeqRef.current) setIsLoadingImage(false);
+      if (!restoredImage && seq === sampleLoadSeqRef.current) {
+        markStageDone();
+        setIsLoadingImage(false);
+      }
 
       // Don't override a recipe that arrived explicitly (shared link, crash recovery) or edits already made.
       const untouched = useEditorStore.getState().recipe === recipeAtBoot;
@@ -220,6 +276,42 @@ export function App() {
       cancelled = true;
     };
   }, [installImageSource, showToast]);
+
+  const handleRetrySavedSession = useCallback(async () => {
+    dismissInterruptedSession();
+    setInterruptedBanner(null);
+    const seq = ++sampleLoadSeqRef.current;
+    setIsLoadingImage(true);
+    beginStage('abrindo', 'tentativa manual');
+    try {
+      const { image, recipe } = await loadSession();
+      if (image?.kind === 'file') {
+        const src = await loadImageFile(image.blob, image.name);
+        if (seq !== sampleLoadSeqRef.current) {
+          disposeImageSource(src);
+          return;
+        }
+        installImageSource(src);
+        beginStage('editando');
+        if (recipe) useEditorStore.getState().hydrateRecipe(recipe);
+      } else {
+        markStageDone();
+        setIsLoadingImage(false);
+      }
+    } catch {
+      markStageDone();
+      setIsLoadingImage(false);
+      showToast('Não foi possível reabrir a foto salva.');
+    }
+  }, [installImageSource, showToast]);
+
+  const handleDiscardSavedSession = useCallback(async () => {
+    dismissInterruptedSession();
+    markStageDone();
+    setInterruptedBanner(null);
+    await clearSessionImage();
+    showToast('Sessão anterior limpa.');
+  }, [showToast]);
 
   // First-run hint, once per device, after the first photo is open and no other message is showing.
   const hasImage = Boolean(imageSource);
@@ -253,7 +345,10 @@ export function App() {
   const handleFileLoad = useCallback(
     async (file: File) => {
       const seq = ++sampleLoadSeqRef.current;
+      dismissInterruptedSession();
+      setInterruptedBanner(null);
       setIsLoadingImage(true);
+      beginStage('abrindo');
       try {
         const src = await loadImageFile(file, file.name);
         if (seq !== sampleLoadSeqRef.current) {
@@ -261,6 +356,7 @@ export function App() {
           return;
         }
         installImageSource(src);
+        beginStage('editando');
         void saveSessionImageFile(file, file.name);
         // B11: the demo look is not the user's work; a real edit is kept (with a way out).
         const st = useEditorStore.getState();
@@ -270,6 +366,7 @@ export function App() {
           showToast('Edição mantida na nova foto.', { label: 'Começar do zero', run: () => useEditorStore.getState().resetAll() });
         }
       } catch (err) {
+        markStageDone();
         if (seq === sampleLoadSeqRef.current) setIsLoadingImage(false);
         showToast(err instanceof Error ? err.message : 'Não foi possível abrir esta imagem.');
       }
@@ -314,6 +411,8 @@ export function App() {
   );
 
   const handleOpenExport = useCallback(() => {
+    // Release thumbnail WebGL VRAM before full-res export (crucial on iOS).
+    thumbGenRef.current?.releaseContext();
     // Open first: this commits any staged preview layer, so the capture below and the export
     // both use exactly what is on screen. The frame preview is a capture of the EDITED render.
     setExportPreviewUrl(null);
@@ -418,7 +517,7 @@ export function App() {
       <input
         ref={fileInputRef}
         type="file"
-        accept="image/*,.heic,.heif"
+        accept="image/*"
         className="hidden"
         onChange={(e) => {
           const f = e.target.files?.[0];
@@ -459,7 +558,33 @@ export function App() {
             onRetryEngine={handleRetryEngine}
             onOpenPhoto={() => fileInputRef.current?.click()}
           />
-          {useSidebar && <ToastHost className="absolute inset-x-0 bottom-4 z-40" />}
+          {interruptedBanner && !hasImage && (
+            <div
+              role="status"
+              className="absolute inset-x-3 top-3 z-30 mx-auto flex max-w-md flex-wrap items-center justify-between gap-2 rounded-[var(--radius-card)] border border-[var(--border-subtle)] bg-[var(--surface-2)] px-3.5 py-2.5 text-xs text-[var(--ink-1)] shadow-lg"
+            >
+              <span className="min-w-0 flex-1 text-[var(--ink-2)]">
+                A última sessão fechou ao {interruptedBanner.stage === 'exportando' ? 'exportar' : 'abrir'} uma foto.
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleRetrySavedSession}
+                  className="min-h-[36px] rounded-[var(--radius-control)] bg-[var(--accent)] px-3 font-medium text-[#111214]"
+                >
+                  Tentar reabrir
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDiscardSavedSession}
+                  className="min-h-[36px] rounded-[var(--radius-control)] bg-[var(--surface-3)] px-3 text-[var(--ink-1)]"
+                >
+                  Limpar
+                </button>
+              </div>
+            </div>
+          )}
+          <ToastHost className="absolute inset-x-0 bottom-3 z-40" />
         </main>
 
         {useSidebar && hasImage && (
@@ -483,7 +608,6 @@ export function App() {
 
       {!useSidebar && hasImage && (
         <section aria-label="Ferramentas de edição" className="relative shrink-0 bg-[var(--surface-1)]">
-          <ToastHost className="absolute inset-x-0 bottom-full z-40 mb-3" />
           <div
             className={`overflow-hidden border-t border-[var(--border-subtle)] ${
               catalogOpen && editorTab === 'looks' ? 'h-[min(52dvh,440px)]' : 'h-[184px]'
@@ -501,6 +625,7 @@ export function App() {
         onOpenRecipes={openRecipes}
         onImportLut={openLutPicker}
         onShowShortcuts={() => setShortcutsOpen(true)}
+        hasImage={hasImage}
       />
 
       <AppErrorBoundary

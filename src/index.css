@@ -106,6 +106,20 @@
     -webkit-tap-highlight-color: transparent;
   }
 
+  html {
+    -webkit-text-size-adjust: 100%;
+    touch-action: manipulation;
+  }
+
+  button,
+  [role="button"],
+  [role="tab"],
+  [role="radio"] {
+    touch-action: manipulation;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
   html,
   body,
   #root {
@@ -165,8 +179,10 @@
     color 140ms ease;
 }
 
-.kino-pill:hover {
-  background-color: var(--pill-hover);
+@media (hover: hover) and (pointer: fine) {
+  .kino-pill:hover {
+    background-color: var(--pill-hover);
+  }
 }
 
 .kino-pill:active {
@@ -208,7 +224,7 @@ dialog.studio-dialog {
   padding: 0;
   border: none;
   border-radius: var(--radius-sheet);
-  background: var(--surface-2);
+  background: var(--surface-1);
   color: var(--ink-1);
   max-width: min(94vw, 560px);
   width: 100%;
@@ -242,8 +258,7 @@ dialog.studio-dialog:modal {
 }
 
 dialog.studio-dialog::backdrop {
-  background: var(--overlay-scrim);
-  backdrop-filter: blur(8px);
+  background: rgba(6, 6, 7, 0.72);
   overflow: hidden;
   overscroll-behavior: contain;
 }
@@ -291,9 +306,14 @@ input[type="range"].studio-range::-webkit-slider-thumb {
   transition: transform 120ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-input[type="range"].studio-range:hover::-webkit-slider-thumb,
 input[type="range"].studio-range:focus-visible::-webkit-slider-thumb {
   transform: scale(1.16);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  input[type="range"].studio-range:hover::-webkit-slider-thumb {
+    transform: scale(1.16);
+  }
 }
 
 input[type="range"].studio-range::-moz-range-track {
@@ -392,8 +412,10 @@ select.studio-select optgroup {
   color: var(--ink-1);
 }
 
-select.studio-select:hover {
-  border-color: var(--ink-2);
+@media (hover: hover) and (pointer: fine) {
+  select.studio-select:hover {
+    border-color: var(--ink-2);
+  }
 }
 
 @supports (appearance: base-select) {
@@ -424,9 +446,14 @@ select.studio-select:hover {
     cursor: pointer;
   }
 
-  select.studio-select option:hover,
   select.studio-select option:focus-visible {
     background-color: var(--surface-3);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    select.studio-select option:hover {
+      background-color: var(--surface-3);
+    }
   }
 
   select.studio-select option:checked {

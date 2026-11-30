@@ -10,13 +10,13 @@ type ButtonSize = 'sm' | 'md';
 
 const VARIANT: Record<ButtonVariant, string> = {
   primary: 'bg-[var(--accent)] text-[var(--accent-ink)] hover:brightness-105 active:brightness-95',
-  secondary: 'bg-[var(--surface-3)] text-[var(--ink-1)] hover:bg-[#2f2f32]',
+  secondary: 'bg-[var(--surface-3)] text-[var(--ink-1)] [@media(hover:hover)]:hover:brightness-110',
   ghost: 'bg-transparent text-[var(--ink-1)] hover:bg-[var(--pill-bg)]',
   danger: 'bg-[var(--danger-soft)] text-[var(--danger-tone)] hover:brightness-110',
 };
 
 const SIZE: Record<ButtonSize, string> = {
-  sm: 'h-9 px-3 text-[13px]',
+  sm: 'h-9 px-3 text-[13px] [@media(pointer:coarse)]:min-h-[44px]',
   md: 'h-11 px-4 text-[15px]',
 };
 
@@ -35,7 +35,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
     <button
       ref={ref}
       type={type}
-      className={`inline-flex shrink-0 items-center justify-center gap-2 rounded-[var(--radius-control)] font-semibold transition-[filter,background-color] disabled:pointer-events-none disabled:opacity-40 ${VARIANT[variant]} ${SIZE[size]} ${block ? 'w-full' : ''} ${className}`}
+      className={`inline-flex shrink-0 select-none touch-manipulation items-center justify-center gap-2 rounded-[var(--radius-control)] font-semibold transition-[filter,background-color] disabled:pointer-events-none disabled:opacity-40 ${VARIANT[variant]} ${SIZE[size]} ${block ? 'w-full' : ''} ${className}`}
       {...rest}
     >
       {Icon && <Icon className="h-[18px] w-[18px]" strokeWidth={1.75} aria-hidden="true" />}
@@ -55,14 +55,14 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
   { icon: Icon, label, active, size = 'md', className = '', type = 'button', ...rest },
   ref
 ) {
-  const box = size === 'md' ? 'h-11 w-11' : 'h-9 w-9';
+  const box = size === 'md' ? 'h-11 w-11' : 'h-9 w-9 [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:w-11';
   return (
     <button
       ref={ref}
       type={type}
       aria-label={label}
       title={label}
-      className={`inline-flex shrink-0 items-center justify-center rounded-full transition-colors disabled:pointer-events-none disabled:opacity-30 ${box} ${
+      className={`inline-flex shrink-0 select-none touch-manipulation items-center justify-center rounded-full transition-colors disabled:pointer-events-none disabled:opacity-30 ${box} ${
         active ? 'bg-[var(--surface-3)] text-[var(--ink-1)]' : 'text-[var(--ink-2)] hover:bg-[var(--pill-bg)] hover:text-[var(--ink-1)]'
       } ${className}`}
       {...rest}
@@ -94,11 +94,15 @@ export function SegmentedControl<T extends string>({ value, options, onChange, l
             aria-checked={sel}
             aria-label={o.ariaLabel}
             onClick={() => onChange(o.value)}
-            className={`flex h-8 min-w-0 flex-1 items-center justify-center gap-1 truncate rounded-[9px] px-2 text-[13px] font-semibold transition-colors ${
-              sel ? 'bg-[var(--surface-3)] text-[var(--ink-1)]' : 'text-[var(--ink-2)] hover:text-[var(--ink-1)]'
-            }`}
+            className="flex h-8 min-w-0 flex-1 select-none touch-manipulation items-center justify-center rounded-[9px] [@media(pointer:coarse)]:-my-1.5 [@media(pointer:coarse)]:h-11"
           >
-            {o.label}
+            <span
+              className={`flex h-8 w-full min-w-0 items-center justify-center gap-1 truncate rounded-[9px] px-2 text-[13px] font-semibold transition-colors ${
+                sel ? 'bg-[var(--surface-3)] text-[var(--ink-1)]' : 'text-[var(--ink-2)] hover:text-[var(--ink-1)]'
+              }`}
+            >
+              {o.label}
+            </span>
           </button>
         );
       })}
@@ -116,7 +120,7 @@ interface ChoiceChipsProps {
 /** Horizontally scrollable exclusive chips: the one place where pill shape is right. */
 export function ChoiceChips({ value, options, onChange, label }: ChoiceChipsProps) {
   return (
-    <div role="radiogroup" aria-label={label} className="dock-scroll flex gap-1.5 overflow-x-auto px-4">
+    <div role="radiogroup" aria-label={label} className="dock-scroll flex items-center gap-1.5 overflow-x-auto px-4 [@media(pointer:coarse)]:-my-1">
       {options.map((o) => {
         const sel = o.value === value;
         return (
@@ -126,11 +130,15 @@ export function ChoiceChips({ value, options, onChange, label }: ChoiceChipsProp
             role="radio"
             aria-checked={sel}
             onClick={() => onChange(o.value)}
-            className={`h-9 shrink-0 rounded-full px-3.5 text-[13px] font-semibold transition-colors ${
-              sel ? 'bg-[var(--ink-1)] text-[var(--surface-0)]' : 'bg-[var(--surface-2)] text-[var(--ink-2)] hover:text-[var(--ink-1)]'
-            }`}
+            className="flex h-9 shrink-0 select-none touch-manipulation items-center justify-center rounded-full [@media(pointer:coarse)]:h-11"
           >
-            {o.label}
+            <span
+              className={`flex h-9 items-center rounded-full px-3.5 text-[13px] font-semibold transition-colors ${
+                sel ? 'bg-[var(--ink-1)] text-[var(--surface-0)]' : 'bg-[var(--surface-2)] text-[var(--ink-2)] hover:text-[var(--ink-1)]'
+              }`}
+            >
+              {o.label}
+            </span>
           </button>
         );
       })}
@@ -155,7 +163,7 @@ export function ToolButton({ icon: Icon, label, selected, dirty, danger, onClick
       onClick={onClick}
       aria-pressed={selected}
       aria-label={dirty ? `${label}, alterado` : label}
-      className="flex w-[72px] shrink-0 snap-start flex-col items-center gap-1 pt-1"
+      className="flex w-[72px] shrink-0 snap-start select-none touch-manipulation flex-col items-center gap-1 pt-1"
     >
       <span
         className={`relative flex h-11 w-11 items-center justify-center rounded-full transition-colors ${
