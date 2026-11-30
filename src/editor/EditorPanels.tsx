@@ -95,7 +95,7 @@ export function EditorTabBar({ orientation = 'bottom' }: { orientation?: 'bottom
                 <span aria-hidden="true" className="absolute -top-0.5 -right-1.5 h-2 w-2 rounded-full bg-[var(--accent)]" />
               )}
               {t.id === 'layers' && layerCount > 1 && (
-                <span aria-hidden="true" className="font-mono-num absolute -top-1.5 -right-3 rounded-full bg-[var(--surface-3)] px-1 text-[10px] leading-4 text-[var(--ink-1)]">
+                <span aria-hidden="true" className="font-mono-num absolute -top-1.5 -right-3 rounded-full bg-[var(--surface-3)] px-1 text-xs leading-4 text-[var(--ink-1)]">
                   {layerCount}
                 </span>
               )}

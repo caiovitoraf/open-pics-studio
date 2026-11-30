@@ -4,42 +4,15 @@ export interface BrandMarkProps {
 }
 
 /**
- * 01 · Flux Iris — OpenPics Studio brand mark.
- * Uses currentColor for the opposing optical shutter arcs and var(--accent) for the luminous core,
- * staying in sync with the dynamic Kino Flux chameleon atmosphere and manual accent presets.
+ * OpenPics mark: an open ring (the lens, "open") and one amber dot (the light).
+ * Same geometry as public/icon.svg and the PWA PNGs. Ring uses currentColor; the dot is the
+ * fixed brand amber (#f2b53a), never a theme variable, so the mark never changes colour.
  */
 export function BrandMark({ size = 24, className = '' }: BrandMarkProps) {
   return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 48 48"
-      fill="none"
-      aria-hidden="true"
-      className={`shrink-0 ${className}`}
-    >
-      <path
-        d="M11.5 28.5C9.4 22.1 12.6 15 18.8 12.4C24.5 10 31.1 11.9 34.7 16.8"
-        stroke="currentColor"
-        strokeWidth="4.2"
-        strokeLinecap="round"
-      />
-      <path
-        d="M36.5 19.5C38.6 25.9 35.4 33 29.2 35.6C23.5 38 16.9 36.1 13.3 31.2"
-        stroke="currentColor"
-        strokeWidth="4.2"
-        strokeLinecap="round"
-        opacity="0.52"
-      />
-      <circle
-        cx="24"
-        cy="24"
-        r="9.5"
-        stroke="var(--accent)"
-        strokeWidth="1.5"
-        opacity="0.48"
-      />
-      <circle cx="24" cy="24" r="5.2" fill="var(--accent)" />
+    <svg width={size} height={size} viewBox="70 102 344 344" fill="none" aria-hidden="true" className={`shrink-0 ${className}`}>
+      <path d="M380 272A140 140 0 1 1 310 150.8" stroke="currentColor" strokeWidth="44" strokeLinecap="round" />
+      <circle cx="361.2" cy="202" r="40" fill="#f2b53a" />
     </svg>
   );
 }

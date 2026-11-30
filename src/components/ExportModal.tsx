@@ -368,7 +368,7 @@ function ExportModalInner({ imageSource, luts, previewThumbUrl, onToast }: Expor
             </div>
           </div>
           {lastInfo && (
-            <span className="font-mono-num inline-flex items-center gap-1 rounded-[var(--radius-control)] bg-[var(--lut-soft)] px-2.5 py-1 text-[11px] font-bold text-[var(--status-success)]">
+            <span className="font-mono-num inline-flex items-center gap-1 rounded-[var(--radius-control)] bg-[var(--lut-soft)] px-2.5 py-1 text-xs font-bold text-[var(--status-success)]">
               <Check className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
               Pronto
             </span>
@@ -394,7 +394,7 @@ function ExportModalInner({ imageSource, luts, previewThumbUrl, onToast }: Expor
                   }`}
                 >
                   <span className="font-mono-num text-xs font-bold">{fmt.label}</span>
-                  <span className="text-[11px] text-[var(--ink-3)]">{fmt.note}</span>
+                  <span className="text-xs text-[var(--ink-3)]">{fmt.note}</span>
                 </button>
               );
             })}
@@ -439,7 +439,7 @@ function ExportModalInner({ imageSource, luts, previewThumbUrl, onToast }: Expor
                   }`}
                 >
                   <span className="text-xs font-bold">{sc.label}</span>
-                  <span className="font-mono-num text-[11px] text-[var(--ink-3)]">{sc.note}</span>
+                  <span className="font-mono-num text-xs text-[var(--ink-3)]">{sc.note}</span>
                 </button>
               );
             })}
@@ -500,7 +500,7 @@ function ExportModalInner({ imageSource, luts, previewThumbUrl, onToast }: Expor
                             className="h-full w-full object-fill"
                           />
                         ) : previewThumbUrl === '' ? (
-                          <div className="flex h-full w-full items-center justify-center px-1 text-center text-[10px] text-[var(--ink-3)]">
+                          <div className="flex h-full w-full items-center justify-center px-1 text-center text-xs text-[var(--ink-3)]">
                             Prévia indisponível
                           </div>
                         ) : (

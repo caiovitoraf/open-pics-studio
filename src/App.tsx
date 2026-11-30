@@ -30,7 +30,7 @@ import {
   startRecipeAutosave,
 } from './store/sessionPersistence';
 import { getSelectedLayer, isUntouchedDemoRecipe, MAX_LAYERS, useEditorStore } from './store/useEditorStore';
-import { toast } from './ui/toast';
+import { toast, useToast } from './ui/toast';
 
 const ExportModal = lazy(() => import('./components/ExportModal'));
 const PresetModal = lazy(() => import('./components/PresetModal'));
@@ -258,6 +258,27 @@ export function App() {
       cancelled = true;
     };
   }, [installImageSource, loadInitialSample, showToast]);
+
+  // First-run hint, once per device, and only if no other message is showing.
+  useEffect(() => {
+    if (!sessionReady) return;
+    const KEY = 'openpics_hint_compare_v1';
+    try {
+      if (localStorage.getItem(KEY)) return;
+    } catch {
+      return;
+    }
+    const t = window.setTimeout(() => {
+      if (useToast.getState().current) return;
+      showToast('Dica: segure a foto para ver o original.');
+      try {
+        localStorage.setItem(KEY, '1');
+      } catch {
+        /* private mode: hint may repeat, harmless */
+      }
+    }, 2500);
+    return () => window.clearTimeout(t);
+  }, [sessionReady, showToast]);
 
   // Autosave only after the restore attempt, so the default recipe never overwrites the saved one.
   useEffect(() => {

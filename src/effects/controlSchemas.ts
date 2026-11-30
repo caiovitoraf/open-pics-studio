@@ -123,13 +123,13 @@ export const MASK_MODE_LABELS: Record<MaskSettings['mode'], string> = {
 };
 
 export const CROP_ASPECT_OPTIONS: { value: CropSettings['aspect']; label: string }[] = [
-  { value: 'original', label: 'Orig' },
+  { value: 'original', label: 'Original' },
   { value: '1:1', label: '1:1' },
   { value: '4:5', label: '4:5' },
   { value: '9:16', label: '9:16' },
   { value: '3:2', label: '3:2' },
   { value: '16:9', label: '16:9' },
-  { value: '2.39:1', label: '2.39' },
+  { value: '2.39:1', label: '2.39:1' },
 ];
 
 /** Clean PT-BR short codes for Mobile TickDial chips (replaces ugly English 5-char slices like STREA/RANDO/DISTO) */

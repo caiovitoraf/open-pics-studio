@@ -461,7 +461,7 @@ export const CanvasViewport = memo(function CanvasViewport({
 
             {/* Mobile CPU worker busy badge */}
             {isWorkerBusy && (
-              <div className="font-mono-num pointer-events-none absolute top-2.5 left-2.5 z-20 flex items-center gap-1.5 rounded-full border border-[var(--accent-border)] bg-[var(--surface-1)]/90 px-3 py-1.5 text-[11px] font-bold text-[var(--accent)] backdrop-blur-md lg:hidden">
+              <div className="font-mono-num pointer-events-none absolute top-2.5 left-2.5 z-20 flex items-center gap-1.5 rounded-full border border-[var(--accent-border)] bg-[var(--surface-1)]/90 px-3 py-1.5 text-xs font-bold text-[var(--accent)] backdrop-blur-md lg:hidden">
                 <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
                 <span>Processando…</span>
               </div>
@@ -495,7 +495,7 @@ export const CanvasViewport = memo(function CanvasViewport({
                     <div className="absolute inset-x-0 top-1/3 h-px bg-white/35" />
                     <div className="absolute inset-x-0 top-2/3 h-px bg-white/35" />
                     {canDirectCropPan && (
-                      <span className="absolute bottom-2 left-1/2 -translate-x-1/2 rounded-full bg-black/70 px-3 py-1 text-[11px] font-medium whitespace-nowrap text-white/90 backdrop-blur-sm">
+                      <span className="absolute bottom-2 left-1/2 -translate-x-1/2 rounded-full bg-black/70 px-3 py-1 text-xs font-medium whitespace-nowrap text-white/90 backdrop-blur-sm">
                         Arraste a foto para enquadrar
                       </span>
                     )}
@@ -672,13 +672,13 @@ export const CanvasViewport = memo(function CanvasViewport({
                   <>
                     <span
                       style={{ transform: `scale(${(1 / zoom).toFixed(3)})`, transformOrigin: 'top left' }}
-                      className="font-mono-num pointer-events-none absolute top-2.5 left-2.5 z-10 rounded-full border border-white/15 bg-black/75 px-2.5 py-0.5 text-[11px] font-bold text-white backdrop-blur-sm"
+                      className="font-mono-num pointer-events-none absolute top-2.5 left-2.5 z-10 rounded-full border border-white/15 bg-black/75 px-2.5 py-0.5 text-xs font-bold text-white backdrop-blur-sm"
                     >
                       ANTES
                     </span>
                     <span
                       style={{ transform: `scale(${(1 / zoom).toFixed(3)})`, transformOrigin: 'bottom right' }}
-                      className="font-mono-num pointer-events-none absolute right-2.5 bottom-2.5 z-10 rounded-full bg-[var(--accent)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--accent-ink)]"
+                      className="font-mono-num pointer-events-none absolute right-2.5 bottom-2.5 z-10 rounded-full bg-[var(--accent)] px-2.5 py-0.5 text-xs font-bold text-[var(--accent-ink)]"
                     >
                       DEPOIS
                     </span>
@@ -761,7 +761,7 @@ export const CanvasViewport = memo(function CanvasViewport({
                       transform: `translateX(-50%) scale(${(1 / zoom).toFixed(3)})`,
                       transformOrigin: 'top center',
                     }}
-                    className="font-mono-num pointer-events-none absolute top-3 left-1/2 rounded-full bg-[var(--accent)] px-3 py-1 text-[11px] font-bold text-[var(--accent-ink)] shadow-lg"
+                    className="font-mono-num pointer-events-none absolute top-3 left-1/2 rounded-full bg-[var(--accent)] px-3 py-1 text-xs font-bold text-[var(--accent-ink)] shadow-lg"
                   >
                     Original
                   </div>
@@ -823,7 +823,7 @@ export const CanvasViewport = memo(function CanvasViewport({
                 type="button"
                 onClick={resetView}
                 aria-label="Resetar zoom para 100%"
-                className="font-mono-num min-w-[3.25rem] px-1.5 text-center text-[11px] font-bold text-[var(--ink-1)] hover:text-[var(--accent)]"
+                className="font-mono-num min-w-[3.25rem] px-1.5 text-center text-xs font-bold text-[var(--ink-1)] hover:text-[var(--accent)]"
               >
                 {Math.round(zoom * 100)}%
               </button>

@@ -539,7 +539,7 @@ export const EFFECTS: EffectDefinition[] = [
     id: 'thermal',
     name: 'Thermal / Acid Map',
     shortName: 'Thermal',
-    category: 'geometry',
+    category: 'glitch',
     badge: 'ACID',
     description: 'Remapeia a luminância em mapas térmicos FLIR, infravermelho, solarização e gradientes ácidos.',
     params: [

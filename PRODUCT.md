@@ -4,47 +4,49 @@
 
 ## Platform
 
-web
+web (installable PWA), mobile first
 
 ## Users
 
-Photographers, visual artists, and mobile/desktop creators editing photos locally in the browser—primarily on smartphones (one-handed touch editing in the field) and desktop monitors (precise multi-layer grading and full-resolution export).
+People who want their photos to look like film, edited on the phone they took them with. Most are not photo-editing experts. A smaller group edits on a desktop browser and wants the same tools with more room.
 
 ## Product Purpose
 
-OpenPics Studio is a 100% local, browser-based WebGL2 photo laboratory for analog film emulation (68 35mm stocks), disruptive digital/glitch/tactile effects, 3D `.cube` LUT layering, per-layer spatial/luminance masks, and full-resolution export without uploading images to any server.
+OpenPics Studio is a photo editor that runs entirely in the browser. It offers 68 film looks, creative effects, `.cube` LUTs, layers with masks, and full-resolution export. Photos never leave the device.
 
 ## Positioning
 
-Combines multi-layer WebGL2 + Web Worker CPU image processing, 35mm film physics (S-curves, highlight roll-off, halation, grain), and offline-first privacy (IndexedDB LUTs, URL/QR recipe sync, tiled full-res export, batch ZIP) inside an expressive, modern, photograph-first creative studio (**Kino Flux**).
+The film looks of a pro app, with the simplicity of a phone's built-in editor, and private by design: no account, no upload, works offline.
 
 ## Operating Context
 
-- Used in dark or mixed ambient lighting on both smartphones (360–430px portrait & landscape touch screens, safe-area gesture bars, installed PWA) and desktop browsers (1024px+ monitors).
-- Primary workflows: open or drop a photo, browse 68 35mm film stocks and experimental digital effects, dial parameters smoothly while observing an unobstructed photo (~68–72% of viewport), hold photo to compare Before/After, and export in high resolution or batch ZIP.
-- Users also sync parameter recipes between PC and phone via compact URL hashes and QR codes.
+- Phones held in one hand, portrait, 360–430 px wide, often outdoors or in dim light. Desktop browsers from 1024 px.
+- Core loop: open a photo → tap a look → adjust → export to the gallery.
+- Edits survive reloads, app updates and accidental closes (IndexedDB session).
 
 ## Capabilities and Constraints
 
-- Stack: React 19, TypeScript, Vite 6, Tailwind CSS v4, Zustand, WebGL2 + Web Worker pipeline, PWA via `vite-plugin-pwa`.
-- Language: Brazilian Portuguese (`pt-BR`) UI copy with concise photographic/optical terminology (`35MM`, `RAW`, `EV`, `LUT`, `HD`, `GL2 16F`).
-- Zero backend uploads: all rendering, LUT storage (IndexedDB), preset persistence (`localStorage`), and export stay strictly client-side.
-- Theme scope: Darkroom-first **Kino Flux** with dynamic **Chameleon Atmosphere** (`auto` mode deriving a subtle optical radial aura and WCAG-verified accent from the active film/effect, plus 5 manual locked accent overrides).
+- Stack: React 19, TypeScript, Vite 6, Tailwind CSS v4, Zustand, WebGL2 + Web Worker, `vite-plugin-pwa`.
+- Language: Brazilian Portuguese, plain words. Technical terms only where a photographer expects them (LUT, JPEG, EV).
+- Everything is processed on the device. No backend.
 
 ## Brand Commitments
 
-- Name: OpenPics Studio (`openpics`).
-- Logo: **01 · Flux Iris** — open dual-arc optical shutter iris with a luminous center pupil synced to the active film/effect atmosphere.
-- Aesthetic reference & user-pinned direction: **Kino Flux** — cinema-grade, fluid, creative/experimental photo studio inspired by modern native camera craft (Halide, Kino) fused with analog 35mm light atmosphere. Soft capsule touch controls (`pill`), rounded media/cards (`12–16px`), clean modal sheets (`24px`), subtle chameleon light aura, and zero bureaucratic `1px` spreadsheet grids.
+- Name: OpenPics (OpenPics Studio in the store listing).
+- Logo: an open ring (the lens) with one amber dot (the light). Fixed colours: ring `#f4f4f5`, dot `#f2b53a`, tile `#0b0b0c`. The logo never changes colour with the theme or the look.
+- Look and feel: a calm, neutral dark workspace where the photo is the only colourful thing on screen.
 
 ## Product Principles
 
-1. **The photograph is sacred (~68–72% of screen)**: Controls recede into a single clean top bar and compact thumb-zone deck so the photo breathes on both portrait and landscape phones.
-2. **One-thumb precision on mobile**: Place high-frequency actions (`Undo`, `Redo`, `Split`, `Histogram`, `Favorite`) inside a floating capsule utility strip in the thumb zone, hold directly on the photo for Original RAW, drag directly on the photo for Crop Pan, and dial with a 1:1 Luminous Optical Ribbon (`TickDial 2.0`).
-3. **Cohesive modern craft**: Pair organic pill controls with crisp rounded media frames, Schibsted Grotesk UI copy, surgical tabular IBM Plex Mono readouts, and an adaptive chameleon glow that reflects the active emulsion.
-4. **Native web & mobile ergonomics**: Enforce `>= 44×44px` touch targets, `16px` mobile inputs (zero iOS auto-zoom), `overscroll-behavior: none` (zero accidental Pull-to-Refresh), safe-area insets on all four edges, and resilient mobile export/share flows.
+1. **The photo comes first.** It gets most of the screen and nothing tints or frames it. Controls sit in one fixed panel below it.
+2. **One way to do each thing.** A look is applied by tapping it; it replaces the current one. Stacking looks is a separate, explicit action ("Adicionar camada").
+3. **Same tools everywhere.** Phone and desktop render the same tool definitions (`src/tools`), only laid out differently.
+4. **Nothing is lost by accident.** Every destructive action can be undone from the toast that confirms it, and the session is saved continuously.
+5. **Say it plainly.** Labels are full words in sentence case; no jargon, no English badges, no ALL CAPS.
 
 ## Accessibility & Inclusion
 
-- WCAG AA contrast (`>= 4.5:1` for body/labels and CTA text on all dynamic/manual accents, `>= 3:1` for interactive control borders and focus rings).
-- `>= 44×44px` touch targets on coarse-pointer devices; keyboard navigation and screen-reader labels on every icon button, dial, switch, and dialog.
+- WCAG AA text contrast (4.5:1), 3:1 for control boundaries and focus rings.
+- Touch targets at least 44 × 44 px; text at least 12 px.
+- Tabs use `tablist`/`tab` semantics; every icon button has a label; dialogs are native `<dialog>` with focus handling.
+- Respects `prefers-reduced-motion`.

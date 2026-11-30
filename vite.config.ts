@@ -16,8 +16,8 @@ export default defineConfig({
         lang: 'pt-BR',
         description:
           'Estúdio web local na GPU para efeitos digitais disruptivos e simulação autêntica de filmes 35mm.',
-        theme_color: '#07080b',
-        background_color: '#07080b',
+        theme_color: '#0b0b0c',
+        background_color: '#0b0b0c',
         display: 'standalone',
         orientation: 'any',
         icons: [
