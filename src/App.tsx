@@ -7,8 +7,6 @@ import { AppMenu, ToastHost, TopBar } from './editor/TopBar';
 import {
   disposeImageSource,
   loadImageFile,
-  loadSampleImage,
-  SAMPLES,
   type LoadedImageSource,
 } from './engine/ImageLoader';
 import { MAX_CUBE_TEXT_BYTES, parseCubeLut } from './engine/LutLoader';
@@ -26,17 +24,13 @@ import {
   flushSessionNow,
   loadSession,
   saveSessionImageFile,
-  saveSessionSample,
   startRecipeAutosave,
 } from './store/sessionPersistence';
-import { getSelectedLayer, isUntouchedDemoRecipe, MAX_LAYERS, useEditorStore } from './store/useEditorStore';
+import { isUntouchedDemoRecipe, MAX_LAYERS, useEditorStore } from './store/useEditorStore';
 import { toast, useToast } from './ui/toast';
 
 const ExportModal = lazy(() => import('./components/ExportModal'));
 const PresetModal = lazy(() => import('./components/PresetModal'));
-const FilmCatalogModal = lazy(() =>
-  import('./components/ui/FilmCatalogModal').then((m) => ({ default: m.FilmCatalogModal }))
-);
 const ShortcutsDialog = lazy(() =>
   import('./components/ui/ShortcutsDialog').then((m) => ({ default: m.ShortcutsDialog }))
 );
@@ -54,11 +48,15 @@ function useSidebarLayout(): boolean {
   const [sidebar, setSidebar] = useState(readUseSidebar);
   useEffect(() => {
     const sync = () => setSidebar(readUseSidebar());
+    const queries = [
+      window.matchMedia('(min-width: 1024px)'),
+      window.matchMedia('(max-height: 520px) and (orientation: landscape)'),
+    ];
+    queries.forEach((q) => q.addEventListener('change', sync));
     window.addEventListener('resize', sync);
-    window.addEventListener('orientationchange', sync);
     return () => {
+      queries.forEach((q) => q.removeEventListener('change', sync));
       window.removeEventListener('resize', sync);
-      window.removeEventListener('orientationchange', sync);
     };
   }, []);
   return sidebar;
@@ -75,12 +73,8 @@ export function App() {
   const addLutLayer = useEditorStore((s) => s.addLutLayer);
   const removeLayersByLutId = useEditorStore((s) => s.removeLayersByLutId);
   const applyRecipe = useEditorStore((s) => s.applyRecipe);
-  const applyFilmLook = useEditorStore((s) => s.applyFilmLook);
-  const activeStockId = useEditorStore((s) => {
-    const l = getSelectedLayer(s.recipe.layers, s.selectedLayerId);
-    return l?.kind === 'film' && l.film ? l.film.stock : null;
-  });
 
+  const editorTab = useEditorStore((s) => s.editorTab);
   const useSidebar = useSidebarLayout();
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -100,7 +94,6 @@ export function App() {
     setEngineError(null);
     setEngineKey((k) => k + 1);
   }, []);
-  const [sampleIndex, setSampleIndex] = useState(0);
   const [thumbnails, setThumbnails] = useState<ThumbnailMap>({});
   const [luts, setLuts] = useState<StoredLutRecord[]>([]);
   const [isWorkerBusy, setIsWorkerBusy] = useState(false);
@@ -108,6 +101,9 @@ export function App() {
   const [supportsFloatFbo, setSupportsFloatFbo] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [catalogOpen, setCatalogOpen] = useState(false);
+  useEffect(() => {
+    if (editorTab !== 'looks') setCatalogOpen(false);
+  }, [editorTab]);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [exportPreviewUrl, setExportPreviewUrl] = useState<string | null>(null);
 
@@ -180,27 +176,7 @@ export function App() {
     });
   }, []);
 
-  // Load initial sample photo on startup
-  const loadInitialSample = useCallback(() => {
-    const seq = ++sampleLoadSeqRef.current;
-    setIsLoadingImage(true);
-    setEngineError(null);
-    loadSampleImage(SAMPLES[0].id)
-      .then((src) => {
-        if (seq === sampleLoadSeqRef.current) {
-          installImageSource(src);
-          void saveSessionSample(SAMPLES[0].id);
-        } else disposeImageSource(src);
-      })
-      .catch(() => {
-        if (seq === sampleLoadSeqRef.current) {
-          setIsLoadingImage(false);
-          showToast('Não deu para abrir a foto de exemplo.');
-        }
-      });
-  }, [installImageSource, showToast]);
-
-  // Startup: restore the previous session (photo + edit) if there is one, else load the sample.
+  // Startup: restore the previous photo + edit if there is one. Otherwise start empty (no demo photo).
   const [sessionReady, setSessionReady] = useState(false);
   useEffect(() => {
     let cancelled = false;
@@ -222,34 +198,20 @@ export function App() {
             installImageSource(src);
             restoredImage = true;
           }
-        } else if (image?.kind === 'sample') {
-          const idx = Math.max(0, SAMPLES.findIndex((s) => s.id === image.id));
-          const src = await loadSampleImage(SAMPLES[idx].id);
-          if (cancelled || seq !== sampleLoadSeqRef.current) {
-            disposeImageSource(src);
-          } else {
-            installImageSource(src);
-            setSampleIndex(idx);
-            restoredImage = true;
-          }
         }
       } catch {
         restoredImage = false;
       }
       if (cancelled) return;
-      if (!restoredImage && seq === sampleLoadSeqRef.current) loadInitialSample();
+      if (!restoredImage && seq === sampleLoadSeqRef.current) setIsLoadingImage(false);
 
       // Don't override a recipe that arrived explicitly (shared link, crash recovery) or edits already made.
       const untouched = useEditorStore.getState().recipe === recipeAtBoot;
-      if (recipe && untouched) {
+      if (recipe && untouched && restoredImage) {
         useEditorStore.getState().hydrateRecipe(recipe);
-        if (restoredImage) {
-          showToast(
-            reloadReason === 'update'
-              ? 'App atualizado. Sua edição foi restaurada.'
-              : 'Edição anterior restaurada.'
-          );
-        }
+        showToast(
+          reloadReason === 'update' ? 'App atualizado. Sua edição foi restaurada.' : 'Edição anterior restaurada.'
+        );
       }
       setSessionReady(true);
     })();
@@ -257,11 +219,12 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [installImageSource, loadInitialSample, showToast]);
+  }, [installImageSource, showToast]);
 
-  // First-run hint, once per device, and only if no other message is showing.
+  // First-run hint, once per device, after the first photo is open and no other message is showing.
+  const hasImage = Boolean(imageSource);
   useEffect(() => {
-    if (!sessionReady) return;
+    if (!sessionReady || !hasImage) return;
     const KEY = 'openpics_hint_compare_v1';
     try {
       if (localStorage.getItem(KEY)) return;
@@ -278,7 +241,7 @@ export function App() {
       }
     }, 2500);
     return () => window.clearTimeout(t);
-  }, [sessionReady, showToast]);
+  }, [sessionReady, hasImage, showToast]);
 
   // Autosave only after the restore attempt, so the default recipe never overwrites the saved one.
   useEffect(() => {
@@ -286,28 +249,6 @@ export function App() {
     void flushSessionNow();
     return startRecipeAutosave();
   }, [sessionReady]);
-
-  const handleCycleSample = useCallback(async () => {
-    const nextIdx = (sampleIndex + 1) % SAMPLES.length;
-    setSampleIndex(nextIdx);
-    const seq = ++sampleLoadSeqRef.current;
-    setIsLoadingImage(true);
-    try {
-      const src = await loadSampleImage(SAMPLES[nextIdx].id);
-      if (seq !== sampleLoadSeqRef.current) {
-        disposeImageSource(src);
-        return;
-      }
-      installImageSource(src);
-      void saveSessionSample(SAMPLES[nextIdx].id);
-      
-    } catch {
-      if (seq === sampleLoadSeqRef.current) {
-        setIsLoadingImage(false);
-        showToast('Não deu para abrir a foto de exemplo.');
-      }
-    }
-  }, [installImageSource, sampleIndex, showToast]);
 
   const handleFileLoad = useCallback(
     async (file: File) => {
@@ -455,6 +396,8 @@ export function App() {
       onOpenRecipes={openRecipes}
       onImportLut={openLutPicker}
       onDeleteLut={handleDeleteLut}
+      catalogOpen={catalogOpen}
+      onCloseCatalog={() => setCatalogOpen(false)}
     />
   );
 
@@ -499,6 +442,7 @@ export function App() {
         onOpenPhoto={() => fileInputRef.current?.click()}
         onOpenMenu={() => setMenuOpen(true)}
         onExport={handleOpenExport}
+        hasImage={hasImage}
       />
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
@@ -513,11 +457,12 @@ export function App() {
             supportsFloatFbo={supportsFloatFbo}
             onFileDrop={handleFileLoad}
             onRetryEngine={handleRetryEngine}
+            onOpenPhoto={() => fileInputRef.current?.click()}
           />
           {useSidebar && <ToastHost className="absolute inset-x-0 bottom-4 z-40" />}
         </main>
 
-        {useSidebar && (
+        {useSidebar && hasImage && (
           <aside
             aria-label="Ferramentas de edição"
             className="pr-safe flex w-[340px] shrink-0 flex-col border-l border-[var(--border-subtle)] bg-[var(--surface-1)] lg:w-[360px]"
@@ -536,10 +481,14 @@ export function App() {
         )}
       </div>
 
-      {!useSidebar && (
+      {!useSidebar && hasImage && (
         <section aria-label="Ferramentas de edição" className="relative shrink-0 bg-[var(--surface-1)]">
           <ToastHost className="absolute inset-x-0 bottom-full z-40 mb-3" />
-          <div className="h-[184px] overflow-hidden border-t border-[var(--border-subtle)]">
+          <div
+            className={`overflow-hidden border-t border-[var(--border-subtle)] ${
+              catalogOpen && editorTab === 'looks' ? 'h-[min(52dvh,440px)]' : 'h-[184px]'
+            }`}
+          >
             <AppErrorBoundary compact>{panels('mobile')}</AppErrorBoundary>
           </div>
           <EditorTabBar />
@@ -551,7 +500,6 @@ export function App() {
         onClose={() => setMenuOpen(false)}
         onOpenRecipes={openRecipes}
         onImportLut={openLutPicker}
-        onNextSample={handleCycleSample}
         onShowShortcuts={() => setShortcutsOpen(true)}
       />
 
@@ -567,18 +515,6 @@ export function App() {
             <ExportModal imageSource={imageSource} luts={luts} previewThumbUrl={exportPreviewUrl} onToast={showToast} />
           )}
           {presetModalOpen && <PresetModal onToast={showToast} />}
-          {catalogOpen && (
-            <FilmCatalogModal
-              open={catalogOpen}
-              onClose={() => setCatalogOpen(false)}
-              activeStockId={activeStockId}
-              thumbnails={thumbnails}
-              onSelectStock={(id) => {
-                const r = applyFilmLook(id);
-                if (r === 'limit') showToast(`A foto já tem ${MAX_LAYERS} camadas. Tire uma para empilhar outra.`);
-              }}
-            />
-          )}
           {shortcutsOpen && <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />}
         </Suspense>
       </AppErrorBoundary>

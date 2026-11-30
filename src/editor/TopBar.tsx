@@ -2,11 +2,11 @@ import {
   BarChart3,
   Bookmark,
   Dices,
+  Eraser,
   Eye,
   FileUp,
   HelpCircle,
   ImagePlus,
-  Images,
   MoreHorizontal,
   Redo2,
   RotateCcw,
@@ -18,7 +18,7 @@ import {
 import { useShallow } from 'zustand/react/shallow';
 import { StudioDialog } from '../components/StudioDialog';
 import { BrandMark } from '../components/ui/BrandMark';
-import { useEditorStore } from '../store/useEditorStore';
+import { hasActivePost, hasNonDefaultCrop, hasNonDefaultPre, useEditorStore } from '../store/useEditorStore';
 import { Button, IconButton } from '../ui/primitives';
 import { toast, useToast } from '../ui/toast';
 
@@ -26,12 +26,20 @@ interface TopBarProps {
   onOpenPhoto: () => void;
   onOpenMenu: () => void;
   onExport: () => void;
+  hasImage: boolean;
 }
 
 /** One row: Abrir · Desfazer · Refazer · Comparar (segurar) · ⋯ · Exportar. */
-export function TopBar({ onOpenPhoto, onOpenMenu, onExport }: TopBarProps) {
-  const { canUndo, canRedo, undo, redo, comparing, setComparingHold } = useEditorStore(
+export function TopBar({ onOpenPhoto, onOpenMenu, onExport, hasImage }: TopBarProps) {
+  const { canUndo, canRedo, undo, redo, comparing, setComparingHold, randomizeCreative, resetAll, hasEdits } = useEditorStore(
     useShallow((s) => ({
+      randomizeCreative: s.randomizeCreative,
+      resetAll: s.resetAll,
+      hasEdits:
+        s.recipe.layers.length > 0 ||
+        hasNonDefaultPre(s.recipe.pre) ||
+        hasActivePost(s.recipe.post) ||
+        hasNonDefaultCrop(s.recipe.crop),
       canUndo: s.past.length > 0,
       canRedo: s.future.length > 0,
       undo: s.undo,
@@ -43,7 +51,7 @@ export function TopBar({ onOpenPhoto, onOpenMenu, onExport }: TopBarProps) {
 
   return (
     <header className="pt-safe px-safe relative z-30 shrink-0 border-b border-[var(--border-subtle)] bg-[var(--surface-0)]">
-      <div className="flex h-14 items-center gap-1 px-1.5 sm:px-3">
+      <div className="flex h-14 items-center gap-0 px-1 sm:gap-1 sm:px-3">
         <div className="mr-1 hidden items-center gap-2 pr-2 sm:flex">
           <BrandMark size={22} />
           <span className="text-sm font-semibold text-[var(--ink-1)]">OpenPics</span>
@@ -56,7 +64,7 @@ export function TopBar({ onOpenPhoto, onOpenMenu, onExport }: TopBarProps) {
           label="Segure para ver o original"
           active={comparing}
           aria-pressed={comparing}
-          className="touch-none select-none"
+          className="touch-none select-none max-sm:hidden"
           onPointerDown={(e) => {
             e.currentTarget.setPointerCapture(e.pointerId);
             setComparingHold(true);
@@ -75,8 +83,26 @@ export function TopBar({ onOpenPhoto, onOpenMenu, onExport }: TopBarProps) {
           onBlur={() => setComparingHold(false)}
         />
         <div className="flex-1" />
+        <IconButton
+          icon={Dices}
+          label="Explorar: combinação aleatória"
+          disabled={!hasImage}
+          onClick={() => {
+            randomizeCreative();
+            toast('Combinação aleatória aplicada.', { label: 'Desfazer', run: undo });
+          }}
+        />
+        <IconButton
+          icon={Eraser}
+          label="Limpar tudo"
+          disabled={!hasEdits}
+          onClick={() => {
+            resetAll();
+            toast('Todas as edições foram tiradas.', { label: 'Desfazer', run: undo });
+          }}
+        />
         <IconButton icon={MoreHorizontal} label="Mais opções" onClick={onOpenMenu} />
-        <Button variant="primary" size="sm" className="ml-1 h-10 px-4" onClick={onExport}>
+        <Button variant="primary" size="sm" className="ml-1 h-10 px-3 sm:px-4" disabled={!hasImage} onClick={onExport}>
           Exportar
         </Button>
       </div>
@@ -89,12 +115,11 @@ interface AppMenuProps {
   onClose: () => void;
   onOpenRecipes: () => void;
   onImportLut: () => void;
-  onNextSample: () => void;
   onShowShortcuts: () => void;
 }
 
 /** "⋯" sheet: secondary actions, in plain words. */
-export function AppMenu({ open, onClose, onOpenRecipes, onImportLut, onNextSample, onShowShortcuts }: AppMenuProps) {
+export function AppMenu({ open, onClose, onOpenRecipes, onImportLut, onShowShortcuts }: AppMenuProps) {
   const s = useEditorStore(
     useShallow((st) => ({
       split: st.splitCompareEnabled,
@@ -148,7 +173,6 @@ export function AppMenu({ open, onClose, onOpenRecipes, onImportLut, onNextSampl
         </MenuGroup>
 
         <MenuGroup>
-          <MenuItem icon={Images} label="Outra foto de exemplo" onClick={run(onNextSample)} />
           <MenuItem icon={HelpCircle} label="Gestos e atalhos" onClick={run(onShowShortcuts)} />
         </MenuGroup>
 

@@ -1,4 +1,5 @@
 import {
+  ImagePlus,
   AlertTriangle,
   Loader2,
   Maximize2,
@@ -8,6 +9,8 @@ import {
   SplitSquareVertical,
 } from 'lucide-react';
 import { memo, useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { Button } from '../ui/primitives';
+import { BrandMark } from './ui/BrandMark';
 import { useShallow } from 'zustand/react/shallow';
 import { computeCropGeometry } from '../engine/cropMath';
 import type { HistogramData } from '../engine/WebGLRenderer';
@@ -25,6 +28,7 @@ interface CanvasViewportProps {
   onFileDrop: (file: File) => void;
   /** Remounts the WebGL engine with a fresh canvas/context, keeping the current photo and edit. */
   onRetryEngine?: () => void;
+  onOpenPhoto?: () => void;
 }
 
 function isDroppedImageFile(file: File): boolean {
@@ -42,6 +46,7 @@ export const CanvasViewport = memo(function CanvasViewport({
   supportsFloatFbo,
   onFileDrop,
   onRetryEngine,
+  onOpenPhoto,
 }: CanvasViewportProps) {
   const {
     layers,
@@ -436,12 +441,31 @@ export const CanvasViewport = memo(function CanvasViewport({
           </div>
         ) : (
           <>
-            {(isLoadingImage || !imageMeta) && (
+            {isLoadingImage && (
               <div className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-2.5">
                 <Loader2 className="h-6 w-6 animate-spin text-[var(--accent)]" aria-hidden="true" />
-                <span className="font-mono-num text-xs text-[var(--ink-2)]">
-                  Abrindo foto…
-                </span>
+                <span className="text-xs text-[var(--ink-2)]">Abrindo foto…</span>
+              </div>
+            )}
+
+            {/* Empty state: no demo photo, just one clear way in */}
+            {!isLoadingImage && !imageMeta && (
+              <div
+                onPointerDown={(e) => e.stopPropagation()}
+                className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-5 px-8 text-center"
+              >
+                <BrandMark size={44} className="text-[var(--ink-3)]" />
+                <div className="space-y-1">
+                  <p className="text-base font-semibold text-[var(--ink-1)]">Abra uma foto para começar</p>
+                  <p className="text-[13px] text-[var(--ink-3)]">
+                    Fica tudo no seu aparelho.<span className="hidden lg:inline"> Você também pode arrastar ou colar aqui.</span>
+                  </p>
+                </div>
+                {onOpenPhoto && (
+                  <Button variant="primary" icon={ImagePlus} onClick={onOpenPhoto}>
+                    Abrir foto
+                  </Button>
+                )}
               </div>
             )}
 
@@ -485,7 +509,7 @@ export const CanvasViewport = memo(function CanvasViewport({
               >
                 <canvas
                   ref={canvasRef}
-                  className="block h-full w-full object-contain"
+                  className={`block h-full w-full object-contain ${imageMeta ? '' : 'invisible'}`}
                 />
 
                 {showCropOverlay && (

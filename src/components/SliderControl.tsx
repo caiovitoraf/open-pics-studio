@@ -59,25 +59,60 @@ export function SliderRow({
   const fillLeft = isBipolar ? Math.min(zeroPct, pct) : 0;
   const fillWidth = isBipolar ? Math.abs(pct - zeroPct) : pct;
 
-  // Commit undo snapshot only once per interaction (pointer drag OR keyboard arrow)
+  // One undo snapshot per gesture (drag or run of key presses).
   const committedThisInteraction = useRef(false);
+  const trackRef = useRef<HTMLDivElement>(null);
+  const draggingRef = useRef(false);
 
-  const handleChange = (nextVal: number) => {
+  const emit = (raw: number) => {
+    const next = snapAndClamp(raw, min, max, step);
     if (!committedThisInteraction.current) {
       committedThisInteraction.current = true;
       onStartDrag?.();
     }
-    onChange(nextVal);
+    if (next !== value) onChange(next);
   };
 
-  const resetInteraction = () => {
+  const valueAt = (clientX: number) => {
+    const el = trackRef.current;
+    if (!el) return value;
+    const r = el.getBoundingClientRect();
+    const t = r.width > 0 ? (clientX - r.left) / r.width : 0;
+    return min + Math.min(1, Math.max(0, t)) * (max - min);
+  };
+
+  const endInteraction = () => {
+    draggingRef.current = false;
     committedThisInteraction.current = false;
   };
 
-  const handlePointerDown = () => {
-    // Guarantee interaction reset even if pointer is released outside the <input> track
-    window.addEventListener('pointerup', resetInteraction, { once: true });
-    window.addEventListener('pointercancel', resetInteraction, { once: true });
+  // Pointer capture keeps every move routed here even when a fast drag leaves the track,
+  // and the fill + thumb are drawn from the same value, so they can never come apart.
+  const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    e.currentTarget.focus({ preventScroll: true });
+    draggingRef.current = true;
+    emit(valueAt(e.clientX));
+  };
+  const onPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!draggingRef.current) return;
+    emit(valueAt(e.clientX));
+  };
+
+  const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const big = (max - min) / 10;
+    let next: number | null = null;
+    if (e.key === 'ArrowRight' || e.key === 'ArrowUp') next = value + (e.shiftKey ? big : step);
+    else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') next = value - (e.shiftKey ? big : step);
+    else if (e.key === 'PageUp') next = value + big;
+    else if (e.key === 'PageDown') next = value - big;
+    else if (e.key === 'Home') next = min;
+    else if (e.key === 'End') next = max;
+    if (next === null) return;
+    e.preventDefault();
+    emit(next);
   };
 
   return (
@@ -109,37 +144,39 @@ export function SliderRow({
         </div>
       </div>
 
-      <div className="relative flex items-center">
-        {/* Track background */}
+      <div
+        ref={trackRef}
+        role="slider"
+        tabIndex={0}
+        aria-label={label}
+        aria-valuemin={min}
+        aria-valuemax={max}
+        aria-valuenow={value}
+        aria-valuetext={formatted}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={endInteraction}
+        onPointerCancel={endInteraction}
+        onLostPointerCapture={endInteraction}
+        onKeyDown={onKeyDown}
+        onKeyUp={() => (committedThisInteraction.current = false)}
+        onBlur={endInteraction}
+        onDoubleClick={() => defaultValue !== undefined && emit(defaultValue)}
+        className="group relative h-8 cursor-pointer touch-none outline-none select-none [@media(pointer:coarse)]:h-11"
+      >
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-x-0 top-1/2 h-1.5 -translate-y-1/2 overflow-hidden rounded-full bg-white/12"
         >
-          <div
-            className="absolute inset-y-0 rounded-full bg-[var(--accent)] transition-[left,width] duration-75"
-            style={{ left: `${fillLeft}%`, width: `${fillWidth}%` }}
-          />
+          <div className="absolute inset-y-0 bg-[var(--accent)]" style={{ left: `${fillLeft}%`, width: `${fillWidth}%` }} />
           {isBipolar && (
-            <div
-              className="absolute inset-y-0 w-0.5 -translate-x-1/2 bg-white/55"
-              style={{ left: `${zeroPct}%` }}
-            />
+            <div className="absolute inset-y-0 w-0.5 -translate-x-1/2 bg-white/55" style={{ left: `${zeroPct}%` }} />
           )}
         </div>
-        <input
-          type="range"
-          aria-label={label}
-          className="studio-range relative z-10"
-          min={min}
-          max={max}
-          step={step}
-          value={value}
-          onPointerDown={handlePointerDown}
-          onPointerUp={resetInteraction}
-          onPointerCancel={resetInteraction}
-          onBlur={resetInteraction}
-          onKeyUp={resetInteraction}
-          onChange={(e) => handleChange(parseFloat(e.target.value))}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute top-1/2 h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-[var(--accent)] bg-[var(--ink-1)] shadow-[0_2px_6px_rgba(0,0,0,0.55)] transition-transform group-hover:scale-110 group-focus-visible:ring-2 group-focus-visible:ring-[var(--accent)] group-focus-visible:ring-offset-2 group-focus-visible:ring-offset-[var(--surface-1)] [@media(pointer:coarse)]:h-6 [@media(pointer:coarse)]:w-6"
+          style={{ left: `${pct}%` }}
         />
       </div>
     </div>

@@ -235,14 +235,10 @@ function createDefaultExportOptions(): ExportOptions {
 }
 
 /** The sample photo opens with a look so the app shows what it does; user photos open as "Original". */
-const INITIAL_LAYER = createFilmLayer('cinestill-800t', { halation: 0.65 }, { id: 'init-800t' });
-const INITIAL_RECIPE: EditorRecipe = {
-  ...createDefaultRecipe(),
-  layers: [INITIAL_LAYER],
-};
+const INITIAL_RECIPE: EditorRecipe = createDefaultRecipe();
 const INITIAL_RECIPE_JSON = JSON.stringify(INITIAL_RECIPE);
 
-/** True while the recipe is still the untouched demo look the app boots with. */
+/** True while the recipe is still the empty recipe the app boots with. */
 export function isUntouchedDemoRecipe(recipe: EditorRecipe): boolean {
   return JSON.stringify(recipe) === INITIAL_RECIPE_JSON;
 }
@@ -321,7 +317,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
     future: [],
     customPresets: loadCustomPresets(),
 
-    selectedLayerId: INITIAL_LAYER.id,
+    selectedLayerId: null,
     soloLayerId: null,
     addingLayer: false,
 

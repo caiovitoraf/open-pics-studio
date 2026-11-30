@@ -35,6 +35,7 @@ import { buildAdjustTools, buildLayerTools, buildTextureTools, STRAIGHTEN, type 
 import type { CropSettings, EffectLayer, LoadedImageMeta } from '../types/editor';
 import { Button, ChoiceChips, IconButton, SegmentedControl } from '../ui/primitives';
 import { toast } from '../ui/toast';
+import { FilmCatalogPanel } from './FilmCatalogPanel';
 import { LooksPanel } from './LooksPanel';
 import { ToolPanel, type PanelVariant } from './ToolPanel';
 
@@ -131,6 +132,8 @@ export interface EditorPanelsProps {
   onOpenRecipes: () => void;
   onImportLut: () => void;
   onDeleteLut?: (id: string) => void;
+  catalogOpen?: boolean;
+  onCloseCatalog?: () => void;
 }
 
 /** The content of the current tab. Mobile: fixed height box. Desktop: scrolling sidebar section. */
@@ -138,6 +141,9 @@ export function EditorPanels(props: EditorPanelsProps) {
   const tab = useEditorStore((s) => s.editorTab);
   switch (tab) {
     case 'looks':
+      if (props.catalogOpen && props.onCloseCatalog) {
+        return <FilmCatalogPanel variant={props.variant} thumbnails={props.thumbnails} onClose={props.onCloseCatalog} />;
+      }
       return (
         <LooksPanel
           variant={props.variant}
