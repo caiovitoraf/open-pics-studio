@@ -3,6 +3,7 @@ import {
   createEffectLayer,
   createFilmLayer,
   DEFAULT_CROP,
+  DEFAULT_MASK,
   DEFAULT_POST,
   DEFAULT_PRE,
 } from './registry';
@@ -35,8 +36,8 @@ function buildPreset(
 export const BUILTIN_PRESETS: SavedPreset[] = [
   buildPreset(
     'cinestill-night',
-    'Midnight 800T',
-    'Filme Retrô',
+    'Meia-noite 800T',
+    'Filme retrô',
     [createFilmLayer('cinestill-800t', { halation: 0.72 }, { id: 'p-800t' })],
     {
       post: { grainEnabled: true, grainIntensity: 0.18, grainSize: 1.2, vignetteEnabled: true, vignetteIntensity: 0.28 },
@@ -44,8 +45,8 @@ export const BUILTIN_PRESETS: SavedPreset[] = [
   ),
   buildPreset(
     'golden-35mm',
-    'Golden Hour 200',
-    'Filme Retrô',
+    'Hora dourada 200',
+    'Filme retrô',
     [createFilmLayer('gold-200', { warmth: 0.12 }, { id: 'p-gold' })],
     {
       post: { grainEnabled: true, grainIntensity: 0.18, grainSize: 1.1, grainColor: true, vignetteEnabled: true, vignetteIntensity: 0.22 },
@@ -53,8 +54,8 @@ export const BUILTIN_PRESETS: SavedPreset[] = [
   ),
   buildPreset(
     'aerochrome-dream',
-    'Aerochrome Crimson',
-    'Filme IR',
+    'Aerochrome carmesim',
+    'Infravermelho',
     [createFilmLayer('aerochrome-ir', { halation: 0.45 }, { id: 'p-aero' })],
     {
       post: { grainEnabled: true, grainIntensity: 0.2, grainSize: 1.25 },
@@ -62,10 +63,10 @@ export const BUILTIN_PRESETS: SavedPreset[] = [
   ),
   buildPreset(
     'y2k-cybershot',
-    'Cybershot 2004',
-    'Digicam CCD',
+    'Compacta 2004',
+    'Digital antiga',
     [
-      createFilmLayer('digicam-ccd', { ccdSharpness: 0.65, ccdBloom: 0.5 }, { id: 'p-ccd' }),
+      createFilmLayer('digicam-ccd', { ccdSharpness: 0.65, ccdBloom: 0.28 }, { id: 'p-ccd' }),
       createEffectLayer('quartz-date', { year: 98, month: 11, day: 27, glow: 0.9 }, { id: 'p-date' }),
     ],
     {
@@ -74,7 +75,7 @@ export const BUILTIN_PRESETS: SavedPreset[] = [
   ),
   buildPreset(
     'cyber-dither',
-    'Cyberpunk Dither',
+    'Pontilhado neon',
     'Disruptivo',
     [
       createEffectLayer(
@@ -89,7 +90,7 @@ export const BUILTIN_PRESETS: SavedPreset[] = [
   ),
   buildPreset(
     'broken-vhs',
-    'Broken VHS 1994',
+    'VHS 1994',
     'Camadas · 2×',
     [
       createFilmLayer('superia', {}, { id: 'p-vhs-f', opacity: 0.6 }),
@@ -105,7 +106,7 @@ export const BUILTIN_PRESETS: SavedPreset[] = [
   ),
   buildPreset(
     'wong-kar-wai',
-    'Chungking Trail',
+    'Arrasto noturno',
     'Camadas · 2×',
     [
       createFilmLayer('cinestill-800t', { halation: 0.65 }, { id: 'p-wkw-f' }),
@@ -121,7 +122,7 @@ export const BUILTIN_PRESETS: SavedPreset[] = [
   ),
   buildPreset(
     'rutt-synth',
-    'Rutt-Etra Signal',
+    'Sinal Rutt-Etra',
     'Disruptivo',
     [
       createEffectLayer(
@@ -136,7 +137,7 @@ export const BUILTIN_PRESETS: SavedPreset[] = [
   ),
   buildPreset(
     'chrome-foil',
-    'Holographic Foil',
+    'Filme holográfico',
     'Disruptivo',
     [
       createEffectLayer(
@@ -148,7 +149,7 @@ export const BUILTIN_PRESETS: SavedPreset[] = [
   ),
   buildPreset(
     'fluted-editorial',
-    'Fluted Editorial',
+    'Vidro canelado editorial',
     'Camadas · 2×',
     [
       createFilmLayer('portra-400', {}, { id: 'p-flut-f', opacity: 0.85 }),
@@ -164,7 +165,7 @@ export const BUILTIN_PRESETS: SavedPreset[] = [
   ),
   buildPreset(
     'riso-zine',
-    'Riso Zine 2-Ink',
+    'Zine risografia',
     'Tátil',
     [
       createEffectLayer(
@@ -176,8 +177,8 @@ export const BUILTIN_PRESETS: SavedPreset[] = [
   ),
   buildPreset(
     'trix-silver',
-    'Tri-X Raw Street',
-    'Filme P&B',
+    'Tri-X de rua',
+    'Preto e branco',
     [createFilmLayer('trix-400', { contrast: 0.34 }, { id: 'p-trix' })],
     {
       post: { grainEnabled: true, grainIntensity: 0.3, grainSize: 1.4, grainColor: false, vignetteEnabled: true, vignetteIntensity: 0.32 },
@@ -185,8 +186,8 @@ export const BUILTIN_PRESETS: SavedPreset[] = [
   ),
   buildPreset(
     'tokyo-classic-neg',
-    'Tokyo Classic Neg',
-    'Fuji / Cult',
+    'Classic Neg Tóquio',
+    'Fuji e cult',
     [createFilmLayer('fuji-classic-neg', {}, { id: 'p-cneg' })],
     {
       post: { grainEnabled: true, grainIntensity: 0.2, grainSize: 1.15, grainColor: true, vignetteEnabled: true, vignetteIntensity: 0.2 },
@@ -194,7 +195,7 @@ export const BUILTIN_PRESETS: SavedPreset[] = [
   ),
   buildPreset(
     'hollywood-2383',
-    'Hollywood 2383 Print',
+    'Cinema 2383',
     'Cinema 35mm',
     [createFilmLayer('kodak-2383', { halation: 0.3 }, { id: 'p-2383' })],
     {
@@ -203,8 +204,8 @@ export const BUILTIN_PRESETS: SavedPreset[] = [
   ),
   buildPreset(
     'pastel-400h',
-    'Airy Pro 400H',
-    'Negativo Pastel',
+    'Pro 400H arejado',
+    'Negativo pastel',
     [createFilmLayer('pro-400h', {}, { id: 'p-400h' })],
     {
       pre: { exposure: 0.2 },
@@ -213,8 +214,8 @@ export const BUILTIN_PRESETS: SavedPreset[] = [
   ),
   buildPreset(
     'rollei-wood-ir',
-    'Rollei Infrared Wood',
-    'Filme P&B IR',
+    'Rollei infravermelho',
+    'Infravermelho P&B',
     [createFilmLayer('rollei-ir-bw', { halation: 0.25 }, { id: 'p-irbw' })],
     {
       post: { bloomEnabled: true, bloomIntensity: 0.32, bloomThreshold: 0.72, grainEnabled: true, grainIntensity: 0.24, grainSize: 1.2 },
@@ -222,8 +223,8 @@ export const BUILTIN_PRESETS: SavedPreset[] = [
   ),
   buildPreset(
     'lomochrome-dream',
-    'LomoChrome Purple',
-    'Falsa Cor',
+    'LomoChrome roxo',
+    'Falsa cor',
     [createFilmLayer('lomochrome-purple', {}, { id: 'p-lpurp' })],
     {
       post: { grainEnabled: true, grainIntensity: 0.22, grainSize: 1.2, grainColor: true, vignetteEnabled: true, vignetteIntensity: 0.24 },
@@ -231,11 +232,86 @@ export const BUILTIN_PRESETS: SavedPreset[] = [
   ),
   buildPreset(
     'se7en-bleach',
-    'Bleach Bypass ENR',
-    'Lab Cinema',
+    'Retenção de prata',
+    'Laboratório',
     [createFilmLayer('bleach-bypass', {}, { id: 'p-bleach' })],
     {
       post: { grainEnabled: true, grainIntensity: 0.28, grainSize: 1.35, vignetteEnabled: true, vignetteIntensity: 0.38 },
     }
+  ),
+  // ─── RECEITAS HÍBRIDAS COM MÁSCARA (FX-03) ─────────────────────────────────
+  buildPreset(
+    '800t-light-leak',
+    '800T com vazamento',
+    'Com máscara',
+    [
+      createFilmLayer('cinestill-800t', { halation: 0.72 }, { id: 'p-leak-f' }),
+      createEffectLayer(
+        'light-leak',
+        { style: 1, position: 0.22, intensity: 0.75, warmth: 0.8, seed: 23 },
+        {
+          id: 'p-leak-e',
+          blendMode: 'screen',
+          opacity: 0.85,
+          mask: { ...DEFAULT_MASK, mode: 'linear', angle: 25, centerX: 0.25, centerY: 0.5, feather: 0.45 },
+        }
+      ),
+    ]
+  ),
+  buildPreset(
+    'portra-vhs-highlights',
+    'Portra + VHS nas luzes',
+    'Com máscara',
+    [
+      createFilmLayer('portra-400', {}, { id: 'p-pvhs-f' }),
+      createEffectLayer(
+        'vhs',
+        { distortion: 0.35, colorBleed: 0.6, tracking: 0.22, noise: 0.25, scanlines: 0.3, seed: 14 },
+        {
+          id: 'p-pvhs-e',
+          blendMode: 'screen',
+          opacity: 0.45,
+          mask: { ...DEFAULT_MASK, mode: 'luma', lumaMin: 0.55, lumaMax: 1.0, feather: 0.2 },
+        }
+      ),
+    ]
+  ),
+  buildPreset(
+    'trix-film-dust',
+    'Tri-X com poeira',
+    'Com máscara',
+    [
+      createFilmLayer('trix-400', { contrast: 0.3 }, { id: 'p-dust-f' }),
+      createEffectLayer(
+        'film-dust',
+        { density: 0.5, scratches: 0.42, size: 1.2, bright: 0.65, seed: 42 },
+        {
+          id: 'p-dust-e',
+          blendMode: 'screen',
+          opacity: 0.8,
+          mask: { ...DEFAULT_MASK, mode: 'radial', centerX: 0.5, centerY: 0.5, radius: 0.38, feather: 0.32 },
+        }
+      ),
+    ],
+    {
+      post: { vignetteEnabled: true, vignetteIntensity: 0.28 },
+    }
+  ),
+  buildPreset(
+    'classic-neg-radial-zoom',
+    'Classic Neg velocidade',
+    'Com máscara',
+    [
+      createFilmLayer('fuji-classic-neg', {}, { id: 'p-rzoom-f' }),
+      createEffectLayer(
+        'radial-zoom',
+        { strength: 0.48, centerX: 0.5, centerY: 0.5, samples: 12, safeRadius: 0.16 },
+        {
+          id: 'p-rzoom-e',
+          opacity: 0.85,
+          mask: { ...DEFAULT_MASK, mode: 'radial', centerX: 0.5, centerY: 0.5, radius: 0.36, feather: 0.3 },
+        }
+      ),
+    ]
   ),
 ];

@@ -611,7 +611,10 @@ export const useEditorStore = create<EditorState>((set, get) => {
 
     randomizeCreative: () => {
       const { recipe: prev } = get();
-      const fxDef = EFFECTS[Math.floor(Math.random() * EFFECTS.length)];
+      // Exclude heavy CPU passes from quick explore mixes so iOS stays responsive
+      const gpuEffects = EFFECTS.filter((e) => e.id !== 'pixel-sort' && e.id !== 'dithering');
+      const fxPool = gpuEffects.length > 0 ? gpuEffects : EFFECTS;
+      const fxDef = fxPool[Math.floor(Math.random() * fxPool.length)];
       const params = getDefaultParamsForEffect(fxDef.id);
       for (const p of fxDef.params) {
         if (p.type === 'slider' && p.randomRange) {
@@ -621,37 +624,68 @@ export const useEditorStore = create<EditorState>((set, get) => {
           const decimals = step >= 1 ? 0 : step >= 0.1 ? 1 : step >= 0.01 ? 2 : 3;
           params[p.key] = Number((Math.round(val / step) * step).toFixed(decimals));
         } else if (p.type === 'select' && p.options && p.options.length > 0) {
-          const pool =
-            fxDef.id === 'dithering' && p.key === 'algorithm'
-              ? p.options.filter((o) => o.value !== 'floyd' && o.value !== 'atkinson')
-              : p.options;
-          params[p.key] = pool[Math.floor(Math.random() * pool.length)].value;
+          params[p.key] = p.options[Math.floor(Math.random() * p.options.length)].value;
         }
       }
 
       const layers: EffectLayer[] = [];
       const filmChoices = FILM_STOCKS.filter((f) => f.id !== 'none' && f.id !== 'split-tone');
-      if (Math.random() < 0.65) {
-        const pickedFilm = filmChoices[Math.floor(Math.random() * filmChoices.length)];
-        layers.push(createFilmLayer(pickedFilm.id, {}, { opacity: 0.8 }));
+      const featuredChoices = filmChoices.filter((f) => f.featured);
+      const filmPool = featuredChoices.length > 0 && Math.random() < 0.7 ? featuredChoices : filmChoices;
+      const pickedFilm = filmPool[Math.floor(Math.random() * filmPool.length)];
+      const filmLayer = createFilmLayer(
+        pickedFilm.id,
+        {},
+        { opacity: Number((0.78 + Math.random() * 0.22).toFixed(2)) }
+      );
+      layers.push(filmLayer);
+
+      // Pair the film with one controlled GPU effect (22–45%) using a radial or luma mask
+      const includeFx = Math.random() < 0.8;
+      let focusLayerId = filmLayer.id;
+      if (includeFx) {
+        const useRadial = Math.random() < 0.55;
+        const fxMask: MaskSettings = useRadial
+          ? {
+              mode: 'radial',
+              invert: false,
+              centerX: Number((0.38 + Math.random() * 0.24).toFixed(2)),
+              centerY: Number((0.38 + Math.random() * 0.24).toFixed(2)),
+              radius: Number((0.36 + Math.random() * 0.22).toFixed(2)),
+              angle: 90,
+              feather: 0.45,
+              lumaMin: 0.35,
+              lumaMax: 0.9,
+            }
+          : {
+              mode: 'luma',
+              invert: false,
+              centerX: 0.5,
+              centerY: 0.5,
+              radius: 0.45,
+              angle: 90,
+              feather: 0.35,
+              lumaMin: Number((0.35 + Math.random() * 0.2).toFixed(2)),
+              lumaMax: 0.96,
+            };
+        const fxLayer = createEffectLayer(fxDef.id, params, {
+          opacity: Number((0.22 + Math.random() * 0.23).toFixed(2)),
+          mask: fxMask,
+        });
+        layers.push(fxLayer);
+        focusLayerId = fxLayer.id;
       }
-      const fxLayer = createEffectLayer(fxDef.id, params);
-      layers.push(fxLayer);
 
       const nextPost = { ...DEFAULT_POST };
-      if (Math.random() < 0.45) {
-        nextPost.grainEnabled = true;
-        nextPost.grainIntensity = Number((0.14 + Math.random() * 0.2).toFixed(2));
-      }
-      if (Math.random() < 0.3) {
+      if (Math.random() < 0.35) {
         nextPost.bloomEnabled = true;
-        nextPost.bloomIntensity = Number((0.3 + Math.random() * 0.4).toFixed(2));
+        nextPost.bloomIntensity = Number((0.22 + Math.random() * 0.3).toFixed(2));
       }
 
       set({
         ...pushHistory(prev),
         recipe: { version: 2, layers, pre: { ...prev.pre }, post: nextPost, crop: { ...prev.crop } },
-        selectedLayerId: fxLayer.id,
+        selectedLayerId: focusLayerId,
         soloLayerId: null,
         addingLayer: false,
       });

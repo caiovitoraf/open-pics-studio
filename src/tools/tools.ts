@@ -14,6 +14,7 @@ import {
   CircleDashed,
   Contrast,
   Copy,
+  Dices,
   Droplet,
   Droplets,
   Eye,
@@ -205,7 +206,8 @@ function postEffect(
 
 export function buildTextureTools(
   post: PostSettings,
-  updatePost: (patch: Partial<PostSettings>) => void
+  updatePost: (patch: Partial<PostSettings>) => void,
+  filmHasHalation = false
 ): ToolItem[] {
   return [
     postEffect(post, 'grainEnabled', 'grainIntensity', 'post.grain', 'Grão', Grip, updatePost, [
@@ -221,10 +223,19 @@ export function buildTextureTools(
       },
       postRange(post, 'grainSeed', 'Variação', Sparkles, 1, updatePost),
     ]),
-    postEffect(post, 'halationEnabled', 'halationIntensity', 'post.halation', 'Halo', Sunset, updatePost, [
-      postRange(post, 'halationThreshold', 'A partir de qual luz', SunMedium, 0.72, updatePost),
-      postRange(post, 'halationRadius', 'Espalhamento', CircleDashed, 10, updatePost, ' px'),
-    ]),
+    postEffect(
+      post,
+      'halationEnabled',
+      'halationIntensity',
+      'post.halation',
+      filmHasHalation ? 'Halo extra' : 'Halo',
+      Sunset,
+      updatePost,
+      [
+        postRange(post, 'halationThreshold', 'A partir de qual luz', SunMedium, 0.84, updatePost),
+        postRange(post, 'halationRadius', 'Espalhamento', CircleDashed, 10, updatePost, ' px'),
+      ]
+    ),
     postEffect(post, 'bloomEnabled', 'bloomIntensity', 'post.bloom', 'Bloom', Lightbulb, updatePost, [
       postRange(post, 'bloomThreshold', 'A partir de qual luz', SunMedium, 0.58, updatePost),
       postRange(post, 'bloomRadius', 'Espalhamento', CircleDashed, 10, updatePost, ' px'),
@@ -277,12 +288,13 @@ function intensityTool(layer: EffectLayer, a: LayerActions): ToolItem {
   };
 }
 
-const FILM_TOOL_META: { key: Exclude<keyof FilmLayerParams, 'stock'>; label: string; icon: LucideIcon; unit?: string }[] = [
+const FILM_TOOL_META: { key: Exclude<keyof FilmLayerParams, 'stock' | 'colorOnly'>; label: string; icon: LucideIcon; unit?: string }[] = [
   { key: 'warmth', label: 'Calor do filme', icon: Thermometer },
   { key: 'saturation', label: 'Cor do filme', icon: Droplets },
   { key: 'contrast', label: 'Contraste do filme', icon: Contrast },
   { key: 'fade', label: 'Desbotado', icon: CircleDashed },
   { key: 'highlightRolloff', label: 'Suavizar altas luzes', icon: SunMedium },
+  { key: 'grain', label: 'Grão do filme', icon: Sparkles },
   { key: 'halation', label: 'Halo do filme', icon: Sunset },
 ];
 
@@ -293,7 +305,7 @@ export function buildLookTools(layer: EffectLayer, a: LayerActions): ToolItem[] 
     const f = layer.film;
     const defs = createFilmLayerParams(f.stock);
     const stock = getFilmStockById(f.stock);
-    const filmRange = (key: Exclude<keyof FilmLayerParams, 'stock'>, label: string, icon: LucideIcon, unit = ''): ToolItem => {
+    const filmRange = (key: Exclude<keyof FilmLayerParams, 'stock' | 'colorOnly'>, label: string, icon: LucideIcon, unit = ''): ToolItem => {
       const b = FILM_BOUNDS[key];
       const value = f[key];
       return {
@@ -311,6 +323,15 @@ export function buildLookTools(layer: EffectLayer, a: LayerActions): ToolItem[] 
         apply: (v) => a.updateLayerFilm(layer.id, { [key]: Number(v) }),
       };
     };
+    tools.push({
+      id: 'film.colorOnly',
+      label: 'Só a cor',
+      icon: Palette,
+      kind: 'toggle',
+      checked: Boolean(f.colorOnly),
+      dirty: Boolean(f.colorOnly),
+      apply: (v) => a.updateLayerFilm(layer.id, { colorOnly: Boolean(v) }),
+    });
     for (const m of FILM_TOOL_META) tools.push(filmRange(m.key, m.label, m.icon, m.unit));
     if (stock.isDigicam) {
       tools.push(filmRange('ccdSharpness', 'Nitidez digital', Focus), filmRange('ccdBloom', 'Brilho do flash', Lightbulb));
@@ -374,6 +395,16 @@ export function buildLookTools(layer: EffectLayer, a: LayerActions): ToolItem[] 
           apply: (v) => a.updateLayerParam(layer.id, p.key, String(v)),
         });
       }
+    }
+    if (def?.params.some((p) => p.key === 'seed')) {
+      tools.push({
+        id: 'fx.reseed',
+        label: 'Sortear de novo',
+        icon: Dices,
+        kind: 'action',
+        dirty: false,
+        apply: () => a.updateLayerParam(layer.id, 'seed', Math.floor(Math.random() * 999) + 1),
+      });
     }
   }
   return tools;

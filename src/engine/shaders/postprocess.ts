@@ -15,13 +15,20 @@ ${GLSL_COMMON}
 
 void main() {
   vec3 col = texture(u_tex, v_uv).rgb;
-  float y = luma(col);
-  float knee = 0.16;
-  float soft = smoothstep(u_threshold - knee, u_threshold + knee, y);
   if (u_mode == 1) {
-    vec3 halationTint = vec3(1.0, 0.24, 0.06);
-    fragColor = vec4(col * soft * halationTint * 1.6, 1.0);
+    float spec = max(col.r, max(col.g, col.b));
+    float lo = min(max(u_threshold, 0.84), 0.96);
+    float hi = max(lo + 0.03, min(u_threshold + 0.12, 0.99));
+    float peakExtract = smoothstep(lo, hi, spec);
+    float redExcess = clamp(col.r - max(col.g, col.b) * 0.78, 0.0, 1.0) * smoothstep(0.42, 0.75, col.r);
+    float extract = max(peakExtract, redExcess * 1.15);
+    fragColor = vec4(col * vec3(1.12, 0.48, 0.16) * extract, 1.0);
   } else {
+    float y = luma(col);
+    float knee = 0.16;
+    float lo = max(0.0, u_threshold - knee);
+    float hi = max(lo + 0.04, u_threshold + knee);
+    float soft = smoothstep(lo, hi, y);
     fragColor = vec4(col * soft, 1.0);
   }
 }
@@ -129,12 +136,22 @@ void main() {
 
   vec3 col;
   if (u_chromaticEnabled == 1 && u_chromaticOffset > 0.05) {
-    vec2 px = (u_chromaticOffset * u_resScale) / max(u_res, vec2(1.0));
-    vec2 dir = u_chromaticRadial == 1 ? (curvedFullUv - 0.5) * 2.0 * px : vec2(px.x, 0.0);
+    float abAmt = u_chromaticOffset <= 4.0
+      ? u_chromaticOffset * (0.45 + 0.55 * (u_chromaticOffset / 4.0))
+      : u_chromaticOffset;
+    float maxDim = max(u_fullRes.x, max(u_fullRes.y, 1.0));
+    vec2 stepUv = vec2(abAmt * 0.0011 * maxDim) / max(u_fullRes, vec2(1.0));
+    vec2 radialVec = curvedFullUv - 0.5;
+    float radialDist = clamp(length(radialVec) * 1.4142, 0.0, 1.0);
+    vec2 dirFull = u_chromaticRadial == 1
+      ? radialVec * 2.0 * (0.35 + 0.65 * radialDist) * stepUv
+      : vec2(stepUv.x, 0.0);
+    vec2 uvR = clamp((curvedFullUv + dirFull - u_tileOffset) / u_tileScale, 0.0, 1.0);
+    vec2 uvB = clamp((curvedFullUv - dirFull - u_tileOffset) / u_tileScale, 0.0, 1.0);
     col = vec3(
-      texture(u_tex, clamp(uv + dir, 0.0, 1.0)).r,
+      texture(u_tex, uvR).r,
       texture(u_tex, uv).g,
-      texture(u_tex, clamp(uv - dir, 0.0, 1.0)).b
+      texture(u_tex, uvB).b
     );
   } else {
     col = texture(u_tex, uv).rgb;
@@ -151,19 +168,22 @@ void main() {
 
   if (u_grainEnabled == 1 && u_grainIntensity > 0.005) {
     float gStep = max(1.0, u_grainSize * u_resScale);
-    vec2 gp = floor((curvedFullUv * u_fullRes) / gStep);
-    float lum = luma(col);
-    float weight = 0.35 + 0.65 * (1.0 - abs(lum * 2.0 - 1.0));
+    vec2 gp = (curvedFullUv * max(u_fullRes, vec2(1.0))) / gStep;
+    float lum = clamp(luma(col), 0.0, 1.0);
+    float weight = clamp(1.0 - abs(lum - 0.5) * 1.1, 0.1, 1.0) * (1.0 - smoothstep(0.92, 1.0, lum) * 0.75);
+    vec2 seedOff = vec2(u_grainSeed * 13.7, u_grainSeed * 5.3);
+    float oct1L = hash12(floor(gp) + seedOff) * 0.6 + valueNoise(gp * 0.92 + seedOff * 0.37) * 0.4;
+    float oct2L = valueNoise(gp * 0.47 + seedOff * 0.71 + vec2(23.7, 11.3));
+    float gL = (oct1L + oct2L) - 1.0;
     if (u_grainColor == 1) {
-      vec3 g = vec3(
-        hash12(gp + vec2(u_grainSeed * 11.3, 1.7)),
-        hash12(gp + vec2(u_grainSeed * 17.9, 9.1)),
-        hash12(gp + vec2(u_grainSeed * 23.1, 4.3))
-      ) - 0.5;
-      col += g * u_grainIntensity * 0.45 * weight;
+      float oct1R = hash12(floor(gp) + seedOff + vec2(11.3, 1.7)) * 0.6 + valueNoise(gp * 0.92 + seedOff * 0.37 + vec2(5.1, 2.3)) * 0.4;
+      float oct2R = valueNoise(gp * 0.47 + seedOff * 0.71 + vec2(41.1, 19.7));
+      float oct1B = hash12(floor(gp) + seedOff + vec2(29.1, 7.9)) * 0.6 + valueNoise(gp * 0.92 + seedOff * 0.37 + vec2(8.7, 13.1)) * 0.4;
+      float oct2B = valueNoise(gp * 0.47 + seedOff * 0.71 + vec2(67.3, 31.9));
+      vec3 g = vec3((oct1R + oct2R) - 1.0, gL, (oct1B + oct2B) - 1.0);
+      col += g * u_grainIntensity * 0.24 * weight;
     } else {
-      float g = hash12(gp + vec2(u_grainSeed * 13.7, 5.3)) - 0.5;
-      col += vec3(g) * u_grainIntensity * 0.45 * weight;
+      col += vec3(gL) * u_grainIntensity * 0.24 * weight;
     }
   }
 

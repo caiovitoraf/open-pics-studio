@@ -174,6 +174,8 @@ function sanitizeFilmParams(stockId: FilmStockId, incoming: unknown): FilmLayerP
     warmth: clampNum(f.warmth, FILM_BOUNDS.warmth.min, FILM_BOUNDS.warmth.max),
     saturation: clampNum(f.saturation, FILM_BOUNDS.saturation.min, FILM_BOUNDS.saturation.max),
     halation: clampNum(f.halation, FILM_BOUNDS.halation.min, FILM_BOUNDS.halation.max),
+    grain: clampNum(f.grain, FILM_BOUNDS.grain.min, FILM_BOUNDS.grain.max),
+    colorOnly: Boolean(f.colorOnly),
     shadowHue: ((f.shadowHue % 360) + 360) % 360,
     shadowStrength: clampNum(f.shadowStrength, FILM_BOUNDS.shadowStrength.min, FILM_BOUNDS.shadowStrength.max),
     highlightHue: ((f.highlightHue % 360) + 360) % 360,
@@ -241,7 +243,7 @@ interface CompactLayer {
   id?: EffectId;
   p?: Record<string, number | string | boolean>;
   s?: FilmStockId;
-  fp?: Record<string, number | string>;
+  fp?: Record<string, number | string | boolean>;
 }
 
 interface CompactRecipe {
@@ -372,7 +374,8 @@ export function encodeRecipeToToken(recipe: EditorRecipe): string {
     const maskDiff = diffObject(l.mask, DEFAULT_MASK);
     if (l.kind === 'film' && l.film && l.film.stock !== 'none') {
       const defFilm = createFilmLayerParams(l.film.stock);
-      const filmDiff = diffObject(l.film, defFilm);
+      const filmObj: FilmLayerParams = { ...defFilm, ...l.film, colorOnly: Boolean(l.film.colorOnly) };
+      const filmDiff = diffObject(filmObj, defFilm);
       if (filmDiff) delete (filmDiff as Partial<FilmLayerParams>).stock;
       const cl: CompactLayer = { k: 'f', s: l.film.stock };
       if (!l.enabled) cl.e = 0;
@@ -380,7 +383,7 @@ export function encodeRecipeToToken(recipe: EditorRecipe): string {
       if (l.blendMode !== 'normal') cl.b = l.blendMode;
       if (maskDiff) cl.m = maskDiff;
       if (filmDiff && Object.keys(filmDiff).length > 0) {
-        cl.fp = filmDiff as Record<string, number | string>;
+        cl.fp = filmDiff as Record<string, number | string | boolean>;
       }
       compactLayers.push(cl);
     } else if (l.kind === 'effect' && l.effectId) {

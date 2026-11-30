@@ -43,6 +43,7 @@ const GLOBAL_DISPLACEMENT_EFFECTS = new Set<EffectId>([
   'slit-scan',
   'datamosh',
   'motion-trail',
+  'radial-zoom',
   'rutt-etra',
   'wave-warp',
   'noise-warp',
@@ -189,13 +190,16 @@ export function computeDynamicTilePad(
 
   for (const l of recipe.layers) {
     if (!l.enabled) continue;
-    if (l.kind === 'film' && (l.film?.halation ?? 0) > 0.005) {
-      support += 12 * resScale * 7.7;
+    if (l.kind === 'film' && !l.film?.colorOnly && (l.film?.halation ?? 0) > 0.005) {
+      support += 10 * resScale * 7.7;
     }
     if (l.kind === 'effect' && l.effectId) {
       const p = l.effectParams ?? {};
       const num = (k: string, d: number) => (typeof p[k] === 'number' ? (p[k] as number) : d);
       switch (l.effectId) {
+        case 'jpeg-destroy':
+          support += num('blockSize', 8) * resScale * 1.5;
+          break;
         case 'risograph':
           support += num('misalign', 6) * resScale * 1.25;
           break;

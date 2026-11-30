@@ -198,6 +198,7 @@ uniform sampler2D u_tex;
 uniform sampler2D u_halationTex;
 uniform vec2 u_res;
 uniform vec2 u_fullRes;
+uniform vec2 u_resolution;
 uniform vec2 u_tileOffset;
 uniform vec2 u_tileScale;
 uniform float u_resScale;
@@ -219,10 +220,16 @@ uniform vec3 u_monoWeights;
 
 uniform float u_fade;
 uniform float u_highlightRolloff;
+uniform float u_toe;
+uniform float u_shoulder;
 uniform float u_filmContrast;
 uniform float u_warmth;
 uniform float u_filmSaturation;
 uniform float u_filmHalation;
+uniform float u_irFoliage;
+uniform float u_filmGrain;
+uniform float u_filmGrainSize;
+uniform float u_filmGrainColor;
 
 uniform int u_splitEnabled;
 uniform float u_shadowHue;
@@ -244,8 +251,9 @@ vec3 filmSCurve(vec3 x, float strength) {
 
 float hueBandWeight(float hDeg, float centerDeg, float widthDeg) {
   float d = abs(mod(hDeg - centerDeg + 540.0, 360.0) - 180.0);
-  float t = clamp(1.0 - d / widthDeg, 0.0, 1.0);
-  return t * t * (3.0 - 2.0 * t);
+  float t = clamp(1.0 - d / (widthDeg * 1.18), 0.0, 1.0);
+  float c = 0.5 - 0.5 * cos(t * 3.14159265);
+  return c * (0.65 + 0.35 * c);
 }
 
 void main() {
@@ -254,7 +262,7 @@ void main() {
   // Preserve HDR headroom (>1.0) into Highlight Roll-off before clamping!
   vec3 col = max(base, 0.0);
 
-  // 1. Optional Digicam CCD micro-sharpen + bright highlight bloom
+  // 1. Optional Digicam CCD micro-sharpen + specular highlight bloom (preserves bright skies)
   if (u_isDigicam == 1) {
     vec2 px = (1.1 * u_resScale) / max(u_res, vec2(1.0));
     vec3 n = (
@@ -264,17 +272,22 @@ void main() {
       texture(u_tex, v_uv - vec2(0.0, px.y)).rgb
     ) * 0.25;
     col += (col - n) * (u_ccdSharpness * 0.9);
-    float bright = smoothstep(0.74, 1.0, luma(n));
-    col += n * bright * u_ccdBloom * 0.45;
+    float nLum = luma(n);
+    float bright = smoothstep(0.86, 1.0, nLum);
+    if (bright > 0.001 && u_ccdBloom > 0.001) {
+      vec3 bloomAdd = n * bright * u_ccdBloom * 0.26;
+      vec3 chromaPart = n - vec3(nLum);
+      col += bloomAdd + chromaPart * (bright * u_ccdBloom * 0.14);
+    }
   }
 
   // 1b. Selective 3-band spectral HSL response (R/Skin, G/Foliage, B/Sky)
-  // Runs BEFORE monochrome conversion so B&W IR (Wood Effect) & Ortho work authentically!
-  if (u_hasHslAdjust == 1) {
+  // Skipped on monochrome emulsions so linear spectral weights never posterize/band skies!
+  if (u_hasHslAdjust == 1 && u_isMono == 0) {
     float peak = max(1.0, max(col.r, max(col.g, col.b)));
     vec3 normCol = clamp(col / peak, 0.0, 1.0);
     vec3 hsl = rgb2hsl(normCol);
-    float chromaGate = smoothstep(0.05, 0.26, hsl.y);
+    float chromaGate = smoothstep(0.02, 0.42, hsl.y);
     if (chromaGate > 0.001) {
       float hDeg = hsl.x * 360.0;
       float wR = hueBandWeight(hDeg, 12.0, 56.0);
@@ -290,6 +303,27 @@ void main() {
     }
   }
 
+  // 1c. Selective Infrared Foliage shift (Aerochrome): shifts green/yellow-green foliage to crimson/magenta
+  // while leaving pure reds (taillights), skin tones, and neutral sky untouched.
+  if (u_irFoliage > 0.001 && u_isMono == 0) {
+    float peakIr = max(1.0, max(col.r, max(col.g, col.b)));
+    vec3 normIr = clamp(col / peakIr, 0.0, 1.0);
+    vec3 irHsl = rgb2hsl(normIr);
+    float hueWin = smoothstep(0.15, 0.24, irHsl.x) * (1.0 - smoothstep(0.42, 0.52, irHsl.x));
+    float satWin = smoothstep(0.06, 0.28, irHsl.y);
+    float greenExcess = clamp((normIr.g - max(normIr.r, normIr.b) * 0.82) * 4.5, 0.0, 1.0);
+    float irMask = clamp(hueWin * satWin * (0.35 + 0.65 * greenExcess) * u_irFoliage, 0.0, 1.0);
+    if (irMask > 0.001) {
+      float irLum = clamp(normIr.g * 0.88 + normIr.r * 0.22 - normIr.b * 0.12, 0.0, 1.0);
+      vec3 crimson = vec3(
+        clamp(irLum * 1.25 + 0.08, 0.0, 1.0),
+        clamp(irLum * 0.18 + normIr.b * 0.08, 0.0, 1.0),
+        clamp(irLum * 0.36 + normIr.b * 0.28, 0.0, 1.0)
+      );
+      col = mix(normIr, crimson, irMask) * peakIr;
+    }
+  }
+
   // 2. Emulsion 3x3 color matrix (or monochrome silver response)
   if (u_isMono == 1) {
     col = vec3(max(0.0, dot(col, u_monoWeights)));
@@ -302,8 +336,8 @@ void main() {
 
   // 3. Tonal split weighting (shadows / midtones / highlights)
   float y = clamp(luma(col), 0.0, 1.0);
-  float wShadow = pow(1.0 - y, 2.2);
-  float wHigh = pow(y, 2.0);
+  float wShadow = pow(max(1.0 - y, 1e-5), 2.2) * step(1e-5, 1.0 - y);
+  float wHigh = pow(max(y, 1e-5), 2.0) * step(1e-5, y);
   float wMid = max(0.0, 1.0 - wShadow - wHigh);
   col += u_shadowTint * wShadow + u_midtoneTint * wMid + u_highlightTint * wHigh;
 
@@ -320,17 +354,37 @@ void main() {
   col.g += u_warmth * 0.02;
   col.b -= u_warmth * 0.09;
 
-  // 6. Highlight Roll-off (compresses HDR >1.0 + harsh digital highlights smoothly like 35mm shoulder)
+  // 5b. Smooth Emulsion Shadow Toe lift (opens deep shadows gently before shoulder compression)
   col = max(col, 0.0);
-  if (u_highlightRolloff > 0.01) {
-    float roll = u_highlightRolloff * 0.72;
-    vec3 soft = col / (1.0 + col * roll) * (1.0 + roll * 0.85);
-    col = mix(col, soft, smoothstep(0.42, 1.15, luma(col)));
+  if (u_toe > 0.001) {
+    vec3 colClamped = clamp(col, 0.0, 1.0);
+    vec3 toeLift = u_toe * (1.0 - colClamped) * (1.0 - smoothstep(0.0, 0.45, colClamped));
+    col = mix(col, col + toeLift, 0.85);
   }
 
-  // 7. Film S-Curve Contrast
+  // 6. Soft Filmic Highlight Shoulder + Roll-off (asymptotic compression < 1.0 + delicate sky desaturation)
+  float totalRoll = clamp(u_highlightRolloff + u_shoulder * 0.9, 0.0, 1.6);
+  if (totalRoll > 0.005) {
+    float p = mix(4.2, 2.1, clamp(totalRoll / 1.35, 0.0, 1.0));
+    vec3 t = max(col - 0.55, vec3(0.0)) / 0.45;
+    vec3 denom = pow(max(1.0 + pow(max(t, vec3(1e-5)), vec3(p)), vec3(1e-5)), vec3(1.0 / p));
+    vec3 shouldered = 0.55 + 0.45 * (t / denom);
+    float rollMask = smoothstep(0.0, 0.35, totalRoll);
+    col = mix(col, shouldered, step(0.55, col) * rollMask);
+    float hiLum = clamp(luma(col), 0.0, 1.0);
+    float hiDesat = smoothstep(0.65, 1.0, hiLum) * 0.22 * clamp(totalRoll, 0.0, 1.0);
+    col = mix(col, vec3(hiLum), hiDesat);
+  }
+
+  // 7. Luminance-weighted Emulsion S-Curve Contrast (0.72 luma-preserving + 0.28 per-channel)
   col = clamp(col, 0.0, 1.0);
-  col = filmSCurve(col, u_filmContrast);
+  if (abs(u_filmContrast) > 0.001) {
+    float lumBefore = max(1e-4, luma(col));
+    float lumCurve = filmSCurve(vec3(lumBefore), u_filmContrast).r;
+    vec3 lumaScaled = clamp(col * (lumCurve / lumBefore), 0.0, 1.0);
+    vec3 chanCurve = filmSCurve(col, u_filmContrast);
+    col = mix(chanCurve, lumaScaled, 0.72);
+  }
 
   // 7b. Color Chrome dye depth (deepens heavily saturated colors like Velvia / Classic Neg / Ektar)
   if (u_isMono == 0 && abs(u_colorDepth) > 0.005) {
@@ -355,15 +409,38 @@ void main() {
     col = mix(vec3(l), col, 1.0 + u_filmSaturation);
   }
 
-  // 9. Analog Lifted Blacks (Fade with per-emulsion base color)
+  // 9. Authentic Shadow-only Film Base Fog Fade (keeps bright highlights clean near 1.0)
   if (u_fade > 0.001) {
-    col = mix(u_fade * u_fadeColor, vec3(1.0 - u_fade * 0.12), col);
+    vec3 baseFloor = u_fadeColor * (u_fade * 0.85);
+    float shadowFade = 1.0 - smoothstep(0.0, 0.55, luma(col));
+    col = col + (1.0 - col) * baseFloor * shadowFade;
   }
 
   // 10. Self-contained per-layer 35mm Halation (e.g. CineStill 800T — never leaks when layer changes!)
   if (u_filmHalation > 0.005) {
     vec3 hal = texture(u_halationTex, v_uv).rgb * u_filmHalation;
     col = 1.0 - (1.0 - clamp(col, 0.0, 1.0)) * (1.0 - clamp(hal, 0.0, 1.0));
+  }
+
+  // 11. Organic 2-octave pseudo-Gaussian Emulsion Grain
+  if (u_filmGrain > 0.001) {
+    float gStep = max(1.0, u_filmGrainSize * u_resScale);
+    vec2 gp = (fullUv * max(u_resolution, vec2(1.0))) / gStep;
+    float gLum = clamp(luma(col), 0.0, 1.0);
+    float grainWeight = clamp(1.0 - abs(gLum - 0.5) * 1.1, 0.1, 1.0) * (1.0 - smoothstep(0.92, 1.0, gLum) * 0.75);
+    float oct1L = hash12(floor(gp)) * 0.6 + valueNoise(gp * 0.92) * 0.4;
+    float oct2L = valueNoise(gp * 0.47 + vec2(23.7, 11.3));
+    float gL = (oct1L + oct2L) - 1.0;
+    vec3 grainVec = vec3(gL);
+    if (u_filmGrainColor > 0.001 && u_isMono == 0) {
+      float oct1R = hash12(floor(gp) + vec2(11.3, 1.7)) * 0.6 + valueNoise(gp * 0.92 + vec2(5.1, 2.3)) * 0.4;
+      float oct2R = valueNoise(gp * 0.47 + vec2(41.1, 19.7));
+      float oct1B = hash12(floor(gp) + vec2(29.1, 7.9)) * 0.6 + valueNoise(gp * 0.92 + vec2(8.7, 13.1)) * 0.4;
+      float oct2B = valueNoise(gp * 0.47 + vec2(67.3, 31.9));
+      vec3 gChroma = vec3((oct1R + oct2R) - 1.0, gL, (oct1B + oct2B) - 1.0);
+      grainVec = mix(grainVec, gChroma, clamp(u_filmGrainColor, 0.0, 1.0) * 0.65);
+    }
+    col = clamp(col + grainVec * (u_filmGrain * 0.16 * grainWeight), 0.0, 1.0);
   }
 
   fragColor = finishEffect(max(base, 0.0), clamp(col, 0.0, 1.0), fullUv, u_fullRes);

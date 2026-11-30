@@ -26,11 +26,19 @@ import {
   CONTOUR_FRAG,
   CROSSHATCH_FRAG,
   CYANOTYPE_FRAG,
+  DUOTONE_FRAG,
   EDGE_NEON_FRAG,
+  FILM_DUST_FRAG,
+  GRADIENT_MAP_FRAG,
+  JPEG_DESTROY_FRAG,
   KUWAHARA_FRAG,
+  LIGHT_LEAK_FRAG,
   LIQUID_CHROME_FRAG,
   NOISE_WARP_FRAG,
+  RADIAL_ZOOM_FRAG,
   RISOGRAPH_FRAG,
+  SELECTIVE_COLOR_FRAG,
+  SOLARIZE_FRAG,
   THERMAL_FRAG,
   VORONOI_FRAG,
 } from './shaders/effectsPart2';
@@ -100,6 +108,14 @@ const EFFECT_SHADERS: Partial<Record<EffectId, string>> = {
   'cobalt-grain': COBALT_GRAIN_FRAG,
   cyanotype: CYANOTYPE_FRAG,
   crosshatch: CROSSHATCH_FRAG,
+  'radial-zoom': RADIAL_ZOOM_FRAG,
+  'jpeg-destroy': JPEG_DESTROY_FRAG,
+  duotone: DUOTONE_FRAG,
+  solarize: SOLARIZE_FRAG,
+  'gradient-map': GRADIENT_MAP_FRAG,
+  'selective-color': SELECTIVE_COLOR_FRAG,
+  'light-leak': LIGHT_LEAK_FRAG,
+  'film-dust': FILM_DUST_FRAG,
 };
 
 export interface RenderOptions {
@@ -830,6 +846,55 @@ export class WebGLRenderer {
         setColor('u_inkColor', 'inkColor', '#16161b');
         setColor('u_paperColor', 'paperColor', '#ede8dc');
         break;
+      case 'radial-zoom':
+        gl.uniform1f(this.uLoc(prog, 'u_strength'), num('strength', 0.45));
+        gl.uniform1f(this.uLoc(prog, 'u_centerX'), num('centerX', 0.5));
+        gl.uniform1f(this.uLoc(prog, 'u_centerY'), num('centerY', 0.5));
+        gl.uniform1i(this.uLoc(prog, 'u_samples'), Math.round(num('samples', 12)));
+        gl.uniform1f(this.uLoc(prog, 'u_safeRadius'), num('safeRadius', 0.14));
+        break;
+      case 'jpeg-destroy':
+        gl.uniform1f(this.uLoc(prog, 'u_quality'), num('quality', 0.25));
+        gl.uniform1f(this.uLoc(prog, 'u_blockSize'), num('blockSize', 8));
+        gl.uniform1f(this.uLoc(prog, 'u_chromaBleed'), num('chromaBleed', 0.65));
+        gl.uniform1i(this.uLoc(prog, 'u_iterations'), Math.round(num('iterations', 2)));
+        break;
+      case 'duotone':
+        gl.uniform1i(this.uLoc(prog, 'u_paletteIdx'), Math.round(num('palette', 0)));
+        gl.uniform1f(this.uLoc(prog, 'u_contrast'), num('contrast', 0.15));
+        gl.uniform1f(this.uLoc(prog, 'u_fade'), num('fade', 0.05));
+        break;
+      case 'solarize':
+        gl.uniform1f(this.uLoc(prog, 'u_threshold'), num('threshold', 0.48));
+        gl.uniform1f(this.uLoc(prog, 'u_amount'), num('amount', 0.75));
+        gl.uniform1f(this.uLoc(prog, 'u_hueShift'), num('hueShift', 0.15));
+        break;
+      case 'gradient-map':
+        gl.uniform1i(this.uLoc(prog, 'u_preset'), Math.round(num('preset', 0)));
+        gl.uniform1f(this.uLoc(prog, 'u_contrast'), num('contrast', 0.1));
+        gl.uniform1f(this.uLoc(prog, 'u_intensity'), num('intensity', 0.85));
+        break;
+      case 'selective-color':
+        gl.uniform1f(this.uLoc(prog, 'u_targetHue'), num('targetHue', 0));
+        gl.uniform1f(this.uLoc(prog, 'u_hueRange'), num('hueRange', 38));
+        gl.uniform1f(this.uLoc(prog, 'u_hueShift'), num('hueShift', 0));
+        gl.uniform1f(this.uLoc(prog, 'u_keepSaturation'), num('keepSaturation', 1));
+        gl.uniform1f(this.uLoc(prog, 'u_bgDesat'), num('bgDesat', 0.85));
+        break;
+      case 'light-leak':
+        gl.uniform1i(this.uLoc(prog, 'u_style'), Math.round(num('style', 0)));
+        gl.uniform1f(this.uLoc(prog, 'u_position'), num('position', 0.25));
+        gl.uniform1f(this.uLoc(prog, 'u_intensity'), num('intensity', 0.65));
+        gl.uniform1f(this.uLoc(prog, 'u_warmth'), num('warmth', 0.7));
+        gl.uniform1f(this.uLoc(prog, 'u_seed'), num('seed', 17));
+        break;
+      case 'film-dust':
+        gl.uniform1f(this.uLoc(prog, 'u_density'), num('density', 0.45));
+        gl.uniform1f(this.uLoc(prog, 'u_scratches'), num('scratches', 0.35));
+        gl.uniform1f(this.uLoc(prog, 'u_size'), num('size', 1.2));
+        gl.uniform1f(this.uLoc(prog, 'u_bright'), num('bright', 0.55));
+        gl.uniform1f(this.uLoc(prog, 'u_seed'), num('seed', 42));
+        break;
       default:
         break;
     }
@@ -935,13 +1000,15 @@ export class WebGLRenderer {
     if (layer.kind === 'film' && layer.film && layer.film.stock !== 'none') {
       const film = layer.film;
       const stock = getFilmStockById(film.stock);
+      const colorOnly = Boolean(film.colorOnly);
+      const halationAmount = colorOnly ? 0 : film.halation;
       // Optional self-contained per-layer Halation (e.g., CineStill 800T)
       let halTex: WebGLTexture | null = null;
-      if (film.halation > 0.005) {
+      if (halationAmount > 0.005) {
         const gw = Math.max(16, Math.round(w * 0.5));
         const gh = Math.max(16, Math.round(h * 0.5));
         this.fboHalation = this.ensureFbo(this.fboHalation, gw, gh, true);
-        this.runGlowPass(inputFbo.texture, 1, 0.68, 12, w, h, resScale, this.fboHalation);
+        this.runGlowPass(inputFbo.texture, 1, 0.85, 10, w, h, resScale, this.fboHalation);
         halTex = this.fboHalation.texture;
       }
 
@@ -955,6 +1022,7 @@ export class WebGLRenderer {
       gl.uniform1i(this.uLoc(filmProg, 'u_halationTex'), 1);
       gl.uniform2f(this.uLoc(filmProg, 'u_res'), w, h);
       gl.uniform2f(this.uLoc(filmProg, 'u_fullRes'), fullW, fullH);
+      gl.uniform2f(this.uLoc(filmProg, 'u_resolution'), fullW, fullH);
       gl.uniform2f(this.uLoc(filmProg, 'u_tileOffset'), tileOffset[0], tileOffset[1]);
       gl.uniform2f(this.uLoc(filmProg, 'u_tileScale'), tileScale[0], tileScale[1]);
       gl.uniform1f(this.uLoc(filmProg, 'u_resScale'), resScale);
@@ -990,10 +1058,21 @@ export class WebGLRenderer {
       );
       gl.uniform1f(this.uLoc(filmProg, 'u_fade'), film.fade);
       gl.uniform1f(this.uLoc(filmProg, 'u_highlightRolloff'), film.highlightRolloff);
+      gl.uniform1f(this.uLoc(filmProg, 'u_toe'), stock.toe ?? 0);
+      gl.uniform1f(this.uLoc(filmProg, 'u_shoulder'), stock.shoulder ?? 0);
       gl.uniform1f(this.uLoc(filmProg, 'u_filmContrast'), film.contrast);
       gl.uniform1f(this.uLoc(filmProg, 'u_warmth'), film.warmth);
       gl.uniform1f(this.uLoc(filmProg, 'u_filmSaturation'), film.saturation);
-      gl.uniform1f(this.uLoc(filmProg, 'u_filmHalation'), film.halation);
+      gl.uniform1f(this.uLoc(filmProg, 'u_filmHalation'), halationAmount);
+      gl.uniform1f(this.uLoc(filmProg, 'u_irFoliage'), stock.irFoliage ?? 0);
+      const grainIntensity = colorOnly
+        ? 0
+        : typeof film.grain === 'number'
+          ? film.grain
+          : (stock.grainHint?.intensity ?? 0);
+      gl.uniform1f(this.uLoc(filmProg, 'u_filmGrain'), grainIntensity);
+      gl.uniform1f(this.uLoc(filmProg, 'u_filmGrainSize'), stock.grainHint?.size ?? 1.25);
+      gl.uniform1f(this.uLoc(filmProg, 'u_filmGrainColor'), stock.grainHint?.color ?? 0.35);
 
       gl.uniform1i(this.uLoc(filmProg, 'u_splitEnabled'), film.stock === 'split-tone' ? 1 : 0);
       gl.uniform1f(this.uLoc(filmProg, 'u_shadowHue'), film.shadowHue);
@@ -1267,7 +1346,12 @@ export class WebGLRenderer {
         resScale,
         this.fboHalation
       );
-    } else if (this.fboHalation && !activeLayers.some((l) => l.kind === 'film' && (l.film?.halation ?? 0) > 0.005)) {
+    } else if (
+      this.fboHalation &&
+      !activeLayers.some(
+        (l) => l.kind === 'film' && !l.film?.colorOnly && (l.film?.halation ?? 0) > 0.005
+      )
+    ) {
       this.fboHalation = this.releaseFbo(this.fboHalation);
     }
     if (!needBloom && !needHalation && !this.fboHalation) {

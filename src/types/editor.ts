@@ -23,6 +23,8 @@ export type EffectId =
   | 'glass-refraction'
   | 'rutt-etra'
   | 'motion-trail'
+  | 'radial-zoom'
+  | 'jpeg-destroy'
   // Retro Digital & Matrix
   | 'dithering'
   | 'ascii'
@@ -31,6 +33,8 @@ export type EffectId =
   | 'halftone'
   | 'bitcrush'
   | 'quartz-date'
+  | 'duotone'
+  | 'solarize'
   // Geometry & Generative
   | 'contour'
   | 'voronoi'
@@ -39,11 +43,15 @@ export type EffectId =
   | 'noise-warp'
   | 'kuwahara'
   | 'liquid-chrome'
+  | 'gradient-map'
+  | 'selective-color'
   // Tactile & Print
   | 'risograph'
   | 'cobalt-grain'
   | 'cyanotype'
-  | 'crosshatch';
+  | 'crosshatch'
+  | 'light-leak'
+  | 'film-dust';
 
 export type FilmFamilyId =
   | 'all'
@@ -190,6 +198,10 @@ export interface FilmLayerParams {
   saturation: number; // -1 to 1
   /** Self-contained per-layer 35mm halation (e.g., CineStill 800T) — never leaks to other layers! */
   halation: number; // 0 to 1.4
+  /** Built-in emulsion grain recipe strength (0 to 1) */
+  grain: number; // 0 to 1
+  /** When true, applies color/curve only and bypasses film grain + halation */
+  colorOnly?: boolean;
   // Split-tone lab
   shadowHue: number; // 0 to 360
   shadowStrength: number; // 0 to 1

@@ -38,13 +38,14 @@ export const PRE_BOUNDS = Object.fromEntries(
   PRE_SLIDER_SPECS.map((s) => [s.key, { min: s.min, max: s.max }])
 ) as Record<Exclude<keyof PreAdjustments, 'invert'>, { min: number; max: number }>;
 
-export const FILM_BOUNDS: Record<Exclude<keyof FilmLayerParams, 'stock'>, { min: number; max: number; step: number }> = {
+export const FILM_BOUNDS: Record<Exclude<keyof FilmLayerParams, 'stock' | 'colorOnly'>, { min: number; max: number; step: number }> = {
   fade: { min: 0, max: 0.35, step: 0.01 },
   highlightRolloff: { min: 0, max: 1, step: 0.02 },
   contrast: { min: -0.5, max: 0.85, step: 0.02 },
   warmth: { min: -1, max: 1, step: 0.02 },
   saturation: { min: -1, max: 1, step: 0.02 },
   halation: { min: 0, max: 1.4, step: 0.02 },
+  grain: { min: 0, max: 1, step: 0.02 },
   shadowHue: { min: 0, max: 360, step: 1 },
   shadowStrength: { min: 0, max: 1, step: 0.02 },
   highlightHue: { min: 0, max: 360, step: 1 },
@@ -98,7 +99,7 @@ export const MASK_BOUNDS = {
 >;
 
 export const CROP_BOUNDS = {
-  rotation: { min: -45, max: 45, step: 0.5 },
+  rotation: { min: -45, max: 45, step: 0.1 },
   panX: { min: -1, max: 1, step: 0.02 },
   panY: { min: -1, max: 1, step: 0.02 },
 } as const satisfies Record<'rotation' | 'panX' | 'panY', { min: number; max: number; step: number }>;

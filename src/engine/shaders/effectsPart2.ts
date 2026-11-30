@@ -677,3 +677,532 @@ void main() {
   fragColor = finishEffect(base, fx, fullUv, u_fullRes);
 }
 `;
+
+export const RADIAL_ZOOM_FRAG = `#version 300 es
+precision highp float;
+precision highp int;
+
+in vec2 v_uv;
+out vec4 fragColor;
+
+uniform sampler2D u_tex;
+uniform vec2 u_res;
+uniform vec2 u_fullRes;
+uniform vec2 u_tileOffset;
+uniform vec2 u_tileScale;
+uniform float u_resScale;
+
+uniform float u_strength;
+uniform float u_centerX;
+uniform float u_centerY;
+uniform int u_samples;
+uniform float u_safeRadius;
+
+${GLSL_COMMON}
+${COMPOSITE_EFFECT_FOOTER}
+
+void main() {
+  vec2 fullUv = u_tileOffset + v_uv * u_tileScale;
+  vec3 base = texture(u_tex, v_uv).rgb;
+
+  vec2 center = vec2(u_centerX, u_centerY);
+  float aspect = u_fullRes.x / max(1.0, u_fullRes.y);
+  vec2 delta = fullUv - center;
+  float dist = length(delta * vec2(aspect, 1.0));
+  float safeLo = max(0.0, u_safeRadius * 0.45);
+  float safeHi = max(safeLo + 0.05, u_safeRadius + 0.18);
+  float radialMask = u_safeRadius > 0.001 ? smoothstep(safeLo, safeHi, dist) : 1.0;
+
+  int count = clamp(u_samples, 6, 20);
+  float denom = float(max(1, count - 1));
+  vec3 acc = vec3(0.0);
+  float wSum = 0.0;
+
+  for (int i = 0; i < 20; i++) {
+    if (i >= count) break;
+    float t = float(i) / denom;
+    float scale = 1.0 - t * clamp(u_strength, 0.0, 1.0) * 0.42 * radialMask;
+    vec2 suv = center + delta * scale;
+    vec2 localUv = clamp((suv - u_tileOffset) / u_tileScale, 0.0, 1.0);
+    float w = 1.0 - t * 0.55;
+    acc += texture(u_tex, localUv).rgb * w;
+    wSum += w;
+  }
+
+  vec3 fx = acc / max(wSum, 0.0001);
+  fragColor = finishEffect(base, fx, fullUv, u_fullRes);
+}
+`;
+
+export const JPEG_DESTROY_FRAG = `#version 300 es
+precision highp float;
+precision highp int;
+
+in vec2 v_uv;
+out vec4 fragColor;
+
+uniform sampler2D u_tex;
+uniform vec2 u_res;
+uniform vec2 u_fullRes;
+uniform vec2 u_tileOffset;
+uniform vec2 u_tileScale;
+uniform float u_resScale;
+
+uniform float u_quality;
+uniform float u_blockSize;
+uniform float u_chromaBleed;
+uniform int u_iterations;
+
+${GLSL_COMMON}
+${COMPOSITE_EFFECT_FOOTER}
+
+vec3 rgbToYuv(vec3 c) {
+  float y = dot(c, vec3(0.299, 0.587, 0.114));
+  float cb = (c.b - y) * 0.564;
+  float cr = (c.r - y) * 0.713;
+  return vec3(y, cb, cr);
+}
+
+vec3 yuvToRgb(vec3 ycc) {
+  float r = ycc.x + 1.402 * ycc.z;
+  float g = ycc.x - 0.344136 * ycc.y - 0.714136 * ycc.z;
+  float b = ycc.x + 1.772 * ycc.y;
+  return clamp(vec3(r, g, b), 0.0, 1.0);
+}
+
+void main() {
+  vec2 fullUv = u_tileOffset + v_uv * u_tileScale;
+  vec3 base = texture(u_tex, v_uv).rgb;
+
+  float q = clamp(u_quality, 0.0, 1.0);
+  float destroyAmt = 1.0 - q;
+  float blkBase = max(4.0, u_blockSize * u_resScale);
+  vec2 pxPos = fullUv * max(u_fullRes, vec2(1.0));
+  int iters = clamp(u_iterations, 1, 5);
+
+  vec3 work = clamp(base, 0.0, 1.0);
+  for (int it = 0; it < 5; it++) {
+    if (it >= iters) break;
+    float fIt = float(it);
+    float blk = blkBase * (1.0 + fIt * 0.18);
+    vec2 shift = vec2(fIt * 1.7, fIt * 2.3);
+    vec2 cell = floor((pxPos + shift) / blk);
+    vec2 inBlk = fract((pxPos + shift) / blk);
+
+    vec2 centerUv = clamp(((cell + 0.5) * blk - shift) / max(u_fullRes, vec2(1.0)), 0.0, 1.0);
+    vec2 subCell = floor((pxPos + shift) / max(2.0, blk * 0.5));
+    vec2 subUv = clamp(((subCell + 0.5) * max(2.0, blk * 0.5) - shift) / max(u_fullRes, vec2(1.0)), 0.0, 1.0);
+
+    vec2 bleedCell = floor((pxPos + shift + vec2(blk * (0.5 + u_chromaBleed), 0.0)) / (blk * 1.5));
+    vec2 bleedUv = clamp(((bleedCell + 0.5) * (blk * 1.5) - shift) / max(u_fullRes, vec2(1.0)), 0.0, 1.0);
+
+    vec3 cCenter = texture(u_tex, clamp((centerUv - u_tileOffset) / u_tileScale, 0.0, 1.0)).rgb;
+    vec3 cSub = texture(u_tex, clamp((subUv - u_tileOffset) / u_tileScale, 0.0, 1.0)).rgb;
+    vec3 cBleed = texture(u_tex, clamp((bleedUv - u_tileOffset) / u_tileScale, 0.0, 1.0)).rgb;
+
+    vec3 yccFine = rgbToYuv(work);
+    vec3 yccCenter = rgbToYuv(cCenter);
+    vec3 yccSub = rgbToYuv(cSub);
+    vec3 yccBleed = rgbToYuv(cBleed);
+
+    // Blocky DCT luma quantization + subtle cosine ringing around high-contrast edges
+    float blockMix = clamp(destroyAmt * (0.35 + fIt * 0.12), 0.0, 0.88);
+    float subMix = clamp(destroyAmt * 0.72, 0.0, 0.92);
+    float yBlock = mix(yccFine.x, mix(yccSub.x, yccCenter.x, blockMix), subMix);
+    float qLevels = max(4.0, mix(64.0, 6.0, destroyAmt));
+    yBlock = mix(yBlock, floor(yBlock * qLevels + 0.5) / qLevels, destroyAmt * 0.75);
+
+    float edgeEnergy = abs(yccFine.x - yccCenter.x);
+    float ring = cos(inBlk.x * 12.56637) * cos(inBlk.y * 12.56637) * edgeEnergy * destroyAmt * 0.32;
+    float yOut = clamp(yBlock + ring, 0.0, 1.0);
+
+    // 4:2:0 / 4:1:1 chroma block subsampling + horizontal chroma bleed
+    float cb = mix(yccCenter.y, yccBleed.y, clamp(u_chromaBleed * 0.65, 0.0, 0.85));
+    float cr = mix(yccCenter.z, yccBleed.z, clamp(u_chromaBleed * 0.55, 0.0, 0.85));
+    float cLevels = max(3.0, mix(42.0, 4.0, destroyAmt));
+    cb = floor(cb * cLevels + 0.5) / cLevels;
+    cr = floor(cr * cLevels + 0.5) / cLevels;
+
+    float cOutMix = clamp(0.45 + destroyAmt * 0.55, 0.0, 1.0);
+    vec3 nextYcc = vec3(
+      yOut,
+      mix(yccFine.y, cb, cOutMix),
+      mix(yccFine.z, cr, cOutMix)
+    );
+    work = yuvToRgb(nextYcc);
+  }
+
+  fragColor = finishEffect(base, work, fullUv, u_fullRes);
+}
+`;
+
+export const DUOTONE_FRAG = `#version 300 es
+precision highp float;
+precision highp int;
+
+in vec2 v_uv;
+out vec4 fragColor;
+
+uniform sampler2D u_tex;
+uniform vec2 u_res;
+uniform vec2 u_fullRes;
+uniform vec2 u_tileOffset;
+uniform vec2 u_tileScale;
+uniform float u_resScale;
+
+uniform int u_paletteIdx;
+uniform float u_contrast;
+uniform float u_fade;
+
+${GLSL_COMMON}
+${COMPOSITE_EFFECT_FOOTER}
+
+void main() {
+  vec2 fullUv = u_tileOffset + v_uv * u_tileScale;
+  vec3 base = texture(u_tex, v_uv).rgb;
+
+  float lum = clamp(luma(base), 0.0, 1.0);
+  float s = lum * lum * (3.0 - 2.0 * lum);
+  lum = clamp(mix(lum, s, clamp(u_contrast, -0.4, 0.8)), 0.0, 1.0);
+
+  vec3 dark = vec3(0.08, 0.10, 0.28);
+  vec3 light = vec3(0.98, 0.94, 0.84);
+  if (u_paletteIdx == 1) {
+    dark = vec3(0.04, 0.22, 0.26);
+    light = vec3(0.99, 0.76, 0.34);
+  } else if (u_paletteIdx == 2) {
+    dark = vec3(0.22, 0.04, 0.08);
+    light = vec3(0.98, 0.80, 0.84);
+  } else if (u_paletteIdx == 3) {
+    dark = vec3(0.05, 0.16, 0.10);
+    light = vec3(0.84, 0.96, 0.86);
+  } else if (u_paletteIdx == 4) {
+    dark = vec3(0.07, 0.07, 0.09);
+    light = vec3(0.96, 0.82, 0.44);
+  }
+
+  float fadeLift = clamp(u_fade, 0.0, 0.3) * 0.85;
+  float t = clamp(fadeLift + lum * (1.0 - fadeLift), 0.0, 1.0);
+  vec3 fx = mix(dark, light, t);
+
+  fragColor = finishEffect(base, fx, fullUv, u_fullRes);
+}
+`;
+
+export const SOLARIZE_FRAG = `#version 300 es
+precision highp float;
+precision highp int;
+
+in vec2 v_uv;
+out vec4 fragColor;
+
+uniform sampler2D u_tex;
+uniform vec2 u_res;
+uniform vec2 u_fullRes;
+uniform vec2 u_tileOffset;
+uniform vec2 u_tileScale;
+uniform float u_resScale;
+
+uniform float u_threshold;
+uniform float u_amount;
+uniform float u_hueShift;
+
+${GLSL_COMMON}
+${COMPOSITE_EFFECT_FOOTER}
+
+void main() {
+  vec2 fullUv = u_tileOffset + v_uv * u_tileScale;
+  vec3 base = texture(u_tex, v_uv).rgb;
+  vec3 c = clamp(base, 0.0, 1.0);
+
+  float thr = clamp(u_threshold, 0.1, 0.9);
+  float edgeLo = max(0.0, thr - 0.055);
+  float edgeHi = min(1.0, thr + 0.055);
+  vec3 gate = smoothstep(vec3(edgeLo), vec3(edgeHi), c);
+  vec3 sol = mix(c, 1.0 - c, gate);
+
+  if (abs(u_hueShift) > 0.001) {
+    vec3 hsl = rgb2hsl(sol);
+    hsl.x = fract(hsl.x + u_hueShift);
+    sol = hsl2rgb(hsl);
+  }
+
+  vec3 fx = mix(c, sol, clamp(u_amount, 0.0, 1.0));
+  fragColor = finishEffect(base, fx, fullUv, u_fullRes);
+}
+`;
+
+export const GRADIENT_MAP_FRAG = `#version 300 es
+precision highp float;
+precision highp int;
+
+in vec2 v_uv;
+out vec4 fragColor;
+
+uniform sampler2D u_tex;
+uniform vec2 u_res;
+uniform vec2 u_fullRes;
+uniform vec2 u_tileOffset;
+uniform vec2 u_tileScale;
+uniform float u_resScale;
+
+uniform int u_preset;
+uniform float u_contrast;
+uniform float u_intensity;
+
+${GLSL_COMMON}
+${COMPOSITE_EFFECT_FOOTER}
+
+void main() {
+  vec2 fullUv = u_tileOffset + v_uv * u_tileScale;
+  vec3 base = texture(u_tex, v_uv).rgb;
+
+  float lum = clamp(luma(base), 0.0, 1.0);
+  float s = lum * lum * (3.0 - 2.0 * lum);
+  lum = clamp(mix(lum, s, clamp(u_contrast, -0.5, 0.8)), 0.0, 1.0);
+
+  vec3 c0 = vec3(0.04, 0.09, 0.16);
+  vec3 c1 = vec3(0.12, 0.36, 0.42);
+  vec3 c2 = vec3(0.85, 0.56, 0.26);
+  vec3 c3 = vec3(0.99, 0.94, 0.82);
+
+  if (u_preset == 1) {
+    c0 = vec3(0.06, 0.03, 0.14);
+    c1 = vec3(0.42, 0.12, 0.48);
+    c2 = vec3(0.92, 0.36, 0.32);
+    c3 = vec3(1.00, 0.90, 0.78);
+  } else if (u_preset == 2) {
+    c0 = vec3(0.05, 0.04, 0.04);
+    c1 = vec3(0.28, 0.20, 0.15);
+    c2 = vec3(0.68, 0.58, 0.46);
+    c3 = vec3(0.97, 0.95, 0.90);
+  } else if (u_preset == 3) {
+    c0 = vec3(0.03, 0.04, 0.12);
+    c1 = vec3(0.08, 0.28, 0.76);
+    c2 = vec3(0.18, 0.82, 0.78);
+    c3 = vec3(0.98, 0.98, 0.92);
+  }
+
+  vec3 gradCol = c0;
+  if (lum < 0.33) {
+    gradCol = mix(c0, c1, lum / 0.33);
+  } else if (lum < 0.68) {
+    gradCol = mix(c1, c2, (lum - 0.33) / 0.35);
+  } else {
+    gradCol = mix(c2, c3, (lum - 0.68) / 0.32);
+  }
+
+  vec3 fx = mix(clamp(base, 0.0, 1.0), gradCol, clamp(u_intensity, 0.0, 1.0));
+  fragColor = finishEffect(base, fx, fullUv, u_fullRes);
+}
+`;
+
+export const SELECTIVE_COLOR_FRAG = `#version 300 es
+precision highp float;
+precision highp int;
+
+in vec2 v_uv;
+out vec4 fragColor;
+
+uniform sampler2D u_tex;
+uniform vec2 u_res;
+uniform vec2 u_fullRes;
+uniform vec2 u_tileOffset;
+uniform vec2 u_tileScale;
+uniform float u_resScale;
+
+uniform float u_targetHue;
+uniform float u_hueRange;
+uniform float u_hueShift;
+uniform float u_keepSaturation;
+uniform float u_bgDesat;
+
+${GLSL_COMMON}
+${COMPOSITE_EFFECT_FOOTER}
+
+void main() {
+  vec2 fullUv = u_tileOffset + v_uv * u_tileScale;
+  vec3 base = texture(u_tex, v_uv).rgb;
+  vec3 c = clamp(base, 0.0, 1.0);
+
+  vec3 hsl = rgb2hsl(c);
+  float hDeg = hsl.x * 360.0;
+  float diff = abs(mod(hDeg - u_targetHue + 540.0, 360.0) - 180.0);
+  float range = max(5.0, u_hueRange);
+  float inHue = 1.0 - smoothstep(range * 0.45, range, diff);
+  float chromaGate = smoothstep(0.04, 0.18, hsl.y);
+  float sel = inHue * chromaGate;
+
+  float desatLum = luma(c);
+  vec3 bgCol = mix(c, vec3(desatLum), clamp(u_bgDesat, 0.0, 1.0));
+  vec3 selCol = hsl2rgb(vec3(fract(hsl.x + u_hueShift), clamp(hsl.y * clamp(u_keepSaturation, 0.0, 1.0), 0.0, 1.0), hsl.z));
+  vec3 fx = mix(bgCol, selCol, sel);
+
+  fragColor = finishEffect(base, fx, fullUv, u_fullRes);
+}
+`;
+
+export const LIGHT_LEAK_FRAG = `#version 300 es
+precision highp float;
+precision highp int;
+
+in vec2 v_uv;
+out vec4 fragColor;
+
+uniform sampler2D u_tex;
+uniform vec2 u_res;
+uniform vec2 u_fullRes;
+uniform vec2 u_tileOffset;
+uniform vec2 u_tileScale;
+uniform float u_resScale;
+
+uniform int u_style;
+uniform float u_position;
+uniform float u_intensity;
+uniform float u_warmth;
+uniform float u_seed;
+
+${GLSL_COMMON}
+${COMPOSITE_EFFECT_FOOTER}
+
+void main() {
+  vec2 fullUv = u_tileOffset + v_uv * u_tileScale;
+  vec3 base = texture(u_tex, v_uv).rgb;
+
+  float pos = clamp(u_position, 0.0, 1.0);
+  float n1 = fbm(fullUv * vec2(2.6, 1.4) + vec2(u_seed * 0.37, u_seed * 0.71), 3);
+  float n2 = fbm(fullUv * vec2(5.2, 2.2) + vec2(u_seed * 0.91, 4.7), 2);
+
+  float fieldA = 0.0;
+  float fieldB = 0.0;
+
+  if (u_style == 1) {
+    // Diagonal corner flare anchored by position along perimeter
+    vec2 anchor = vec2(pos < 0.5 ? 0.0 : 1.0, fract(pos * 2.0));
+    vec2 d = (fullUv - anchor) * vec2(1.0, 1.35);
+    float dist = length(d) + (n1 - 0.5) * 0.22;
+    fieldA = exp(-dist * 3.1);
+    fieldB = exp(-length((fullUv - anchor) * vec2(1.4, 0.85)) * 2.2) * (0.55 + 0.45 * n2);
+  } else if (u_style == 2) {
+    // Rewind curtain streak across frame at u_position
+    float dx = abs(fullUv.x - pos) + (n1 - 0.5) * 0.08;
+    fieldA = exp(-dx * 8.5) * (0.65 + 0.35 * sin(fullUv.y * 4.5 + u_seed));
+    fieldB = exp(-dx * 3.6) * (0.45 + 0.55 * n2);
+  } else if (u_style == 3) {
+    // Dual opposing edge spill (warm + magenta-violet)
+    float leftEdge = exp(-(fullUv.x + (n1 - 0.5) * 0.12) * (3.2 + pos * 2.5));
+    float rightEdge = exp(-((1.0 - fullUv.x) + (n2 - 0.5) * 0.12) * (3.8 + (1.0 - pos) * 2.5));
+    fieldA = leftEdge;
+    fieldB = rightEdge;
+  } else {
+    // Classic 35mm side edge burn
+    float sideCoord = pos <= 0.5 ? fullUv.x : (1.0 - fullUv.x);
+    float vBias = exp(-abs(fullUv.y - (0.3 + pos * 0.4)) * 1.45);
+    fieldA = exp(-(sideCoord + (n1 - 0.5) * 0.11) * 4.8) * (0.55 + 0.45 * vBias);
+    fieldB = exp(-(sideCoord + (n2 - 0.5) * 0.14) * 2.7) * 0.65;
+  }
+
+  float w = clamp(u_warmth, 0.0, 1.0);
+  vec3 coreCol = mix(vec3(1.0, 0.38, 0.66), vec3(1.0, 0.74, 0.24), w);
+  vec3 edgeCol = mix(vec3(0.55, 0.18, 0.82), vec3(0.98, 0.22, 0.05), w);
+  vec3 leak = (coreCol * fieldA + edgeCol * fieldB) * clamp(u_intensity, 0.0, 1.2) * 0.95;
+
+  vec3 fx = 1.0 - (1.0 - clamp(base, 0.0, 1.0)) * (1.0 - clamp(leak, 0.0, 1.0));
+  fragColor = finishEffect(base, fx, fullUv, u_fullRes);
+}
+`;
+
+export const FILM_DUST_FRAG = `#version 300 es
+precision highp float;
+precision highp int;
+
+in vec2 v_uv;
+out vec4 fragColor;
+
+uniform sampler2D u_tex;
+uniform vec2 u_res;
+uniform vec2 u_fullRes;
+uniform vec2 u_tileOffset;
+uniform vec2 u_tileScale;
+uniform float u_resScale;
+
+uniform float u_density;
+uniform float u_scratches;
+uniform float u_size;
+uniform float u_bright;
+uniform float u_seed;
+
+${GLSL_COMMON}
+${COMPOSITE_EFFECT_FOOTER}
+
+float dustSegDist(vec2 p, vec2 a, vec2 b) {
+  vec2 pa = p - a;
+  vec2 ba = b - a;
+  float h = clamp(dot(pa, ba) / max(1e-5, dot(ba, ba)), 0.0, 1.0);
+  return length(pa - ba * h);
+}
+
+void main() {
+  vec2 fullUv = u_tileOffset + v_uv * u_tileScale;
+  vec3 base = texture(u_tex, v_uv).rgb;
+
+  float sizeScale = max(0.5, u_size);
+  // Resolution-independent 1000px-normalized coordinates so specks stay crisp (never microscopic) in full-res exports
+  vec2 normPos = (fullUv * max(u_fullRes, vec2(1.0))) / max(0.25, u_resScale * sizeScale);
+  float particleMask = 0.0;
+
+  if (u_density > 0.001) {
+    // Layer 1: Fine organic dust specks
+    float cell1 = 26.0;
+    vec2 g1 = floor(normPos / cell1);
+    vec2 f1 = fract(normPos / cell1);
+    vec2 r1 = hash22(g1 + vec2(u_seed * 1.13, u_seed * 0.71));
+    if (r1.x < u_density * 0.36) {
+      vec2 center = 0.22 + 0.56 * hash22(g1 + vec2(17.3, 9.1) + u_seed);
+      vec2 d = f1 - center;
+      float rad = 0.035 + 0.045 * r1.y;
+      float speck = 1.0 - smoothstep(rad * 0.35, rad, length(d * vec2(1.0, 1.35)));
+      particleMask = max(particleMask, speck);
+    }
+
+    // Layer 2: Short curved micro-fibers / lint hairs
+    float cell2 = 64.0;
+    vec2 g2 = floor(normPos / cell2);
+    vec2 f2 = fract(normPos / cell2);
+    vec2 r2 = hash22(g2 + vec2(u_seed * 2.41, 13.7));
+    if (r2.x < u_density * 0.16) {
+      vec2 p0 = 0.25 + 0.5 * hash22(g2 + vec2(3.1, 7.9) + u_seed);
+      float ang = r2.y * 6.28318;
+      vec2 dir = vec2(cos(ang), sin(ang)) * (0.14 + 0.14 * r2.x);
+      vec2 bend = vec2(-dir.y, dir.x) * 0.35;
+      vec2 mid = p0 + dir * 0.5 + bend;
+      float dHair = min(dustSegDist(f2, p0, mid), dustSegDist(f2, mid, p0 + dir));
+      float hair = 1.0 - smoothstep(0.012, 0.028, dHair);
+      particleMask = max(particleMask, hair * 0.85);
+    }
+  }
+
+  if (u_scratches > 0.001) {
+    // Vertical film transport scratches
+    float laneW = 18.0;
+    float lane = floor(normPos.x / laneW);
+    float laneRand = hash12(vec2(lane + u_seed * 3.17, 7.3));
+    if (laneRand < u_scratches * 0.28) {
+      float subPos = fract(normPos.x / laneW);
+      float xCenter = 0.2 + 0.6 * hash12(vec2(lane, u_seed + 19.1));
+      float wobble = sin(normPos.y * 0.022 + lane) * 0.018;
+      float distX = abs(subPos - (xCenter + wobble)) * laneW;
+      float lineMask = 1.0 - smoothstep(0.35, 1.15, distX);
+      float intermittency = smoothstep(0.32, 0.68, valueNoise(vec2(lane * 3.7, normPos.y * 0.009 + u_seed)));
+      particleMask = max(particleMask, lineMask * intermittency * 0.8);
+    }
+  }
+
+  vec3 darkDust = clamp(base * 0.16, 0.0, 1.0);
+  vec3 lightDust = vec3(0.95, 0.93, 0.89);
+  vec3 dustCol = mix(darkDust, lightDust, clamp(u_bright, 0.0, 1.0));
+  vec3 fx = mix(base, dustCol, clamp(particleMask, 0.0, 1.0));
+
+  fragColor = finishEffect(base, fx, fullUv, u_fullRes);
+}
+`;
