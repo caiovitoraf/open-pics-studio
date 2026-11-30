@@ -21,16 +21,26 @@ Leia `AGENTS.md`, `PRODUCT.md`, `DESIGN.md`, `docs/STATUS.md` e `docs/AUDITORIA-
 
 Não repita o que já está no backlog do `docs/STATUS.md`, a não ser que discorde da prioridade — nesse caso diga por quê.
 
-## 2. Foto de teste
+## 2. Fotos de teste
 
-Use **`test-photos/carro-deserto.jpg`** (fica fora do git). Abra pelo botão "Abrir foto" ou arrastando o arquivo. Ela é boa para testar porque tem:
+As duas ficam em `test-photos/` (fora do git; o retrato é pessoal — **não** o copie para outro lugar, não o versione e não o inclua no relatório; descreva o resultado em texto). Abra pelo botão "Abrir foto" ou arrastando o arquivo. Teste cada filme nas duas.
+
+**`test-photos/carro-deserto.jpg`** (paisagem, 2000×1333):
 
 - carroceria cinza neutra e metal escovado → revela dominantes de cor indesejadas nos filmes;
 - céu em degradê suave → revela banding e cortes nas altas luzes;
 - lanterna vermelha saturada e fina → testa halation, estouro de vermelho e o efeito Pro-Mist/brilho;
 - areia quente e montanhas em contraluz → tons quentes, sombras e textura para o grão.
 
-Ela **não** tem pele nem verde. Diga no relatório o que ficou sem testar por isso (Portra/Pro 400H/Velvia são julgados por pele e folhagem) e sugira que fotos complementares usar.
+**`test-photos/retrato.jpg`** (retrato vertical, luz suave de janela):
+
+- pele em close → o teste principal de Portra, Pro 400H, Gold, Ektar e dos instantâneos: a pele fica natural, laranja, rosada ou cinza?
+- parede verde-acinzentada desfocada → como cada filme desloca os verdes (Fuji puxa para ciano, Kodak para amarelo) e se o degradê do fundo cria faixas;
+- roupa preta e cabelo escuro → detalhe nas sombras, fade e cor das sombras;
+- canto azul no topo → saturação de azul;
+- olhos e barba → nitidez, grão e o "CCD sharpness" das digicams.
+
+Diga no relatório o que ainda ficou sem testar com essas duas (ex.: folhagem viva, cena noturna com luz de tungstênio para o 800T/500T) e sugira fotos complementares.
 
 ## 3. Como fazer
 
@@ -40,7 +50,7 @@ Ela **não** tem pele nem verde. Diga no relatório o que ficou sem testar por i
    - `/find-animation-opportunities` e `/improve-animations` — onde animação ajuda a entender o que mudou e onde atrapalharia. Respeite a seção Motion do `DESIGN.md`.
    - `/break-ui` — nomes de LUT enormes, fotos muito grandes ou panorâmicas, 0 e 10 camadas, tela de 320 px.
    - `mobile-native` — o que ainda parece "site" e não app instalado (PWA, toque, safe areas, teclado, vibração).
-3. **Filtros (prioridade alta nesta auditoria).** Leia `src/effects/filmStocks.ts`, `src/effects/registry.ts`, `src/effects/presets.ts` e `src/engine/shaders/preprocessAndFilm.ts`. Aplique na foto de teste pelo menos: Gold 200, Portra 400, Ektar 100, CineStill 800T, Vision3 500T, Velvia 50, Kodachrome 64, Tri-X 400, Delta 3200, Polaroid 600, Instax, Aerochrome, Digicam CCD. Avalie:
+3. **Filtros (prioridade alta nesta auditoria).** Leia `src/effects/filmStocks.ts`, `src/effects/registry.ts`, `src/effects/presets.ts` e `src/engine/shaders/preprocessAndFilm.ts`. Aplique nas duas fotos de teste pelo menos: Gold 200, Portra 400, Ektar 100, CineStill 800T, Vision3 500T, Velvia 50, Kodachrome 64, Tri-X 400, Delta 3200, Polaroid 600, Instax, Aerochrome, Digicam CCD. Avalie:
    - Os filmes se distinguem de verdade ou parecem variações do mesmo filtro? Hoje todos usam o mesmo modelo (matriz de cor, gama por canal, tom em sombras/meios/luzes, fade, uma curva S comum; só ~25 têm ajuste por faixa de cor). Falta curva de tons própria por filme? Falta grão próprio por filme (ISO 50 vs 3200)? O halation sugerido (`halationHint`) é usado?
    - O catálogo de 68 é demais para escolher com uma mão? Aponte quase duplicatas (ex.: CineStill 50D × Vision3 50D, Portra 160/400/800, Acros × Acros + filtro vermelho, Polaroid 600 × vencida) e proponha um conjunto de ~12 essenciais para abrir a aba.
    - Os 28 efeitos combinam com um app de looks de filme? Muitos são glitch/geometria (Voronoi, ASCII, Edge neon, Rutt-Etra). Proponha o que separar numa seção "Criativos", o que cortar e quais efeitos analógicos faltam (vazamento de luz, poeira e riscos, difusão tipo Pro-Mist, aberração cromática sutil, bordas de negativo/Polaroid, dupla exposição).
@@ -63,7 +73,7 @@ Ela **não** tem pele nem verde. Diga no relatório o que ficou sem testar por i
 Um arquivo **`docs/AUDITORIA-EVOLUCAO-2026-11-30.md`** com:
 
 - **Resumo em 5 linhas:** o que está bom e os 3 maiores problemas.
-- **Achados com ID** (`UX-`, `MO-`, `DS-`, `PF-`, `A11Y-`, `FL-` para filtros, `FT-` para features), cada um com: o que vi (arquivo:linha ou passo para reproduzir), por que importa, proposta concreta e esforço (P/M/G). Para filtros, inclua capturas ou descrição antes/depois na foto de teste.
+- **Achados com ID** (`UX-`, `MO-`, `DS-`, `PF-`, `A11Y-`, `FL-` para filtros, `FT-` para features), cada um com: o que vi (arquivo:linha ou passo para reproduzir), por que importa, proposta concreta e esforço (P/M/G). Para filtros, descreva o antes/depois nas fotos de teste (capturas só do carro).
 - **Features novas** ordenadas por valor ÷ esforço, separando "básico que falta" de "diferencial".
 - **Onde você discorda** das suspeitas da seção 3 e 4, com o motivo.
 - **O que você NÃO faria** e por quê (inclusive sugestões das skills que contrariam o `DESIGN.md`).
