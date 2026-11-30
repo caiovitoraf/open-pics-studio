@@ -8,39 +8,39 @@ export default defineConfig({
     react(),
     tailwindcss(),
     VitePWA({
-      registerType: 'autoUpdate',
+      registerType: 'prompt',
       includeManifestIcons: false,
       manifest: {
         name: 'OpenPics Studio',
         short_name: 'OpenPics',
         lang: 'pt-BR',
         description:
-          'Estúdio web local na GPU para efeitos digitais disruptivos e simulação autêntica de filmes retrô.',
-        theme_color: '#000000',
-        background_color: '#000000',
+          'Estúdio web local na GPU para efeitos digitais disruptivos e simulação autêntica de filmes 35mm.',
+        theme_color: '#07080b',
+        background_color: '#07080b',
         display: 'standalone',
         orientation: 'any',
         icons: [
           {
-            src: 'icon.svg',
+            src: '/icon.svg',
             sizes: 'any',
             type: 'image/svg+xml',
             purpose: 'any',
           },
           {
-            src: 'icon-192.png',
+            src: '/icon-192.png',
             sizes: '192x192',
             type: 'image/png',
             purpose: 'any',
           },
           {
-            src: 'icon-512.png',
+            src: '/icon-512.png',
             sizes: '512x512',
             type: 'image/png',
             purpose: 'any',
           },
           {
-            src: 'icon-maskable-512.png',
+            src: '/icon-maskable-512.png',
             sizes: '512x512',
             type: 'image/png',
             purpose: 'maskable',
@@ -49,9 +49,31 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,png,jpg,webp,woff2}'],
+        globIgnores: ['**/jszip*', '**/qrcode*', '**/browser-*.js'],
       },
     }),
   ],
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules/react') || id.includes('node_modules/zustand')) {
+            return 'react-vendor';
+          }
+          if (id.includes('node_modules/lucide-react')) {
+            return 'icons-vendor';
+          }
+          if (id.includes('src/effects/filmStocks')) {
+            return 'film-catalog';
+          }
+          if (id.includes('src/engine/shaders/')) {
+            return 'webgl-shaders';
+          }
+          return undefined;
+        },
+      },
+    },
+  },
   worker: {
     format: 'es',
   },

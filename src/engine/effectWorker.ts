@@ -1,9 +1,5 @@
-import {
-  runErrorDiffusion,
-  runPixelSort,
-  type ErrorDiffusionParams,
-  type PixelSortParams,
-} from './cpuEffects';
+import { runErrorDiffusion, runPixelSort } from './cpuEffects';
+import type { ErrorDiffusionParams, PixelSortParams } from './cpuParams';
 
 export type WorkerRequest =
   | {

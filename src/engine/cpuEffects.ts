@@ -1,62 +1,12 @@
 import { getPaletteById, hexToRgbNorm } from '../effects/palettes';
+import {
+  toErrorDiffusionParams,
+  toPixelSortParams,
+  type ErrorDiffusionParams,
+  type PixelSortParams,
+} from './cpuParams';
 
-export interface PixelSortParams {
-  direction: 'vertical' | 'horizontal' | 'diagonal';
-  sortBy: 'brightness' | 'hue' | 'saturation';
-  threshold: number;
-  upperThreshold: number;
-  streakLength: number;
-  randomness: number;
-  reverse: boolean;
-}
-
-export interface ErrorDiffusionParams {
-  algorithm: 'floyd' | 'atkinson';
-  colorMode: 'palette' | 'original' | 'mono';
-  palette: string;
-  scale: number;
-  intensity: number;
-  levels: number;
-  fgColor: string;
-  bgColor: string;
-}
-
-export function toPixelSortParams(raw: Record<string, number | string | boolean> = {}): PixelSortParams {
-  const dir = raw.direction;
-  const sort = raw.sortBy;
-  return {
-    direction: dir === 'horizontal' || dir === 'diagonal' ? dir : 'vertical',
-    sortBy: sort === 'hue' || sort === 'saturation' ? sort : 'brightness',
-    threshold: typeof raw.threshold === 'number' && Number.isFinite(raw.threshold) ? raw.threshold : 0.28,
-    upperThreshold:
-      typeof raw.upperThreshold === 'number' && Number.isFinite(raw.upperThreshold)
-        ? raw.upperThreshold
-        : 0.88,
-    streakLength:
-      typeof raw.streakLength === 'number' && Number.isFinite(raw.streakLength)
-        ? raw.streakLength
-        : 140,
-    randomness:
-      typeof raw.randomness === 'number' && Number.isFinite(raw.randomness) ? raw.randomness : 0.25,
-    reverse: Boolean(raw.reverse),
-  };
-}
-
-export function toErrorDiffusionParams(
-  raw: Record<string, number | string | boolean> = {}
-): ErrorDiffusionParams {
-  const cm = raw.colorMode;
-  return {
-    algorithm: raw.algorithm === 'atkinson' ? 'atkinson' : 'floyd',
-    colorMode: cm === 'original' || cm === 'mono' ? cm : 'palette',
-    palette: typeof raw.palette === 'string' && raw.palette ? raw.palette : 'gameboy',
-    scale: typeof raw.scale === 'number' && Number.isFinite(raw.scale) ? raw.scale : 2,
-    intensity: typeof raw.intensity === 'number' && Number.isFinite(raw.intensity) ? raw.intensity : 1,
-    levels: typeof raw.levels === 'number' && Number.isFinite(raw.levels) ? raw.levels : 4,
-    fgColor: typeof raw.fgColor === 'string' && raw.fgColor.startsWith('#') ? raw.fgColor : '#f4f4ec',
-    bgColor: typeof raw.bgColor === 'string' && raw.bgColor.startsWith('#') ? raw.bgColor : '#0d0d12',
-  };
-}
+export { toErrorDiffusionParams, toPixelSortParams, type ErrorDiffusionParams, type PixelSortParams };
 
 function pixelMetric(r: number, g: number, b: number, sortBy: PixelSortParams['sortBy']): number {
   if (sortBy === 'brightness') {
@@ -101,9 +51,27 @@ export function runPixelSort(
   const maxT = Math.max(params.upperThreshold, minT + 0.02);
   const maxStreak = Math.max(4, Math.round(params.streakLength * resScale));
 
+  const maxLineLen = Math.max(width, height);
+  const keys = new Float32Array(maxLineLen);
+  const order = new Int32Array(maxLineLen);
+  const packedR = new Uint8Array(maxLineLen);
+  const packedG = new Uint8Array(maxLineLen);
+  const packedB = new Uint8Array(maxLineLen);
+
+  const sortSpan = (start: number, span: number) => {
+    const sub = order.subarray(0, span);
+    for (let k = 0; k < span; k++) {
+      sub[k] = k;
+    }
+    if (params.reverse) {
+      sub.sort((a, b) => keys[start + b] - keys[start + a]);
+    } else {
+      sub.sort((a, b) => keys[start + a] - keys[start + b]);
+    }
+  };
+
   const sortLine = (indices: Int32Array, lineSeed: number) => {
     const len = indices.length;
-    const keys = new Float32Array(len);
     for (let i = 0; i < len; i++) {
       const off = indices[i] * 4;
       keys[i] = pixelMetric(out[off], out[off + 1], out[off + 2], params.sortBy);
@@ -126,21 +94,13 @@ export function runPixelSort(
       }
       const span = i - start;
       if (span > 1) {
-        // Pack (key, r, g, b) into sortable order
-        const order = new Int32Array(span);
-        const packedR = new Uint8Array(span);
-        const packedG = new Uint8Array(span);
-        const packedB = new Uint8Array(span);
         for (let k = 0; k < span; k++) {
-          order[k] = k;
           const off = indices[start + k] * 4;
           packedR[k] = out[off];
           packedG[k] = out[off + 1];
           packedB[k] = out[off + 2];
         }
-        order.sort((a, b) =>
-          params.reverse ? keys[start + b] - keys[start + a] : keys[start + a] - keys[start + b]
-        );
+        sortSpan(start, span);
         for (let k = 0; k < span; k++) {
           const srcIdx = order[k];
           const off = indices[start + k] * 4;
@@ -234,7 +194,7 @@ export function runErrorDiffusion(
     }
   }
 
-  const strength = Math.min(1.35, Math.max(0.1, params.intensity));
+  const strength = Math.min(2.0, Math.max(0.1, params.intensity));
   const isAtkinson = params.algorithm === 'atkinson';
 
   // Mono / Duotone Custom mode: 1D luminance error diffusion (matches GPU DITHERING_FRAG)

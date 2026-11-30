@@ -1,10 +1,14 @@
 import { getLayerDisplayName } from '../effects/registry';
 import type { EditorRecipe, EffectId, ExportOptions } from '../types/editor';
-import { toErrorDiffusionParams, toPixelSortParams } from './cpuEffects';
+import { toErrorDiffusionParams, toPixelSortParams } from './cpuParams';
 import { clampProportional, computeCropGeometry, computeResolutionScale } from './cropMath';
 import { triggerBlobDownload } from './downloadHelper';
 import type { WorkerRequest, WorkerResponse } from './effectWorker';
-import { decodeFullBitmapOnly } from './ImageLoader';
+import {
+  decodeFullBitmapOnly,
+  resolveFullBitmapForExport,
+  type LoadedImageSource,
+} from './ImageLoader';
 import type { StoredLutRecord } from './lutStorage';
 import {
   layerNeedsCpuWorker,
@@ -20,6 +24,13 @@ export interface ExportResult {
   width: number;
   height: number;
   usedTiling: boolean;
+  cappedForPlatform: boolean;
+}
+
+export interface BatchExportResult {
+  blob: Blob;
+  succeeded: number;
+  failed: string[];
 }
 
 /** Effects with global/large UV displacements or cells that cannot safely use padded tiling */
@@ -37,10 +48,67 @@ const GLOBAL_DISPLACEMENT_EFFECTS = new Set<EffectId>([
   'voronoi',
 ]);
 
+let cachedWebpSupport: boolean | null = null;
+export function isWebpEncodingSupported(): boolean {
+  if (cachedWebpSupport !== null) return cachedWebpSupport;
+  if (typeof document === 'undefined') return true;
+  try {
+    const c = document.createElement('canvas');
+    c.width = 2;
+    c.height = 2;
+    cachedWebpSupport = c.toDataURL('image/webp').startsWith('data:image/webp');
+    c.width = 0;
+    c.height = 0;
+  } catch {
+    cachedWebpSupport = false;
+  }
+  return cachedWebpSupport;
+}
+
+/**
+ * Returns a safe maximum 2D canvas pixel area for the current platform.
+ * iOS Safari / WebKit enforces a strict 16,777,216 px (4096×4096) 2D canvas cap;
+ * exceeding it yields null 2D contexts or transparent PNGs / Jetsam crashes.
+ */
+export function getSafeCanvasMaxArea(): number {
+  if (typeof navigator === 'undefined') return 67_108_864;
+  const ua = navigator.userAgent || '';
+  const isIOS =
+    /iPad|iPhone|iPod/.test(ua) ||
+    (navigator.platform === 'MacIntel' && (navigator.maxTouchPoints ?? 0) > 1);
+  if (isIOS) return 16_000_000; // ~4000×4000 safe below WebKit's 16.77 MP wall
+  const isMobile = /Android|Mobile/i.test(ua);
+  if (isMobile) return 24_000_000;
+  return 67_108_864; // 8192×8192 desktop ceiling
+}
+
+export function clampDimensionsToMaxArea(
+  width: number,
+  height: number,
+  maxArea: number
+): { width: number; height: number; capped: boolean } {
+  const area = width * height;
+  if (area <= maxArea) return { width, height, capped: false };
+  const scale = Math.sqrt(maxArea / Math.max(1, area));
+  return {
+    width: Math.max(1, Math.floor(width * scale)),
+    height: Math.max(1, Math.floor(height * scale)),
+    capped: true,
+  };
+}
+
+function resolveMimeExtension(mime: string, fallbackFormat: ExportOptions['format']): string {
+  const effective = mime || fallbackFormat;
+  if (effective === 'image/jpeg') return 'jpg';
+  if (effective === 'image/webp') return 'webp';
+  return 'png';
+}
+
 export function buildExportFilename(
   originalName: string,
   recipe: EditorRecipe,
-  format: ExportOptions['format']
+  format: ExportOptions['format'],
+  actualBlobMime?: string
 ): string {
   const base = originalName.replace(/\.[^.]+$/, '').replace(/[^a-zA-Z0-9_-]+/g, '-');
   const tags = recipe.layers
@@ -48,7 +116,7 @@ export function buildExportFilename(
     .slice(0, 3)
     .map((l) => getLayerDisplayName(l).toLowerCase().replace(/[^a-z0-9]+/g, '-'));
   const suffix = tags.length > 0 ? tags.join('-') : 'edited';
-  const ext = format === 'image/jpeg' ? 'jpg' : format === 'image/webp' ? 'webp' : 'png';
+  const ext = resolveMimeExtension(actualBlobMime || format, format);
   return `${base}-${suffix}.${ext}`;
 }
 
@@ -75,9 +143,10 @@ export function computeExportDimensions(
     const clamped = clampProportional(width * 2, height * 2, 8192);
     width = clamped.width;
     height = clamped.height;
-  } else if (options.scaleMode === 'custom' && options.customWidth && options.customWidth > 64) {
+  } else if (options.scaleMode === 'custom' && options.customWidth && options.customWidth > 0) {
+    const clampedCustomW = Math.min(8192, Math.max(64, Math.round(options.customWidth)));
     const ratio = baseHeight / Math.max(1, baseWidth);
-    width = Math.round(options.customWidth);
+    width = clampedCustomW;
     height = Math.max(1, Math.round(width * ratio));
   }
 
@@ -105,6 +174,84 @@ export function computeExportDimensions(
   return { width, height, finalWidth, finalHeight, baseWidth, baseHeight };
 }
 
+/**
+ * Calculates exact spatial support radius (in output pixels) required for seam-free tiled rendering.
+ * Sums all active spatial effects + 7.7x 2-pass glow reach.
+ */
+export function computeDynamicTilePad(
+  recipe: EditorRecipe,
+  resScale: number,
+  maxTextureSize: number
+): { pad: number; exceedsSafePad: boolean } {
+  let support = 0;
+
+  if (recipe.pre.blur > 0.05) {
+    support += recipe.pre.blur * 1.4 * resScale;
+  }
+  if (recipe.pre.sharpen > 0.01 && recipe.pre.blur <= 0.05) {
+    support += 2.0 * resScale;
+  }
+
+  for (const l of recipe.layers) {
+    if (!l.enabled) continue;
+    if (l.kind === 'film' && (l.film?.halation ?? 0) > 0.005) {
+      support += 12 * resScale * 7.7;
+    }
+    if (l.kind === 'effect' && l.effectId) {
+      const p = l.effectParams ?? {};
+      const num = (k: string, d: number) => (typeof p[k] === 'number' ? (p[k] as number) : d);
+      switch (l.effectId) {
+        case 'risograph':
+          support += num('misalign', 6) * resScale * 1.25;
+          break;
+        case 'bitcrush':
+          support += (num('blockSize', 10) * resScale) * 0.65;
+          break;
+        case 'ascii':
+          support += (num('cellSize', 12) * resScale) * 0.65;
+          break;
+        case 'lcd-matrix':
+          support += (num('pixelSize', 6) * resScale) * 0.65;
+          break;
+        case 'dithering':
+          support += (num('scale', 2) * resScale) * 0.75;
+          break;
+        case 'kuwahara':
+          support += num('radius', 3) * resScale * 1.25;
+          break;
+        case 'contour':
+          support += (num('smooth', 1) + num('thickness', 1.4)) * resScale * 1.5;
+          break;
+        case 'edge-neon':
+          support += num('width', 1.2) * resScale * 2.0;
+          break;
+        default:
+          break;
+      }
+    }
+  }
+
+  const maxGlowR = Math.max(
+    recipe.post.bloomEnabled && recipe.post.bloomIntensity > 0.005 ? recipe.post.bloomRadius : 0,
+    recipe.post.halationEnabled && recipe.post.halationIntensity > 0.005
+      ? recipe.post.halationRadius
+      : 0
+  );
+  if (maxGlowR > 0) {
+    support += maxGlowR * resScale * 7.7;
+  }
+  if (recipe.post.chromaticEnabled) {
+    support += recipe.post.chromaticOffset * resScale * 1.25;
+  }
+
+  const maxAllowedPad = Math.max(64, Math.floor(maxTextureSize / 5));
+  const required = Math.max(64, Math.ceil(support));
+  return {
+    pad: Math.min(maxAllowedPad, required),
+    exceedsSafePad: required > maxAllowedPad,
+  };
+}
+
 export function willRecipeUseTiling(
   fullWidth: number,
   fullHeight: number,
@@ -121,10 +268,29 @@ export function willRecipeUseTiling(
   return (geom.outWidth > maxSafeTile || geom.outHeight > maxSafeTile) && !hasCpuLayer && !hasGlobalWarp;
 }
 
-function runCpuInWorker(req: WorkerRequest): Promise<WorkerResponse> {
+function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) {
+    throw new DOMException('Exportação cancelada pelo usuário.', 'AbortError');
+  }
+}
+
+function runCpuInWorker(req: WorkerRequest, signal?: AbortSignal): Promise<WorkerResponse> {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException('Exportação cancelada pelo usuário.', 'AbortError'));
+      return;
+    }
     const worker = new Worker(new URL('./effectWorker.ts', import.meta.url), { type: 'module' });
-    const cleanup = () => worker.terminate();
+    const onAbort = () => {
+      cleanup();
+      reject(new DOMException('Exportação cancelada pelo usuário.', 'AbortError'));
+    };
+    const cleanup = () => {
+      signal?.removeEventListener('abort', onAbort);
+      worker.terminate();
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+
     worker.onmessage = (e: MessageEvent<WorkerResponse>) => {
       cleanup();
       if (e.data.error) reject(new Error(e.data.error));
@@ -155,6 +321,12 @@ function get2DContextOrThrow(canvas: HTMLCanvasElement): CanvasRenderingContext2
   return ctx;
 }
 
+function releaseCanvas(canvas: HTMLCanvasElement | null): void {
+  if (!canvas) return;
+  canvas.width = 0;
+  canvas.height = 0;
+}
+
 async function renderWithRenderer(
   renderer: WebGLRenderer,
   sourceBitmap: ImageBitmap,
@@ -162,13 +334,16 @@ async function renderWithRenderer(
   recipe: EditorRecipe,
   options: ExportOptions,
   luts: StoredLutRecord[],
-  onProgress?: (pct: number) => void
+  onProgress?: (pct: number) => void,
+  signal?: AbortSignal
 ): Promise<ExportResult> {
+  throwIfAborted(signal);
   onProgress?.(5);
   renderer.syncLuts(luts);
-  const geom = computeCropGeometry(sourceBitmap.width, sourceBitmap.height, recipe.crop);
-  const baseW = geom.outWidth;
-  const baseH = geom.outHeight;
+
+  let effectiveSrcW = sourceBitmap.width;
+  let effectiveSrcH = sourceBitmap.height;
+  let cappedForPlatform = false;
 
   if (sourceBitmap.width > renderer.maxTextureSize || sourceBitmap.height > renderer.maxTextureSize) {
     const clamped = clampProportional(sourceBitmap.width, sourceBitmap.height, renderer.maxTextureSize);
@@ -177,176 +352,245 @@ async function renderWithRenderer(
       resizeHeight: clamped.height,
       resizeQuality: 'high',
     });
-    renderer.uploadSourceImage(resized);
-    resized.close();
+    try {
+      renderer.uploadSourceImage(resized);
+      effectiveSrcW = resized.width;
+      effectiveSrcH = resized.height;
+      cappedForPlatform = true;
+    } finally {
+      resized.close();
+    }
   } else {
     renderer.uploadSourceImage(sourceBitmap);
   }
 
+  throwIfAborted(signal);
+  const geom = computeCropGeometry(effectiveSrcW, effectiveSrcH, recipe.crop);
+  const maxArea = getSafeCanvasMaxArea();
+  const safeBase = clampDimensionsToMaxArea(geom.outWidth, geom.outHeight, maxArea);
+  const baseW = safeBase.width;
+  const baseH = safeBase.height;
+  if (safeBase.capped) cappedForPlatform = true;
+
   const cpuLayers = recipe.layers.filter((l) => layerNeedsCpuWorker(l) !== null);
   const resScale = computeResolutionScale(baseW, baseH);
-  const hasFilmHalation = recipe.layers.some(
-    (l) => l.enabled && l.kind === 'film' && (l.film?.halation ?? 0) > 0.005
+  const { pad, exceedsSafePad } = computeDynamicTilePad(recipe, resScale, renderer.maxTextureSize);
+
+  const hasHeavyShader = recipe.layers.some(
+    (l) => l.enabled && l.kind === 'effect' && (l.effectId === 'kuwahara' || l.effectId === 'rutt-etra')
   );
-  const maxGlowR = Math.max(
-    recipe.post.bloomEnabled ? recipe.post.bloomRadius : 0,
-    recipe.post.halationEnabled ? recipe.post.halationRadius : 0,
-    hasFilmHalation ? 12 : 0
-  );
-  const chromaReach = recipe.post.chromaticEnabled ? recipe.post.chromaticOffset * resScale * 1.2 : 0;
-  const glowReach = maxGlowR > 0 ? maxGlowR * resScale * 5.0 : 0;
-  const maxAllowedPad = Math.max(64, Math.floor(renderer.maxTextureSize / 6));
-  const pad = Math.min(
-    maxAllowedPad,
-    Math.min(480, Math.max(64, Math.round(Math.max(glowReach, chromaReach))))
-  );
-  // Reserve 2 * pad inside maxTextureSize so padded interior tiles NEVER overflow GPU limits!
-  const maxSafeTile = Math.min(3072, Math.max(512, renderer.maxTextureSize - pad * 2));
-  const usedTiling = willRecipeUseTiling(sourceBitmap.width, sourceBitmap.height, recipe, maxSafeTile);
+  const tileCap = hasHeavyShader ? 1024 : 3072;
+  const maxSafeTile = Math.min(tileCap, Math.max(512, renderer.maxTextureSize - pad * 2));
+  const usedTiling =
+    !exceedsSafePad && willRecipeUseTiling(baseW, baseH, recipe, maxSafeTile);
 
   const renderedCanvas = document.createElement('canvas');
   renderedCanvas.width = baseW;
   renderedCanvas.height = baseH;
-  const outCtx = get2DContextOrThrow(renderedCanvas);
+  let finalCanvas: HTMLCanvasElement | null = null;
 
-  if (usedTiling) {
-    const cols = Math.ceil(baseW / maxSafeTile);
-    const rows = Math.ceil(baseH / maxSafeTile);
-    const totalTiles = cols * rows;
-    let done = 0;
+  try {
+    const outCtx = get2DContextOrThrow(renderedCanvas);
 
-    for (let ty = 0; ty < rows; ty++) {
-      for (let tx = 0; tx < cols; tx++) {
-        const x0 = tx * maxSafeTile;
-        const y0 = ty * maxSafeTile;
-        const tw = Math.min(maxSafeTile, baseW - x0);
-        const th = Math.min(maxSafeTile, baseH - y0);
+    if (usedTiling) {
+      const cols = Math.ceil(baseW / maxSafeTile);
+      const rows = Math.ceil(baseH / maxSafeTile);
+      const totalTiles = cols * rows;
+      let done = 0;
 
-        const px0 = Math.max(0, x0 - pad);
-        const py0 = Math.max(0, y0 - pad);
-        const px1 = Math.min(baseW, x0 + tw + pad);
-        const py1 = Math.min(baseH, y0 + th + pad);
-        const pw = px1 - px0;
-        const ph = py1 - py0;
+      for (let ty = 0; ty < rows; ty++) {
+        for (let tx = 0; tx < cols; tx++) {
+          throwIfAborted(signal);
+          const x0 = tx * maxSafeTile;
+          const y0 = ty * maxSafeTile;
+          const tw = Math.min(maxSafeTile, baseW - x0);
+          const th = Math.min(maxSafeTile, baseH - y0);
 
-        renderer.render(recipe, {
-          targetWidth: pw,
-          targetHeight: ph,
-          fullWidth: baseW,
-          fullHeight: baseH,
-          tileOffset: [px0 / baseW, (baseH - py1) / baseH],
-          tileScale: [pw / baseW, ph / baseH],
-          splitCompare: -1,
-        });
+          const px0 = Math.max(0, x0 - pad);
+          const py0 = Math.max(0, y0 - pad);
+          const px1 = Math.min(baseW, x0 + tw + pad);
+          const py1 = Math.min(baseH, y0 + th + pad);
+          const pw = px1 - px0;
+          const ph = py1 - py0;
 
-        outCtx.drawImage(renderer.canvas, x0 - px0, y0 - py0, tw, th, x0, y0, tw, th);
-        done++;
-        onProgress?.(10 + Math.round((done / totalTiles) * 72));
-        await new Promise((r) => setTimeout(r, 0));
+          renderer.render(recipe, {
+            targetWidth: pw,
+            targetHeight: ph,
+            fullWidth: baseW,
+            fullHeight: baseH,
+            tileOffset: [px0 / baseW, (baseH - py1) / baseH],
+            tileScale: [pw / baseW, ph / baseH],
+            splitCompare: -1,
+          });
+
+          outCtx.drawImage(renderer.canvas, x0 - px0, y0 - py0, tw, th, x0, y0, tw, th);
+          done++;
+          onProgress?.(10 + Math.round((done / totalTiles) * 72));
+          await new Promise((r) => setTimeout(r, 0));
+        }
       }
-    }
-  } else {
-    const clampedRender = clampProportional(baseW, baseH, renderer.maxTextureSize);
-    const renderW = clampedRender.width;
-    const renderH = clampedRender.height;
-    const workerOutputs = new Map<string, WorkerLayerOutput>();
+    } else {
+      const clampedRender = clampProportional(baseW, baseH, renderer.maxTextureSize);
+      const renderW = clampedRender.width;
+      const renderH = clampedRender.height;
+      const workerOutputs = new Map<string, WorkerLayerOutput>();
 
-    for (let i = 0; i < cpuLayers.length; i++) {
-      const layer = cpuLayers[i];
-      const kind = layerNeedsCpuWorker(layer)!;
-      const cpuDims = clampProportional(renderW, renderH, 3200);
-      const upstream = renderer.readUpstreamPixelsForLayer(
-        recipe,
-        layer.id,
-        cpuDims.width,
-        cpuDims.height,
-        workerOutputs
+      for (let i = 0; i < cpuLayers.length; i++) {
+        throwIfAborted(signal);
+        const layer = cpuLayers[i];
+        const kind = layerNeedsCpuWorker(layer)!;
+        const cpuDims = clampProportional(renderW, renderH, 3200);
+        const upstream = renderer.readUpstreamPixelsForLayer(
+          recipe,
+          layer.id,
+          cpuDims.width,
+          cpuDims.height,
+          workerOutputs
+        );
+        if (upstream) {
+          onProgress?.(20 + Math.round(((i + 0.3) / cpuLayers.length) * 45));
+          const buf = upstream.data.buffer as ArrayBuffer;
+          const req: WorkerRequest =
+            kind === 'pixel-sort'
+              ? {
+                  id: i + 1,
+                  kind: 'pixel-sort',
+                  width: cpuDims.width,
+                  height: cpuDims.height,
+                  resScale: upstream.resScale,
+                  buffer: buf,
+                  params: toPixelSortParams(layer.effectParams),
+                }
+              : {
+                  id: i + 1,
+                  kind: 'error-diffusion',
+                  width: cpuDims.width,
+                  height: cpuDims.height,
+                  resScale: upstream.resScale,
+                  buffer: buf,
+                  params: toErrorDiffusionParams(layer.effectParams),
+                };
+          const resp = await runCpuInWorker(req, signal);
+          workerOutputs.set(layer.id, {
+            data: new Uint8ClampedArray(resp.buffer),
+            width: resp.width,
+            height: resp.height,
+            nearest: kind === 'error-diffusion',
+          });
+        }
+      }
+
+      throwIfAborted(signal);
+      onProgress?.(72);
+      renderer.render(recipe, {
+        targetWidth: renderW,
+        targetHeight: renderH,
+        fullWidth: renderW,
+        fullHeight: renderH,
+        splitCompare: -1,
+        workerOutputs,
+      });
+
+      outCtx.imageSmoothingEnabled = true;
+      outCtx.imageSmoothingQuality = 'high';
+      outCtx.drawImage(renderer.canvas, 0, 0, baseW, baseH);
+    }
+
+    throwIfAborted(signal);
+    onProgress?.(86);
+
+    const targetDims = computeExportDimensions(effectiveSrcW, effectiveSrcH, recipe, options);
+    const safeScaled = clampDimensionsToMaxArea(targetDims.width, targetDims.height, maxArea);
+    if (safeScaled.capped) cappedForPlatform = true;
+
+    finalCanvas = composeFinalOutputCanvas(
+      renderedCanvas,
+      safeScaled.width,
+      safeScaled.height,
+      recipe,
+      options,
+      maxArea
+    );
+    if (finalCanvas !== renderedCanvas) {
+      // Free intermediate canvas immediately before PNG/JPEG encoding (critical on iOS RAM!)
+      releaseCanvas(renderedCanvas);
+    }
+
+    const effectiveFormat: ExportOptions['format'] =
+      options.format === 'image/webp' && !isWebpEncodingSupported() ? 'image/jpeg' : options.format;
+
+    const finalW = finalCanvas.width;
+    const finalH = finalCanvas.height;
+    const blob = await new Promise<Blob>((resolve, reject) => {
+      finalCanvas!.toBlob(
+        (b) => (b ? resolve(b) : reject(new Error('Falha ao codificar imagem final.'))),
+        effectiveFormat,
+        effectiveFormat === 'image/png' ? undefined : options.quality
       );
-      if (upstream) {
-        onProgress?.(20 + Math.round(((i + 0.3) / cpuLayers.length) * 45));
-        const buf = upstream.data.buffer as ArrayBuffer;
-        const req: WorkerRequest =
-          kind === 'pixel-sort'
-            ? {
-                id: i + 1,
-                kind: 'pixel-sort',
-                width: cpuDims.width,
-                height: cpuDims.height,
-                resScale: upstream.resScale,
-                buffer: buf,
-                params: toPixelSortParams(layer.effectParams),
-              }
-            : {
-                id: i + 1,
-                kind: 'error-diffusion',
-                width: cpuDims.width,
-                height: cpuDims.height,
-                resScale: upstream.resScale,
-                buffer: buf,
-                params: toErrorDiffusionParams(layer.effectParams),
-              };
-        const resp = await runCpuInWorker(req);
-        workerOutputs.set(layer.id, {
-          data: new Uint8ClampedArray(resp.buffer),
-          width: resp.width,
-          height: resp.height,
-          nearest: kind === 'error-diffusion',
-        });
-      }
-    }
-
-    onProgress?.(72);
-    renderer.render(recipe, {
-      targetWidth: renderW,
-      targetHeight: renderH,
-      fullWidth: renderW,
-      fullHeight: renderH,
-      splitCompare: -1,
-      workerOutputs,
     });
 
-    outCtx.imageSmoothingEnabled = true;
-    outCtx.imageSmoothingQuality = 'high';
-    outCtx.drawImage(renderer.canvas, 0, 0, baseW, baseH);
+    throwIfAborted(signal);
+    onProgress?.(100);
+    return {
+      blob,
+      filename: buildExportFilename(originalName, recipe, effectiveFormat, blob.type),
+      width: finalW,
+      height: finalH,
+      usedTiling,
+      cappedForPlatform,
+    };
+  } finally {
+    if (finalCanvas && finalCanvas !== renderedCanvas) {
+      releaseCanvas(finalCanvas);
+    }
+    releaseCanvas(renderedCanvas);
   }
-
-  onProgress?.(86);
-  const targetDims = computeExportDimensions(sourceBitmap.width, sourceBitmap.height, recipe, options);
-  const finalCanvas = composeFinalOutputCanvas(renderedCanvas, targetDims.width, targetDims.height, recipe, options);
-
-  const blob = await new Promise<Blob>((resolve, reject) => {
-    finalCanvas.toBlob(
-      (b) => (b ? resolve(b) : reject(new Error('Falha ao codificar imagem final.'))),
-      options.format,
-      options.format === 'image/png' ? undefined : options.quality
-    );
-  });
-
-  onProgress?.(100);
-  return {
-    blob,
-    filename: buildExportFilename(originalName, recipe, options.format),
-    width: finalCanvas.width,
-    height: finalCanvas.height,
-    usedTiling,
-  };
 }
 
 export async function renderFullResolutionExport(
-  sourceBitmap: ImageBitmap,
+  source: ImageBitmap | LoadedImageSource,
   originalName: string,
   recipe: EditorRecipe,
   options: ExportOptions,
   luts: StoredLutRecord[] = [],
-  onProgress?: (pct: number) => void
+  onProgress?: (pct: number) => void,
+  signal?: AbortSignal
 ): Promise<ExportResult> {
+  throwIfAborted(signal);
+  let bitmap: ImageBitmap;
+  let ownsBitmap = false;
+
+  if ('proxyBitmap' in source) {
+    const resolved = await resolveFullBitmapForExport(source);
+    bitmap = resolved.bitmap;
+    ownsBitmap = resolved.ownsBitmap;
+  } else {
+    bitmap = source;
+  }
+
   const glCanvas = document.createElement('canvas');
   const renderer = new WebGLRenderer(glCanvas, true);
   try {
-    return await renderWithRenderer(renderer, sourceBitmap, originalName, recipe, options, luts, onProgress);
+    return await renderWithRenderer(
+      renderer,
+      bitmap,
+      originalName,
+      recipe,
+      options,
+      luts,
+      onProgress,
+      signal
+    );
   } finally {
-    // Release ephemeral WebGL2 context so repeated exports never exhaust browser context pool!
     renderer.dispose(true);
+    releaseCanvas(glCanvas);
+    if (ownsBitmap) {
+      try {
+        bitmap.close();
+      } catch {
+        // ignore
+      }
+    }
   }
 }
 
@@ -363,7 +607,8 @@ function composeFinalOutputCanvas(
   scaledW: number,
   scaledH: number,
   recipe: EditorRecipe,
-  options: ExportOptions
+  options: ExportOptions,
+  maxArea: number
 ): HTMLCanvasElement {
   const isCrisp = options.scaleMode === '2x-crisp';
 
@@ -400,32 +645,42 @@ function composeFinalOutputCanvas(
     }
   }
 
+  const safeFrame = clampDimensionsToMaxArea(canvasW, canvasH, maxArea);
+  const ratioFit = safeFrame.width / Math.max(1, canvasW);
+  const finalCanvasW = safeFrame.width;
+  const finalCanvasH = safeFrame.height;
+  const drawW = Math.max(1, Math.round(scaledW * ratioFit));
+  const drawH = Math.max(1, Math.round(scaledH * ratioFit));
+  const drawExtraBottom = Math.round(extraBottom * ratioFit);
+  const drawPadPx = Math.round(padPx * ratioFit);
+
   const c = document.createElement('canvas');
-  c.width = canvasW;
-  c.height = canvasH;
+  c.width = finalCanvasW;
+  c.height = finalCanvasH;
   const ctx = get2DContextOrThrow(c);
   ctx.fillStyle = options.borderColor;
-  ctx.fillRect(0, 0, canvasW, canvasH);
+  ctx.fillRect(0, 0, finalCanvasW, finalCanvasH);
 
-  const drawX = Math.round((canvasW - scaledW) * 0.5);
-  const drawY = Math.round((canvasH - scaledH - extraBottom) * 0.5);
+  const drawX = Math.round((finalCanvasW - drawW) * 0.5);
+  const drawY = Math.round((finalCanvasH - drawH - drawExtraBottom) * 0.5);
   ctx.imageSmoothingEnabled = !isCrisp;
   if (!isCrisp) ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(rendered, drawX, drawY, scaledW, scaledH);
+  ctx.drawImage(rendered, drawX, drawY, drawW, drawH);
 
   if (options.borderCaption) {
-    ctx.fillStyle = options.borderColor === '#0a0a0d' ? 'rgba(243,243,246,0.58)' : 'rgba(20,20,26,0.58)';
-    const fontSize = Math.max(14, Math.round(Math.max(canvasW, canvasH) * 0.014));
+    ctx.fillStyle =
+      options.borderColor === '#0a0a0d' ? 'rgba(243,243,246,0.58)' : 'rgba(20,20,26,0.58)';
+    const fontSize = Math.max(14, Math.round(Math.max(finalCanvasW, finalCanvasH) * 0.014));
     ctx.font = `400 ${fontSize}px "IBM Plex Mono", ui-monospace, monospace`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     const caption =
-      options.customCaption?.trim() || buildDefaultGalleryCaption(recipe, scaledW, scaledH);
-    const maxCaptionWidth = Math.max(64, canvasW - padPx * 2);
+      options.customCaption?.trim() || buildDefaultGalleryCaption(recipe, drawW, drawH);
+    const maxCaptionWidth = Math.max(64, finalCanvasW - drawPadPx * 2);
     ctx.fillText(
       caption,
-      canvasW * 0.5,
-      drawY + scaledH + (canvasH - (drawY + scaledH)) * 0.5,
+      finalCanvasW * 0.5,
+      drawY + drawH + (finalCanvasH - (drawY + drawH)) * 0.5,
       maxCaptionWidth
     );
   }
@@ -433,24 +688,40 @@ function composeFinalOutputCanvas(
   return c;
 }
 
-export async function copyBlobToClipboard(blob: Blob): Promise<boolean> {
-  if (typeof navigator === 'undefined' || !navigator.clipboard?.write || typeof ClipboardItem === 'undefined') {
+/**
+ * Safari-safe clipboard copy: constructs ClipboardItem synchronously with a Promise<Blob>
+ * so transient user activation does not expire during full-resolution rendering.
+ */
+export async function copyPromiseToClipboard(pngBlobPromise: Promise<Blob>): Promise<boolean> {
+  if (
+    typeof navigator === 'undefined' ||
+    !navigator.clipboard?.write ||
+    typeof ClipboardItem === 'undefined'
+  ) {
     return false;
   }
-  let pngBlob = blob;
-  if (blob.type !== 'image/png') {
+  const normalizedPromise = pngBlobPromise.then(async (blob) => {
+    if (blob.type === 'image/png') return blob;
     const bmp = await createImageBitmap(blob);
     const c = document.createElement('canvas');
     c.width = bmp.width;
     c.height = bmp.height;
-    get2DContextOrThrow(c).drawImage(bmp, 0, 0);
-    bmp.close();
-    pngBlob = await new Promise<Blob>((resolve, reject) =>
-      c.toBlob((b) => (b ? resolve(b) : reject(new Error('Falha ao copiar PNG'))), 'image/png')
-    );
-  }
-  await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlob })]);
+    try {
+      get2DContextOrThrow(c).drawImage(bmp, 0, 0);
+      return await new Promise<Blob>((resolve, reject) =>
+        c.toBlob((b) => (b ? resolve(b) : reject(new Error('Falha ao copiar PNG'))), 'image/png')
+      );
+    } finally {
+      bmp.close();
+      releaseCanvas(c);
+    }
+  });
+  await navigator.clipboard.write([new ClipboardItem({ 'image/png': normalizedPromise })]);
   return true;
+}
+
+export async function copyBlobToClipboard(blob: Blob): Promise<boolean> {
+  return copyPromiseToClipboard(Promise.resolve(blob));
 }
 
 export async function shareExportedBlob(blob: Blob, filename: string): Promise<boolean> {
@@ -468,35 +739,62 @@ export async function runBatchExport(
   recipe: EditorRecipe,
   options: ExportOptions,
   luts: StoredLutRecord[],
-  onProgress: (index: number, total: number, currentName: string) => void
-): Promise<Blob> {
+  onProgress: (index: number, total: number, currentName: string) => void,
+  signal?: AbortSignal
+): Promise<BatchExportResult> {
+  throwIfAborted(signal);
   const { default: JSZip } = await import('jszip');
   const zip = new JSZip();
   const usedNames = new Set<string>();
+  const failed: string[] = [];
+  let succeeded = 0;
+
   // Reuse ONE WebGL2 renderer across all batch files (zero context pool exhaustion!)
   const glCanvas = document.createElement('canvas');
   const renderer = new WebGLRenderer(glCanvas, true);
 
   try {
     for (let i = 0; i < files.length; i++) {
+      throwIfAborted(signal);
       const file = files[i];
       onProgress(i + 1, files.length, file.name);
-      const fullBitmap = await decodeFullBitmapOnly(file);
       try {
-        const res = await renderWithRenderer(renderer, fullBitmap, file.name, recipe, options, luts);
-        let finalName = res.filename;
-        let dup = 2;
-        while (usedNames.has(finalName)) {
-          finalName = res.filename.replace(/(\.[^.]+)$/, `-${dup++}$1`);
+        const fullBitmap = await decodeFullBitmapOnly(file);
+        try {
+          const res = await renderWithRenderer(
+            renderer,
+            fullBitmap,
+            file.name,
+            recipe,
+            options,
+            luts,
+            undefined,
+            signal
+          );
+          let finalName = res.filename;
+          let dup = 2;
+          while (usedNames.has(finalName)) {
+            finalName = res.filename.replace(/(\.[^.]+)$/, `-${dup++}$1`);
+          }
+          usedNames.add(finalName);
+          zip.file(finalName, res.blob);
+          succeeded++;
+        } finally {
+          fullBitmap.close();
         }
-        usedNames.add(finalName);
-        zip.file(finalName, res.blob);
-      } finally {
-        fullBitmap.close();
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') throw err;
+        failed.push(file.name);
       }
     }
-    return await zip.generateAsync({ type: 'blob' });
+    throwIfAborted(signal);
+    if (succeeded === 0) {
+      throw new Error('Nenhuma imagem do lote pôde ser processada.');
+    }
+    const blob = await zip.generateAsync({ type: 'blob' });
+    return { blob, succeeded, failed };
   } finally {
     renderer.dispose(true);
+    releaseCanvas(glCanvas);
   }
 }

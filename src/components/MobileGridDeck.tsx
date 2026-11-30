@@ -1,33 +1,42 @@
 import {
   ArrowDown,
   ArrowUp,
+  BarChart3,
   Copy,
   Eye,
   EyeOff,
-  Film,
   FlipHorizontal2,
   FlipVertical2,
+  Grid2x2,
   Layers,
   Plus,
+  Redo2,
   RotateCcw,
   RotateCw,
-  Search,
-  Sparkles,
+  SlidersHorizontal,
+  SplitSquareHorizontal,
   Star,
   Trash2,
+  Undo2,
   Upload,
   X,
 } from 'lucide-react';
-import { useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import {
-  FILM_FAMILIES,
-  FILM_STOCKS,
-  filterFilmStocks,
-  getFilmStockById,
-} from '../effects/filmStocks';
+  BLEND_MODE_LABELS,
+  CROP_ASPECT_OPTIONS,
+  CROP_BOUNDS,
+  FILM_BOUNDS,
+  getParamShortLabel,
+  MASK_BOUNDS,
+  MASK_MODE_LABELS,
+  POST_BOUNDS,
+  PRE_SLIDER_SPECS,
+} from '../effects/controlSchemas';
+import { FILM_STOCKS, getFilmStockById } from '../effects/filmStocks';
 import {
-  BLEND_OPTIONS,
+  createFilmLayerParams,
   DEFAULT_MASK,
   DEFAULT_POST,
   DEFAULT_PRE,
@@ -35,1679 +44,1318 @@ import {
   getEffectById,
   getLayerDisplayName,
 } from '../effects/registry';
+import { computeCropGeometry } from '../engine/cropMath';
 import type { StoredLutRecord } from '../engine/lutStorage';
 import type { ThumbnailMap } from '../engine/ThumbnailGenerator';
 import {
   getSelectedLayer,
+  hasActivePost,
+  hasNonDefaultCrop,
+  hasNonDefaultPre,
   MAX_LAYERS,
   useEditorStore,
   type MobileDeckTab,
 } from '../store/useEditorStore';
-import type { AspectRatioPreset, BlendMode, EffectCategory, FilmStockId } from '../types/editor';
+import type {
+  BlendMode,
+  EffectCategory,
+  EffectId,
+  FilmStockId,
+  LoadedImageMeta,
+  MaskSettings,
+  PostSettings,
+} from '../types/editor';
 import { ColorRow, formatParamValue, SelectRow, TickDial, ToggleRow } from './SliderControl';
+import { FilmCatalogModal } from './ui/FilmCatalogModal';
 
 interface MobileGridDeckProps {
   thumbnails: ThumbnailMap;
   luts: StoredLutRecord[];
+  imageMeta?: LoadedImageMeta | null;
+  isLandscape?: boolean;
   onImportLutFile: (file: File) => void;
   onDeleteLut: (id: string) => void;
   onToast: (msg: string) => void;
 }
 
 type DialDomain = 'layer' | 'color' | 'post' | 'mask';
+type PostGroupId = 'grain' | 'halation' | 'bloom' | 'chromatic' | 'vignette' | 'scanlines';
 
 interface DialControlItem {
   id: string;
   code: string;
   label: string;
-  kind: 'slider' | 'select' | 'toggle' | 'color';
-  value: number | string | boolean;
-  displayValue: string;
+  chipVal: string;
+  type: 'slider' | 'toggle' | 'select' | 'color';
+  value?: number;
   min?: number;
   max?: number;
   step?: number;
   unit?: string;
   defaultValue?: number;
+  onNumber?: (v: number) => void;
+  checked?: boolean;
+  onToggle?: (v: boolean) => void;
+  selectValue?: string | number;
   options?: { value: string | number; label: string }[];
-  onStartDrag?: () => void;
-  onChange: (val: number | string | boolean) => void;
+  onSelect?: (v: string) => void;
+  colorValue?: string;
+  onColor?: (hex: string) => void;
 }
 
 const CATEGORIES: { id: EffectCategory; label: string }[] = [
-  { id: 'all', label: 'TODOS' },
   { id: 'film', label: '35MM' },
-  { id: 'glitch', label: 'GLITCH' },
-  { id: 'retro', label: 'RETRÔ' },
-  { id: 'geometry', label: 'GEO' },
-  { id: 'tactile', label: 'TÁTIL' },
+  { id: 'all', label: 'Todos' },
+  { id: 'glitch', label: 'Glitch' },
+  { id: 'retro', label: 'Retrô' },
+  { id: 'geometry', label: 'Geo' },
+  { id: 'tactile', label: 'Tátil' },
 ];
 
-const ASPECT_OPTIONS: { id: AspectRatioPreset; label: string }[] = [
-  { id: 'original', label: 'ORIG' },
-  { id: '1:1', label: '1:1' },
-  { id: '4:5', label: '4:5' },
-  { id: '9:16', label: '9:16' },
-  { id: '3:2', label: '3:2' },
-  { id: '16:9', label: '16:9' },
-  { id: '2.39:1', label: '2.39' },
+const POST_GROUPS: { id: PostGroupId; label: string; flag: keyof PostSettings }[] = [
+  { id: 'grain', label: 'Grão', flag: 'grainEnabled' },
+  { id: 'halation', label: 'Halo', flag: 'halationEnabled' },
+  { id: 'bloom', label: 'Bloom', flag: 'bloomEnabled' },
+  { id: 'chromatic', label: 'Cromát.', flag: 'chromaticEnabled' },
+  { id: 'vignette', label: 'Vinheta', flag: 'vignetteEnabled' },
+  { id: 'scanlines', label: 'CRT', flag: 'scanlinesEnabled' },
 ];
 
-export function MobileGridDeck({
+const BLEND_OPTIONS: { value: BlendMode; label: string }[] = (
+  Object.keys(BLEND_MODE_LABELS) as BlendMode[]
+).map((value) => ({ value, label: BLEND_MODE_LABELS[value] }));
+
+export const MobileGridDeck = memo(function MobileGridDeck({
   thumbnails,
   luts,
+  imageMeta,
+  isLandscape = false,
   onImportLutFile,
   onDeleteLut,
   onToast,
 }: MobileGridDeckProps) {
   const {
     recipe,
+    pastLen,
+    futureLen,
     studioMode,
     selectedLayerId,
     soloLayerId,
     addLayerArmed,
+    pendingLayer,
     activeCategory,
-    activeFilmFamily,
     favoriteFilms,
     mobileDeckTab,
+    splitCompareEnabled,
+    showHistogram,
+    undo,
+    redo,
     setStudioMode,
     setAddLayerArmed,
     setActiveCategory,
-    setActiveFilmFamily,
     toggleFavoriteFilm,
-    setActiveTab,
     setMobileDeckTab,
-    commitSnapshot,
+    toggleSplitCompare,
+    toggleHistogram,
     selectEffectFromDock,
     selectFilmFromDock,
-    clearLayers,
+    confirmPendingLayer,
+    clearPendingLayer,
     selectLayer,
-    changeFilmLayerStock,
     toggleLayerEnabled,
     toggleSoloLayer,
+    updateLayer,
     moveLayer,
     duplicateLayer,
     removeLayer,
-    addLutLayer,
-    updateLayer,
     updateLayerParam,
     updateLayerFilm,
-    updateLayerMask,
     resetLayerParams,
+    updateLayerMask,
     resetLayerMask,
+    addLutLayer,
     updatePre,
     updatePost,
     updateCrop,
     resetPre,
     resetPost,
     resetCrop,
+    commitSnapshot,
   } = useEditorStore(
     useShallow((s) => ({
       recipe: s.recipe,
+      pastLen: s.past.length,
+      futureLen: s.future.length,
       studioMode: s.studioMode,
       selectedLayerId: s.selectedLayerId,
       soloLayerId: s.soloLayerId,
       addLayerArmed: s.addLayerArmed,
+      pendingLayer: s.pendingLayer,
       activeCategory: s.activeCategory,
-      activeFilmFamily: s.activeFilmFamily,
       favoriteFilms: s.favoriteFilms,
       mobileDeckTab: s.mobileDeckTab,
+      splitCompareEnabled: s.splitCompareEnabled,
+      showHistogram: s.showHistogram,
+      undo: s.undo,
+      redo: s.redo,
       setStudioMode: s.setStudioMode,
       setAddLayerArmed: s.setAddLayerArmed,
       setActiveCategory: s.setActiveCategory,
-      setActiveFilmFamily: s.setActiveFilmFamily,
       toggleFavoriteFilm: s.toggleFavoriteFilm,
-      setActiveTab: s.setActiveTab,
       setMobileDeckTab: s.setMobileDeckTab,
-      commitSnapshot: s.commitSnapshot,
+      toggleSplitCompare: s.toggleSplitCompare,
+      toggleHistogram: s.toggleHistogram,
       selectEffectFromDock: s.selectEffectFromDock,
       selectFilmFromDock: s.selectFilmFromDock,
-      clearLayers: s.clearLayers,
+      confirmPendingLayer: s.confirmPendingLayer,
+      clearPendingLayer: s.clearPendingLayer,
       selectLayer: s.selectLayer,
-      changeFilmLayerStock: s.changeFilmLayerStock,
       toggleLayerEnabled: s.toggleLayerEnabled,
       toggleSoloLayer: s.toggleSoloLayer,
+      updateLayer: s.updateLayer,
       moveLayer: s.moveLayer,
       duplicateLayer: s.duplicateLayer,
       removeLayer: s.removeLayer,
-      addLutLayer: s.addLutLayer,
-      updateLayer: s.updateLayer,
       updateLayerParam: s.updateLayerParam,
       updateLayerFilm: s.updateLayerFilm,
-      updateLayerMask: s.updateLayerMask,
       resetLayerParams: s.resetLayerParams,
+      updateLayerMask: s.updateLayerMask,
       resetLayerMask: s.resetLayerMask,
+      addLutLayer: s.addLutLayer,
       updatePre: s.updatePre,
       updatePost: s.updatePost,
       updateCrop: s.updateCrop,
       resetPre: s.resetPre,
       resetPost: s.resetPost,
       resetCrop: s.resetCrop,
+      commitSnapshot: s.commitSnapshot,
     }))
   );
 
   const [dialDomain, setDialDomain] = useState<DialDomain>('layer');
-  const [selectedControlId, setSelectedControlId] = useState<string>('opacity');
-  const [activePostGroup, setActivePostGroup] = useState<
-    'halation' | 'bloom' | 'grain' | 'chromatic' | 'scanlines' | 'vignette'
-  >('grain');
-  const [cropDialTarget, setCropDialTarget] = useState<'rotation' | 'panX' | 'panY'>('rotation');
-  const [filmQuery, setFilmQuery] = useState('');
+  const [postGroup, setPostGroup] = useState<PostGroupId>('grain');
+  const [selectedControlId, setSelectedControlId] = useState<string>('');
+  const [catalogOpen, setCatalogOpen] = useState(false);
   const lutInputRef = useRef<HTMLInputElement>(null);
 
   const selectedLayer = getSelectedLayer(recipe.layers, selectedLayerId);
   const selectedLayerIndex = selectedLayer
     ? recipe.layers.findIndex((l) => l.id === selectedLayer.id) + 1
     : 0;
-  const activeLayersCount = recipe.layers.filter((l) => l.enabled).length;
+  const activeEffectDef =
+    selectedLayer?.kind === 'effect' && selectedLayer.effectId
+      ? getEffectById(selectedLayer.effectId)
+      : undefined;
+  const activeFilmStock =
+    selectedLayer?.kind === 'film' && selectedLayer.film && selectedLayer.film.stock !== 'none'
+      ? getFilmStockById(selectedLayer.film.stock)
+      : null;
+
+  const favoriteFilmSet = useMemo(() => new Set<FilmStockId>(favoriteFilms), [favoriteFilms]);
   const atMaxLayers = recipe.layers.length >= MAX_LAYERS;
-  const effectiveCropDial = recipe.crop.aspect === 'original' ? 'rotation' : cropDialTarget;
 
-  const activeEffectIds = new Set(
-    recipe.layers.filter((l) => l.enabled && l.kind === 'effect' && l.effectId).map((l) => l.effectId!)
+  const activeFilmIds = useMemo(
+    () =>
+      new Set(
+        recipe.layers
+          .filter((l) => l.enabled && l.kind === 'film' && l.film)
+          .map((l) => l.film!.stock)
+      ),
+    [recipe.layers]
   );
-  const activeFilmIds = new Set(
-    recipe.layers.filter((l) => l.enabled && l.kind === 'film' && l.film).map((l) => l.film!.stock)
+  const activeEffectIds = useMemo(
+    () =>
+      new Set(
+        recipe.layers
+          .filter((l) => l.enabled && l.kind === 'effect' && l.effectId)
+          .map((l) => l.effectId!)
+      ),
+    [recipe.layers]
   );
-  const isRaw = recipe.layers.length === 0;
 
-  const showFilmItems = activeCategory === 'film';
-  const favoriteFilmSet = useMemo(() => new Set(favoriteFilms), [favoriteFilms]);
-  const visibleFilmStocks = useMemo(
-    () => (showFilmItems ? filterFilmStocks(activeFilmFamily, favoriteFilms, true, filmQuery) : []),
-    [showFilmItems, activeFilmFamily, favoriteFilms, filmQuery]
-  );
-  const quickFilmStocks = useMemo(() => {
-    const byId = new Map(FILM_STOCKS.map((s) => [s.id, s]));
-    const favList = favoriteFilms
-      .map((id) => byId.get(id))
-      .filter((s): s is (typeof FILM_STOCKS)[number] => Boolean(s && s.id !== 'none'));
-    const featuredList = FILM_STOCKS.filter(
-      (s) => s.id !== 'none' && s.featured && !favoriteFilmSet.has(s.id)
-    );
-    return [...favList, ...featuredList].slice(0, 8);
-  }, [favoriteFilms, favoriteFilmSet]);
-  const filteredEffects =
-    activeCategory === 'all'
-      ? EFFECTS
-      : activeCategory === 'film'
-        ? []
-        : EFFECTS.filter((e) => e.category === activeCategory);
+  // Curated quick film strip: Favorites + Featured (keeps mobile strip clean — full 68 in Catalog Modal!)
+  const quickFilms = useMemo(() => {
+    const picked: typeof FILM_STOCKS = [];
+    const seen = new Set<FilmStockId>();
+    if (activeFilmStock) {
+      picked.push(activeFilmStock);
+      seen.add(activeFilmStock.id);
+    }
+    for (const fid of favoriteFilms) {
+      if (seen.has(fid)) continue;
+      const st = getFilmStockById(fid);
+      if (st.id !== 'none') {
+        picked.push(st);
+        seen.add(st.id);
+      }
+    }
+    for (const st of FILM_STOCKS) {
+      if (st.id === 'none' || !st.featured || seen.has(st.id)) continue;
+      picked.push(st);
+      seen.add(st.id);
+    }
+    return picked.slice(0, 14);
+  }, [activeFilmStock, favoriteFilms]);
 
-  // Build unified parameter list for the active DialDomain
+  const filteredEffects = useMemo(
+    () =>
+      activeCategory === 'all' || activeCategory === 'film'
+        ? EFFECTS
+        : EFFECTS.filter((e) => e.category === activeCategory),
+    [activeCategory]
+  );
+
+  // Sync store activeTab with mobile dial domain so CanvasViewport shows Mask SVG / Crop grid properly
+  const handleDeckTab = (tab: MobileDeckTab) => {
+    setMobileDeckTab(tab);
+    if (tab === 'dial') {
+      useEditorStore
+        .getState()
+        .setActiveTab(
+          dialDomain === 'mask'
+            ? 'mask'
+            : dialDomain === 'color'
+              ? 'color'
+              : dialDomain === 'post'
+                ? 'post'
+                : 'adjust'
+        );
+    }
+  };
+
+  const handleDialDomain = (domain: DialDomain) => {
+    setDialDomain(domain);
+    setSelectedControlId('');
+    useEditorStore
+      .getState()
+      .setActiveTab(
+        domain === 'mask'
+          ? 'mask'
+          : domain === 'color'
+            ? 'color'
+            : domain === 'post'
+              ? 'post'
+              : 'adjust'
+      );
+  };
+
+  // Build schema-driven controls for 02 Ajuste
   const dialControls = useMemo<DialControlItem[]>(() => {
     if (dialDomain === 'layer') {
       if (!selectedLayer) return [];
-      const list: DialControlItem[] = [
+      const items: DialControlItem[] = [
         {
-          id: 'opacity',
+          id: 'layer:opacity',
           code: 'MIX',
           label: 'Opacidade',
-          kind: 'slider',
-          value: selectedLayer.opacity,
-          displayValue: `${Math.round(selectedLayer.opacity * 100)}%`,
+          chipVal: `${Math.round(selectedLayer.opacity * 100)}%`,
+          type: 'slider',
+          value: Math.round(selectedLayer.opacity * 100),
           min: 0,
-          max: 1,
-          step: 0.01,
-          defaultValue: 1,
-          onStartDrag: commitSnapshot,
-          onChange: (v) => updateLayer(selectedLayer.id, { opacity: Number(v) }),
+          max: 100,
+          step: 1,
+          unit: '%',
+          defaultValue: 100,
+          onNumber: (v) => updateLayer(selectedLayer.id, { opacity: v / 100 }),
         },
         {
-          id: 'blend',
-          code: 'BLEND',
-          label: 'Mesclagem',
-          kind: 'select',
-          value: selectedLayer.blendMode,
-          displayValue: selectedLayer.blendMode.toUpperCase().slice(0, 6),
+          id: 'layer:blend',
+          code: 'MESCL.',
+          label: 'Modo de Mesclagem',
+          chipVal: BLEND_MODE_LABELS[selectedLayer.blendMode].slice(0, 6),
+          type: 'select',
+          selectValue: selectedLayer.blendMode,
           options: BLEND_OPTIONS,
-          onChange: (v) => updateLayer(selectedLayer.id, { blendMode: v as BlendMode }, true),
+          onSelect: (v) => updateLayer(selectedLayer.id, { blendMode: v as BlendMode }, true),
         },
       ];
 
-      if (selectedLayer.kind === 'effect' && selectedLayer.effectId) {
-        const fxDef = getEffectById(selectedLayer.effectId);
-        const params = selectedLayer.effectParams ?? {};
-        if (fxDef) {
-          for (const p of fxDef.params) {
-            if (p.visibleWhen && !p.visibleWhen(params)) continue;
-            const val = params[p.key] ?? p.defaultValue;
-            const code = p.key.replace(/[^a-zA-Z0-9]/g, '').slice(0, 5).toUpperCase();
-            if (p.type === 'slider') {
-              const step = p.step ?? 0.01;
-              list.push({
-                id: `fx:${p.key}`,
-                code,
-                label: p.label,
-                kind: 'slider',
-                value: Number(val),
-                displayValue: formatParamValue(Number(val), step, p.unit ?? ''),
-                min: p.min ?? 0,
-                max: p.max ?? 1,
-                step,
-                unit: p.unit,
-                defaultValue: Number(p.defaultValue),
-                onStartDrag: commitSnapshot,
-                onChange: (v) => updateLayerParam(selectedLayer.id, p.key, Number(v)),
-              });
-            } else if (p.type === 'select' && p.options) {
-              const opt = p.options.find((o) => String(o.value) === String(val));
-              list.push({
-                id: `fx:${p.key}`,
-                code,
-                label: p.label,
-                kind: 'select',
-                value: String(val),
-                displayValue: (opt?.label ?? String(val)).slice(0, 7).toUpperCase(),
-                options: p.options,
-                onChange: (v) => {
-                  commitSnapshot();
-                  updateLayerParam(selectedLayer.id, p.key, String(v));
-                },
-              });
-            } else if (p.type === 'toggle') {
-              list.push({
-                id: `fx:${p.key}`,
-                code,
-                label: p.label,
-                kind: 'toggle',
-                value: Boolean(val),
-                displayValue: val ? 'ON' : 'OFF',
-                onChange: (v) => {
-                  commitSnapshot();
-                  updateLayerParam(selectedLayer.id, p.key, Boolean(v));
-                },
-              });
-            } else if (p.type === 'color') {
-              list.push({
-                id: `fx:${p.key}`,
-                code,
-                label: p.label,
-                kind: 'color',
-                value: String(val),
-                displayValue: String(val).toUpperCase(),
-                onStartDrag: commitSnapshot,
-                onChange: (v) => updateLayerParam(selectedLayer.id, p.key, String(v)),
-              });
-            }
-          }
-        }
-      } else if (selectedLayer.kind === 'film' && selectedLayer.film) {
-        const film = selectedLayer.film;
-        const stockDef = getFilmStockById(film.stock);
-        list.push(
+      if (selectedLayer.kind === 'film' && selectedLayer.film) {
+        const f = selectedLayer.film;
+        const defs = createFilmLayerParams(f.stock);
+        items.push(
+          {
+            id: 'film:warmth',
+            code: 'CALOR',
+            label: 'Calor / Balanço',
+            chipVal: formatParamValue(f.warmth, 0.02, '', true),
+            type: 'slider',
+            value: f.warmth,
+            ...FILM_BOUNDS.warmth,
+            defaultValue: defs.warmth,
+            onNumber: (v) => updateLayerFilm(selectedLayer.id, { warmth: v }),
+          },
+          {
+            id: 'film:saturation',
+            code: 'SAT.',
+            label: 'Saturação de Emulsão',
+            chipVal: formatParamValue(f.saturation, 0.02, '', true),
+            type: 'slider',
+            value: f.saturation,
+            ...FILM_BOUNDS.saturation,
+            defaultValue: defs.saturation,
+            onNumber: (v) => updateLayerFilm(selectedLayer.id, { saturation: v }),
+          },
           {
             id: 'film:contrast',
             code: 'CURVA',
-            label: 'Contraste S',
-            kind: 'slider',
-            value: film.contrast,
-            displayValue: formatParamValue(film.contrast, 0.01),
-            min: -0.4,
-            max: 0.85,
-            step: 0.01,
-            defaultValue: stockDef.defaultContrast,
-            onStartDrag: commitSnapshot,
-            onChange: (v) => updateLayerFilm(selectedLayer.id, { contrast: Number(v) }),
-          },
-          {
-            id: 'film:rolloff',
-            code: 'ROLL',
-            label: 'Highlight Roll-off',
-            kind: 'slider',
-            value: film.highlightRolloff,
-            displayValue: formatParamValue(film.highlightRolloff, 0.02),
-            min: 0,
-            max: 1,
-            step: 0.02,
-            defaultValue: stockDef.defaultRolloff,
-            onStartDrag: commitSnapshot,
-            onChange: (v) => updateLayerFilm(selectedLayer.id, { highlightRolloff: Number(v) }),
+            label: 'Curva S (Contraste)',
+            chipVal: formatParamValue(f.contrast, 0.02, '', true),
+            type: 'slider',
+            value: f.contrast,
+            ...FILM_BOUNDS.contrast,
+            defaultValue: defs.contrast,
+            onNumber: (v) => updateLayerFilm(selectedLayer.id, { contrast: v }),
           },
           {
             id: 'film:fade',
             code: 'FADE',
-            label: 'Pretos Levantados',
-            kind: 'slider',
-            value: film.fade,
-            displayValue: formatParamValue(film.fade, 0.005),
-            min: 0,
-            max: 0.3,
-            step: 0.005,
-            defaultValue: stockDef.defaultFade,
-            onStartDrag: commitSnapshot,
-            onChange: (v) => updateLayerFilm(selectedLayer.id, { fade: Number(v) }),
+            label: 'Fade de Pretos',
+            chipVal: formatParamValue(f.fade, 0.01),
+            type: 'slider',
+            value: f.fade,
+            ...FILM_BOUNDS.fade,
+            defaultValue: defs.fade,
+            onNumber: (v) => updateLayerFilm(selectedLayer.id, { fade: v }),
+          },
+          {
+            id: 'film:rolloff',
+            code: 'LUZES',
+            label: 'Highlight Roll-off',
+            chipVal: formatParamValue(f.highlightRolloff, 0.02),
+            type: 'slider',
+            value: f.highlightRolloff,
+            ...FILM_BOUNDS.highlightRolloff,
+            defaultValue: defs.highlightRolloff,
+            onNumber: (v) => updateLayerFilm(selectedLayer.id, { highlightRolloff: v }),
           },
           {
             id: 'film:halation',
-            code: 'HAL',
-            label: 'Halation',
-            kind: 'slider',
-            value: film.halation,
-            displayValue: formatParamValue(film.halation, 0.02),
-            min: 0,
-            max: 1.3,
-            step: 0.02,
-            defaultValue: stockDef.halationHint ?? 0,
-            onStartDrag: commitSnapshot,
-            onChange: (v) => updateLayerFilm(selectedLayer.id, { halation: Number(v) }),
-          },
-          {
-            id: 'film:warmth',
-            code: 'TEMP',
-            label: 'Calor / Balanço',
-            kind: 'slider',
-            value: film.warmth,
-            displayValue: formatParamValue(film.warmth, 0.02),
-            min: -0.6,
-            max: 0.6,
-            step: 0.02,
-            defaultValue: 0,
-            onStartDrag: commitSnapshot,
-            onChange: (v) => updateLayerFilm(selectedLayer.id, { warmth: Number(v) }),
+            code: 'HALO',
+            label: 'Halation da Película',
+            chipVal: formatParamValue(f.halation, 0.02),
+            type: 'slider',
+            value: f.halation,
+            ...FILM_BOUNDS.halation,
+            defaultValue: defs.halation,
+            onNumber: (v) => updateLayerFilm(selectedLayer.id, { halation: v }),
           }
         );
 
-        if (!stockDef.monochromeWeights) {
-          list.push({
-            id: 'film:sat',
-            code: 'SAT',
-            label: 'Saturação Emulsão',
-            kind: 'slider',
-            value: film.saturation,
-            displayValue: formatParamValue(film.saturation, 0.02),
-            min: -0.8,
-            max: 0.8,
-            step: 0.02,
-            defaultValue: stockDef.defaultSaturation,
-            onStartDrag: commitSnapshot,
-            onChange: (v) => updateLayerFilm(selectedLayer.id, { saturation: Number(v) }),
-          });
-        }
-
-        if (film.stock === 'split-tone') {
-          list.push(
-            {
-              id: 'film:shHue',
-              code: 'SH.H',
-              label: 'Matiz Sombras',
-              kind: 'slider',
-              value: film.shadowHue,
-              displayValue: `${Math.round(film.shadowHue)}°`,
-              min: 0,
-              max: 360,
-              step: 1,
-              unit: '°',
-              defaultValue: 215,
-              onStartDrag: commitSnapshot,
-              onChange: (v) => updateLayerFilm(selectedLayer.id, { shadowHue: Number(v) }),
-            },
-            {
-              id: 'film:shStr',
-              code: 'SH.F',
-              label: 'Força Sombras',
-              kind: 'slider',
-              value: film.shadowStrength,
-              displayValue: formatParamValue(film.shadowStrength, 0.02),
-              min: 0,
-              max: 1,
-              step: 0.02,
-              defaultValue: 0.35,
-              onStartDrag: commitSnapshot,
-              onChange: (v) => updateLayerFilm(selectedLayer.id, { shadowStrength: Number(v) }),
-            },
-            {
-              id: 'film:hiHue',
-              code: 'HI.H',
-              label: 'Matiz Altas Luzes',
-              kind: 'slider',
-              value: film.highlightHue,
-              displayValue: `${Math.round(film.highlightHue)}°`,
-              min: 0,
-              max: 360,
-              step: 1,
-              unit: '°',
-              defaultValue: 38,
-              onStartDrag: commitSnapshot,
-              onChange: (v) => updateLayerFilm(selectedLayer.id, { highlightHue: Number(v) }),
-            },
-            {
-              id: 'film:hiStr',
-              code: 'HI.F',
-              label: 'Força Altas Luzes',
-              kind: 'slider',
-              value: film.highlightStrength,
-              displayValue: formatParamValue(film.highlightStrength, 0.02),
-              min: 0,
-              max: 1,
-              step: 0.02,
-              defaultValue: 0.3,
-              onStartDrag: commitSnapshot,
-              onChange: (v) => updateLayerFilm(selectedLayer.id, { highlightStrength: Number(v) }),
-            }
-          );
-        }
-
-        if (stockDef.isDigicam) {
-          list.push(
+        if (activeFilmStock?.isDigicam) {
+          items.push(
             {
               id: 'film:ccdSharp',
-              code: 'SHRP',
-              label: 'Micro-Nitidez CCD',
-              kind: 'slider',
-              value: film.ccdSharpness,
-              displayValue: formatParamValue(film.ccdSharpness, 0.02),
-              min: 0,
-              max: 1,
-              step: 0.02,
-              defaultValue: stockDef.defaultCcdSharpness ?? 0.45,
-              onStartDrag: commitSnapshot,
-              onChange: (v) => updateLayerFilm(selectedLayer.id, { ccdSharpness: Number(v) }),
+              code: 'CCD',
+              label: 'Nitidez CCD',
+              chipVal: formatParamValue(f.ccdSharpness, 0.02),
+              type: 'slider',
+              value: f.ccdSharpness,
+              ...FILM_BOUNDS.ccdSharpness,
+              defaultValue: defs.ccdSharpness,
+              onNumber: (v) => updateLayerFilm(selectedLayer.id, { ccdSharpness: v }),
             },
             {
               id: 'film:ccdBloom',
-              code: 'FLSH',
-              label: 'Bloom Flash CCD',
-              kind: 'slider',
-              value: film.ccdBloom,
-              displayValue: formatParamValue(film.ccdBloom, 0.02),
-              min: 0,
-              max: 1,
-              step: 0.02,
-              defaultValue: stockDef.defaultCcdBloom ?? 0.35,
-              onStartDrag: commitSnapshot,
-              onChange: (v) => updateLayerFilm(selectedLayer.id, { ccdBloom: Number(v) }),
+              code: 'FLASH',
+              label: 'Bloom CCD',
+              chipVal: formatParamValue(f.ccdBloom, 0.02),
+              type: 'slider',
+              value: f.ccdBloom,
+              ...FILM_BOUNDS.ccdBloom,
+              defaultValue: defs.ccdBloom,
+              onNumber: (v) => updateLayerFilm(selectedLayer.id, { ccdBloom: v }),
             }
           );
         }
+
+        if (f.stock === 'split-tone') {
+          items.push(
+            {
+              id: 'film:shHue',
+              code: 'MAT.S',
+              label: 'Matiz Sombras',
+              chipVal: `${Math.round(f.shadowHue)}°`,
+              type: 'slider',
+              value: f.shadowHue,
+              ...FILM_BOUNDS.shadowHue,
+              unit: '°',
+              defaultValue: defs.shadowHue,
+              onNumber: (v) => updateLayerFilm(selectedLayer.id, { shadowHue: v }),
+            },
+            {
+              id: 'film:shStr',
+              code: 'FOR.S',
+              label: 'Força Sombras',
+              chipVal: formatParamValue(f.shadowStrength, 0.02),
+              type: 'slider',
+              value: f.shadowStrength,
+              ...FILM_BOUNDS.shadowStrength,
+              defaultValue: defs.shadowStrength,
+              onNumber: (v) => updateLayerFilm(selectedLayer.id, { shadowStrength: v }),
+            },
+            {
+              id: 'film:hiHue',
+              code: 'MAT.L',
+              label: 'Matiz Altas Luzes',
+              chipVal: `${Math.round(f.highlightHue)}°`,
+              type: 'slider',
+              value: f.highlightHue,
+              ...FILM_BOUNDS.highlightHue,
+              unit: '°',
+              defaultValue: defs.highlightHue,
+              onNumber: (v) => updateLayerFilm(selectedLayer.id, { highlightHue: v }),
+            },
+            {
+              id: 'film:hiStr',
+              code: 'FOR.L',
+              label: 'Força Altas Luzes',
+              chipVal: formatParamValue(f.highlightStrength, 0.02),
+              type: 'slider',
+              value: f.highlightStrength,
+              ...FILM_BOUNDS.highlightStrength,
+              defaultValue: defs.highlightStrength,
+              onNumber: (v) => updateLayerFilm(selectedLayer.id, { highlightStrength: v }),
+            }
+          );
+        }
+      } else if (selectedLayer.kind === 'effect' && activeEffectDef) {
+        const params = selectedLayer.effectParams ?? {};
+        for (const p of activeEffectDef.params) {
+          if (p.visibleWhen && !p.visibleWhen(params)) continue;
+          const rawVal = params[p.key] ?? p.defaultValue;
+          const code = getParamShortLabel(p.key, p.shortLabel, p.label);
+
+          if (p.type === 'slider') {
+            const step = p.step ?? 0.01;
+            const numVal = typeof rawVal === 'number' ? rawVal : Number(p.defaultValue);
+            items.push({
+              id: `fx:${p.key}`,
+              code,
+              label: p.label,
+              chipVal: formatParamValue(numVal, step, p.unit ?? ''),
+              type: 'slider',
+              value: numVal,
+              min: p.min ?? 0,
+              max: p.max ?? 1,
+              step,
+              unit: p.unit ?? '',
+              defaultValue: Number(p.defaultValue),
+              onNumber: (v) => updateLayerParam(selectedLayer.id, p.key, v),
+            });
+          } else if (p.type === 'toggle') {
+            const bVal = Boolean(rawVal);
+            items.push({
+              id: `fx:${p.key}`,
+              code,
+              label: p.label,
+              chipVal: bVal ? 'ON' : 'OFF',
+              type: 'toggle',
+              checked: bVal,
+              onToggle: (v) => {
+                commitSnapshot();
+                updateLayerParam(selectedLayer.id, p.key, v);
+              },
+            });
+          } else if (p.type === 'select' && p.options) {
+            const curOpt = p.options.find((o) => String(o.value) === String(rawVal));
+            items.push({
+              id: `fx:${p.key}`,
+              code,
+              label: p.label,
+              chipVal: (curOpt?.label ?? String(rawVal)).slice(0, 6),
+              type: 'select',
+              selectValue: rawVal as string | number,
+              options: p.options,
+              onSelect: (v) => {
+                commitSnapshot();
+                const isNum = typeof p.defaultValue === 'number';
+                updateLayerParam(selectedLayer.id, p.key, isNum ? Number(v) : v);
+              },
+            });
+          } else if (p.type === 'color') {
+            const hex = String(rawVal);
+            items.push({
+              id: `fx:${p.key}`,
+              code,
+              label: p.label,
+              chipVal: hex.slice(0, 7),
+              type: 'color',
+              colorValue: hex,
+              onColor: (c) => updateLayerParam(selectedLayer.id, p.key, c),
+            });
+          }
+        }
       }
-      return list;
+      return items;
     }
 
     if (dialDomain === 'color') {
       const pre = recipe.pre;
-      return [
-        {
-          id: 'pre:exp',
-          code: 'EXP',
-          label: 'Exposição',
-          kind: 'slider',
-          value: pre.exposure,
-          displayValue: formatParamValue(pre.exposure, 0.05, ' EV'),
-          min: -2,
-          max: 2,
-          step: 0.05,
-          unit: ' EV',
-          defaultValue: DEFAULT_PRE.exposure,
-          onStartDrag: commitSnapshot,
-          onChange: (v) => updatePre({ exposure: Number(v) }),
+      const items: DialControlItem[] = PRE_SLIDER_SPECS.map((spec) => ({
+        id: `pre:${spec.key}`,
+        code: spec.shortLabel,
+        label: spec.label,
+        chipVal: formatParamValue(pre[spec.key], spec.step, spec.unit ?? '', Boolean(spec.bipolar)),
+        type: 'slider',
+        value: pre[spec.key],
+        min: spec.min,
+        max: spec.max,
+        step: spec.step,
+        unit: spec.unit ?? '',
+        defaultValue: DEFAULT_PRE[spec.key],
+        onNumber: (v) => updatePre({ [spec.key]: v }),
+      }));
+      items.push({
+        id: 'pre:invert',
+        code: 'NEG.',
+        label: 'Inverter Negativo',
+        chipVal: pre.invert ? 'ON' : 'OFF',
+        type: 'toggle',
+        checked: pre.invert,
+        onToggle: (v) => {
+          commitSnapshot();
+          updatePre({ invert: v });
         },
-        {
-          id: 'pre:con',
-          code: 'CNTR',
-          label: 'Contraste',
-          kind: 'slider',
-          value: pre.contrast,
-          displayValue: String(Math.round(pre.contrast)),
-          min: -80,
-          max: 100,
-          step: 1,
-          defaultValue: DEFAULT_PRE.contrast,
-          onStartDrag: commitSnapshot,
-          onChange: (v) => updatePre({ contrast: Number(v) }),
-        },
-        {
-          id: 'pre:hi',
-          code: 'HIGH',
-          label: 'Altas Luzes',
-          kind: 'slider',
-          value: pre.highlights,
-          displayValue: String(Math.round(pre.highlights)),
-          min: -100,
-          max: 100,
-          step: 1,
-          defaultValue: DEFAULT_PRE.highlights,
-          onStartDrag: commitSnapshot,
-          onChange: (v) => updatePre({ highlights: Number(v) }),
-        },
-        {
-          id: 'pre:sh',
-          code: 'SHDW',
-          label: 'Sombras',
-          kind: 'slider',
-          value: pre.shadows,
-          displayValue: String(Math.round(pre.shadows)),
-          min: -100,
-          max: 100,
-          step: 1,
-          defaultValue: DEFAULT_PRE.shadows,
-          onStartDrag: commitSnapshot,
-          onChange: (v) => updatePre({ shadows: Number(v) }),
-        },
-        {
-          id: 'pre:gamma',
-          code: 'GAMA',
-          label: 'Gama',
-          kind: 'slider',
-          value: pre.gamma,
-          displayValue: formatParamValue(pre.gamma, 0.02),
-          min: 0.36,
-          max: 2.4,
-          step: 0.02,
-          defaultValue: DEFAULT_PRE.gamma,
-          onStartDrag: commitSnapshot,
-          onChange: (v) => updatePre({ gamma: Number(v) }),
-        },
-        {
-          id: 'pre:vib',
-          code: 'VIBR',
-          label: 'Vibrance',
-          kind: 'slider',
-          value: pre.vibrance,
-          displayValue: String(Math.round(pre.vibrance)),
-          min: -100,
-          max: 100,
-          step: 1,
-          defaultValue: DEFAULT_PRE.vibrance,
-          onStartDrag: commitSnapshot,
-          onChange: (v) => updatePre({ vibrance: Number(v) }),
-        },
-        {
-          id: 'pre:sat',
-          code: 'SAT',
-          label: 'Saturação',
-          kind: 'slider',
-          value: pre.saturation,
-          displayValue: String(Math.round(pre.saturation)),
-          min: -100,
-          max: 100,
-          step: 1,
-          defaultValue: DEFAULT_PRE.saturation,
-          onStartDrag: commitSnapshot,
-          onChange: (v) => updatePre({ saturation: Number(v) }),
-        },
-        {
-          id: 'pre:temp',
-          code: 'TEMP',
-          label: 'Temperatura',
-          kind: 'slider',
-          value: pre.temperature,
-          displayValue: String(Math.round(pre.temperature)),
-          min: -100,
-          max: 100,
-          step: 1,
-          defaultValue: DEFAULT_PRE.temperature,
-          onStartDrag: commitSnapshot,
-          onChange: (v) => updatePre({ temperature: Number(v) }),
-        },
-        {
-          id: 'pre:tint',
-          code: 'TINT',
-          label: 'Tint (V ↔ M)',
-          kind: 'slider',
-          value: pre.tint,
-          displayValue: String(Math.round(pre.tint)),
-          min: -100,
-          max: 100,
-          step: 1,
-          defaultValue: DEFAULT_PRE.tint,
-          onStartDrag: commitSnapshot,
-          onChange: (v) => updatePre({ tint: Number(v) }),
-        },
-        {
-          id: 'pre:hue',
-          code: 'HUE',
-          label: 'Matiz',
-          kind: 'slider',
-          value: pre.hue,
-          displayValue: `${Math.round(pre.hue)}°`,
-          min: -180,
-          max: 180,
-          step: 1,
-          unit: '°',
-          defaultValue: DEFAULT_PRE.hue,
-          onStartDrag: commitSnapshot,
-          onChange: (v) => updatePre({ hue: Number(v) }),
-        },
-        {
-          id: 'pre:sharp',
-          code: 'SHRP',
-          label: 'Nitidez',
-          kind: 'slider',
-          value: pre.sharpen,
-          displayValue: String(Math.round(pre.sharpen)),
-          min: 0,
-          max: 100,
-          step: 1,
-          defaultValue: DEFAULT_PRE.sharpen,
-          onStartDrag: commitSnapshot,
-          onChange: (v) => updatePre({ sharpen: Number(v) }),
-        },
-        {
-          id: 'pre:blur',
-          code: 'BLUR',
-          label: 'Desfoque Base',
-          kind: 'slider',
-          value: pre.blur,
-          displayValue: formatParamValue(pre.blur, 0.1),
-          min: 0,
-          max: 8,
-          step: 0.1,
-          defaultValue: DEFAULT_PRE.blur,
-          onStartDrag: commitSnapshot,
-          onChange: (v) => updatePre({ blur: Number(v) }),
-        },
-        {
-          id: 'pre:inv',
-          code: 'NEG',
-          label: 'Inverter Negativo',
-          kind: 'toggle',
-          value: pre.invert,
-          displayValue: pre.invert ? 'ON' : 'OFF',
-          onChange: (v) => {
-            commitSnapshot();
-            updatePre({ invert: Boolean(v) });
-          },
-        },
-      ];
+      });
+      return items;
     }
 
     if (dialDomain === 'post') {
       const post = recipe.post;
-      if (activePostGroup === 'halation') {
+      if (postGroup === 'grain') {
         return [
           {
-            id: 'post:hal:on',
+            id: 'post:grainOn',
             code: 'ON',
-            label: 'Halation 35mm',
-            kind: 'toggle',
-            value: post.halationEnabled,
-            displayValue: post.halationEnabled ? 'ON' : 'OFF',
-            onChange: (v) => {
+            label: 'Ativar Grão 35mm',
+            chipVal: post.grainEnabled ? 'ON' : 'OFF',
+            type: 'toggle',
+            checked: post.grainEnabled,
+            onToggle: (v) => {
               commitSnapshot();
-              updatePost({ halationEnabled: Boolean(v) });
+              updatePost({ grainEnabled: v });
             },
           },
           {
-            id: 'post:hal:int',
-            code: 'INT',
-            label: 'Intensidade Halation',
-            kind: 'slider',
-            value: post.halationIntensity,
-            displayValue: formatParamValue(post.halationIntensity, 0.02),
-            min: 0,
-            max: 1.4,
-            step: 0.02,
-            defaultValue: DEFAULT_POST.halationIntensity,
-            onStartDrag: commitSnapshot,
-            onChange: (v) => updatePost({ halationEnabled: true, halationIntensity: Number(v) }),
-          },
-          {
-            id: 'post:hal:thr',
-            code: 'LIM',
-            label: 'Limiar de Luz',
-            kind: 'slider',
-            value: post.halationThreshold,
-            displayValue: formatParamValue(post.halationThreshold, 0.02),
-            min: 0.35,
-            max: 0.95,
-            step: 0.02,
-            defaultValue: DEFAULT_POST.halationThreshold,
-            onStartDrag: commitSnapshot,
-            onChange: (v) => updatePost({ halationEnabled: true, halationThreshold: Number(v) }),
-          },
-          {
-            id: 'post:hal:rad',
-            code: 'RAIO',
-            label: 'Raio Halation',
-            kind: 'slider',
-            value: post.halationRadius,
-            displayValue: String(Math.round(post.halationRadius)),
-            min: 2,
-            max: 24,
-            step: 1,
-            defaultValue: DEFAULT_POST.halationRadius,
-            onStartDrag: commitSnapshot,
-            onChange: (v) => updatePost({ halationEnabled: true, halationRadius: Number(v) }),
-          },
-        ];
-      }
-      if (activePostGroup === 'bloom') {
-        return [
-          {
-            id: 'post:blm:on',
-            code: 'ON',
-            label: 'Bloom / Glow',
-            kind: 'toggle',
-            value: post.bloomEnabled,
-            displayValue: post.bloomEnabled ? 'ON' : 'OFF',
-            onChange: (v) => {
-              commitSnapshot();
-              updatePost({ bloomEnabled: Boolean(v) });
-            },
-          },
-          {
-            id: 'post:blm:int',
-            code: 'INT',
-            label: 'Intensidade Bloom',
-            kind: 'slider',
-            value: post.bloomIntensity,
-            displayValue: formatParamValue(post.bloomIntensity, 0.02),
-            min: 0,
-            max: 1.8,
-            step: 0.02,
-            defaultValue: DEFAULT_POST.bloomIntensity,
-            onStartDrag: commitSnapshot,
-            onChange: (v) => updatePost({ bloomEnabled: true, bloomIntensity: Number(v) }),
-          },
-          {
-            id: 'post:blm:thr',
-            code: 'LIM',
-            label: 'Limiar Bloom',
-            kind: 'slider',
-            value: post.bloomThreshold,
-            displayValue: formatParamValue(post.bloomThreshold, 0.02),
-            min: 0.1,
-            max: 0.92,
-            step: 0.02,
-            defaultValue: DEFAULT_POST.bloomThreshold,
-            onStartDrag: commitSnapshot,
-            onChange: (v) => updatePost({ bloomEnabled: true, bloomThreshold: Number(v) }),
-          },
-          {
-            id: 'post:blm:rad',
-            code: 'RAIO',
-            label: 'Raio Bloom',
-            kind: 'slider',
-            value: post.bloomRadius,
-            displayValue: String(Math.round(post.bloomRadius)),
-            min: 2,
-            max: 24,
-            step: 1,
-            defaultValue: DEFAULT_POST.bloomRadius,
-            onStartDrag: commitSnapshot,
-            onChange: (v) => updatePost({ bloomEnabled: true, bloomRadius: Number(v) }),
-          },
-        ];
-      }
-      if (activePostGroup === 'grain') {
-        return [
-          {
-            id: 'post:grn:on',
-            code: 'ON',
-            label: 'Grão de Filme',
-            kind: 'toggle',
-            value: post.grainEnabled,
-            displayValue: post.grainEnabled ? 'ON' : 'OFF',
-            onChange: (v) => {
-              commitSnapshot();
-              updatePost({ grainEnabled: Boolean(v) });
-            },
-          },
-          {
-            id: 'post:grn:int',
-            code: 'INT',
-            label: 'Intensidade Grão',
-            kind: 'slider',
+            id: 'post:grainInt',
+            code: 'FORÇA',
+            label: 'Intensidade do Grão',
+            chipVal: formatParamValue(post.grainIntensity, 0.01),
+            type: 'slider',
             value: post.grainIntensity,
-            displayValue: formatParamValue(post.grainIntensity, 0.01),
-            min: 0.02,
-            max: 0.85,
-            step: 0.01,
+            ...POST_BOUNDS.grainIntensity,
             defaultValue: DEFAULT_POST.grainIntensity,
-            onStartDrag: commitSnapshot,
-            onChange: (v) => updatePost({ grainEnabled: true, grainIntensity: Number(v) }),
+            onNumber: (v) => updatePost({ grainEnabled: true, grainIntensity: v }),
           },
           {
-            id: 'post:grn:sz',
-            code: 'TAM',
-            label: 'Tamanho Grão',
-            kind: 'slider',
+            id: 'post:grainSize',
+            code: 'TAM.',
+            label: 'Tamanho do Grão',
+            chipVal: formatParamValue(post.grainSize, 0.05),
+            type: 'slider',
             value: post.grainSize,
-            displayValue: formatParamValue(post.grainSize, 0.05),
-            min: 0.6,
-            max: 3.5,
-            step: 0.05,
+            ...POST_BOUNDS.grainSize,
             defaultValue: DEFAULT_POST.grainSize,
-            onStartDrag: commitSnapshot,
-            onChange: (v) => updatePost({ grainEnabled: true, grainSize: Number(v) }),
+            onNumber: (v) => updatePost({ grainEnabled: true, grainSize: v }),
           },
           {
-            id: 'post:grn:seed',
-            code: 'SEED',
-            label: 'Seed Grão',
-            kind: 'slider',
-            value: post.grainSeed,
-            displayValue: String(Math.round(post.grainSeed)),
-            min: 1,
-            max: 50,
-            step: 1,
-            defaultValue: DEFAULT_POST.grainSeed,
-            onStartDrag: commitSnapshot,
-            onChange: (v) => updatePost({ grainEnabled: true, grainSeed: Number(v) }),
-          },
-          {
-            id: 'post:grn:col',
-            code: 'COR',
+            id: 'post:grainCol',
+            code: 'CROM.',
             label: 'Grão Cromático',
-            kind: 'toggle',
-            value: post.grainColor,
-            displayValue: post.grainColor ? 'ON' : 'OFF',
-            onChange: (v) => {
+            chipVal: post.grainColor ? 'COR' : 'MONO',
+            type: 'toggle',
+            checked: post.grainColor,
+            onToggle: (v) => {
               commitSnapshot();
-              updatePost({ grainEnabled: true, grainColor: Boolean(v) });
+              updatePost({ grainEnabled: true, grainColor: v });
             },
           },
         ];
       }
-      if (activePostGroup === 'chromatic') {
+      if (postGroup === 'halation') {
         return [
           {
-            id: 'post:chr:on',
+            id: 'post:halOn',
             code: 'ON',
-            label: 'Aberração Cromática',
-            kind: 'toggle',
-            value: post.chromaticEnabled,
-            displayValue: post.chromaticEnabled ? 'ON' : 'OFF',
-            onChange: (v) => {
+            label: 'Ativar Halation Global',
+            chipVal: post.halationEnabled ? 'ON' : 'OFF',
+            type: 'toggle',
+            checked: post.halationEnabled,
+            onToggle: (v) => {
               commitSnapshot();
-              updatePost({ chromaticEnabled: Boolean(v) });
+              updatePost({ halationEnabled: v });
             },
           },
           {
-            id: 'post:chr:off',
-            code: 'DESL',
-            label: 'Deslocamento R/G/B',
-            kind: 'slider',
+            id: 'post:halInt',
+            code: 'FORÇA',
+            label: 'Intensidade Halation',
+            chipVal: formatParamValue(post.halationIntensity, 0.02),
+            type: 'slider',
+            value: post.halationIntensity,
+            ...POST_BOUNDS.halationIntensity,
+            defaultValue: DEFAULT_POST.halationIntensity,
+            onNumber: (v) => updatePost({ halationEnabled: true, halationIntensity: v }),
+          },
+          {
+            id: 'post:halThr',
+            code: 'LIM.',
+            label: 'Limiar de Luz',
+            chipVal: formatParamValue(post.halationThreshold, 0.01),
+            type: 'slider',
+            value: post.halationThreshold,
+            ...POST_BOUNDS.halationThreshold,
+            defaultValue: DEFAULT_POST.halationThreshold,
+            onNumber: (v) => updatePost({ halationEnabled: true, halationThreshold: v }),
+          },
+          {
+            id: 'post:halRad',
+            code: 'RAIO',
+            label: 'Raio do Halo',
+            chipVal: formatParamValue(post.halationRadius, 0.5, 'px'),
+            type: 'slider',
+            value: post.halationRadius,
+            ...POST_BOUNDS.halationRadius,
+            unit: 'px',
+            defaultValue: DEFAULT_POST.halationRadius,
+            onNumber: (v) => updatePost({ halationEnabled: true, halationRadius: v }),
+          },
+        ];
+      }
+      if (postGroup === 'bloom') {
+        return [
+          {
+            id: 'post:blmOn',
+            code: 'ON',
+            label: 'Ativar Pro-Mist / Bloom',
+            chipVal: post.bloomEnabled ? 'ON' : 'OFF',
+            type: 'toggle',
+            checked: post.bloomEnabled,
+            onToggle: (v) => {
+              commitSnapshot();
+              updatePost({ bloomEnabled: v });
+            },
+          },
+          {
+            id: 'post:blmInt',
+            code: 'FORÇA',
+            label: 'Intensidade Bloom',
+            chipVal: formatParamValue(post.bloomIntensity, 0.02),
+            type: 'slider',
+            value: post.bloomIntensity,
+            ...POST_BOUNDS.bloomIntensity,
+            defaultValue: DEFAULT_POST.bloomIntensity,
+            onNumber: (v) => updatePost({ bloomEnabled: true, bloomIntensity: v }),
+          },
+          {
+            id: 'post:blmThr',
+            code: 'LIM.',
+            label: 'Limiar Bloom',
+            chipVal: formatParamValue(post.bloomThreshold, 0.01),
+            type: 'slider',
+            value: post.bloomThreshold,
+            ...POST_BOUNDS.bloomThreshold,
+            defaultValue: DEFAULT_POST.bloomThreshold,
+            onNumber: (v) => updatePost({ bloomEnabled: true, bloomThreshold: v }),
+          },
+          {
+            id: 'post:blmRad',
+            code: 'RAIO',
+            label: 'Raio Difusão',
+            chipVal: formatParamValue(post.bloomRadius, 0.5, 'px'),
+            type: 'slider',
+            value: post.bloomRadius,
+            ...POST_BOUNDS.bloomRadius,
+            unit: 'px',
+            defaultValue: DEFAULT_POST.bloomRadius,
+            onNumber: (v) => updatePost({ bloomEnabled: true, bloomRadius: v }),
+          },
+        ];
+      }
+      if (postGroup === 'chromatic') {
+        return [
+          {
+            id: 'post:chrOn',
+            code: 'ON',
+            label: 'Ativar Aberração Cromática',
+            chipVal: post.chromaticEnabled ? 'ON' : 'OFF',
+            type: 'toggle',
+            checked: post.chromaticEnabled,
+            onToggle: (v) => {
+              commitSnapshot();
+              updatePost({ chromaticEnabled: v });
+            },
+          },
+          {
+            id: 'post:chrOff',
+            code: 'DESL.',
+            label: 'Deslocamento RGB',
+            chipVal: formatParamValue(post.chromaticOffset, 0.5, 'px'),
+            type: 'slider',
             value: post.chromaticOffset,
-            displayValue: formatParamValue(post.chromaticOffset, 0.5),
-            min: 0.5,
-            max: 30,
-            step: 0.5,
+            ...POST_BOUNDS.chromaticOffset,
+            unit: 'px',
             defaultValue: DEFAULT_POST.chromaticOffset,
-            onStartDrag: commitSnapshot,
-            onChange: (v) => updatePost({ chromaticEnabled: true, chromaticOffset: Number(v) }),
+            onNumber: (v) => updatePost({ chromaticEnabled: true, chromaticOffset: v }),
           },
           {
-            id: 'post:chr:rad',
-            code: 'RAD',
-            label: 'Modo Radial',
-            kind: 'toggle',
-            value: post.chromaticRadial,
-            displayValue: post.chromaticRadial ? 'ON' : 'OFF',
-            onChange: (v) => {
+            id: 'post:chrRad',
+            code: 'MODO',
+            label: 'Lente Radial',
+            chipVal: post.chromaticRadial ? 'RAD.' : 'LIN.',
+            type: 'toggle',
+            checked: post.chromaticRadial,
+            onToggle: (v) => {
               commitSnapshot();
-              updatePost({ chromaticEnabled: true, chromaticRadial: Boolean(v) });
+              updatePost({ chromaticEnabled: true, chromaticRadial: v });
             },
           },
         ];
       }
-      if (activePostGroup === 'scanlines') {
+      if (postGroup === 'vignette') {
         return [
           {
-            id: 'post:crt:on',
+            id: 'post:vigOn',
             code: 'ON',
-            label: 'Scanlines & CRT',
-            kind: 'toggle',
-            value: post.scanlinesEnabled,
-            displayValue: post.scanlinesEnabled ? 'ON' : 'OFF',
-            onChange: (v) => {
+            label: 'Ativar Vinheta Óptica',
+            chipVal: post.vignetteEnabled ? 'ON' : 'OFF',
+            type: 'toggle',
+            checked: post.vignetteEnabled,
+            onToggle: (v) => {
               commitSnapshot();
-              updatePost({ scanlinesEnabled: Boolean(v) });
+              updatePost({ vignetteEnabled: v });
             },
           },
           {
-            id: 'post:crt:op',
-            code: 'OPAC',
-            label: 'Opacidade CRT',
-            kind: 'slider',
-            value: post.scanlinesOpacity,
-            displayValue: formatParamValue(post.scanlinesOpacity, 0.02),
-            min: 0.02,
-            max: 0.8,
-            step: 0.02,
-            defaultValue: DEFAULT_POST.scanlinesOpacity,
-            onStartDrag: commitSnapshot,
-            onChange: (v) => updatePost({ scanlinesEnabled: true, scanlinesOpacity: Number(v) }),
+            id: 'post:vigInt',
+            code: 'FORÇA',
+            label: 'Intensidade Vinheta',
+            chipVal: formatParamValue(post.vignetteIntensity, 0.02),
+            type: 'slider',
+            value: post.vignetteIntensity,
+            ...POST_BOUNDS.vignetteIntensity,
+            defaultValue: DEFAULT_POST.vignetteIntensity,
+            onNumber: (v) => updatePost({ vignetteEnabled: true, vignetteIntensity: v }),
           },
           {
-            id: 'post:crt:sp',
-            code: 'ESP',
-            label: 'Espaçamento Linhas',
-            kind: 'slider',
-            value: post.scanlinesSpacing,
-            displayValue: String(Math.round(post.scanlinesSpacing)),
-            min: 2,
-            max: 14,
-            step: 1,
-            defaultValue: DEFAULT_POST.scanlinesSpacing,
-            onStartDrag: commitSnapshot,
-            onChange: (v) => updatePost({ scanlinesEnabled: true, scanlinesSpacing: Number(v) }),
-          },
-          {
-            id: 'post:crt:crv',
-            code: 'CURV',
-            label: 'Curvatura CRT',
-            kind: 'slider',
-            value: post.crtCurve,
-            displayValue: formatParamValue(post.crtCurve, 0.01),
-            min: 0,
-            max: 0.32,
-            step: 0.01,
-            defaultValue: DEFAULT_POST.crtCurve,
-            onStartDrag: commitSnapshot,
-            onChange: (v) => updatePost({ scanlinesEnabled: true, crtCurve: Number(v) }),
+            id: 'post:vigRad',
+            code: 'RAIO',
+            label: 'Abertura Vinheta',
+            chipVal: formatParamValue(post.vignetteRadius, 0.02),
+            type: 'slider',
+            value: post.vignetteRadius,
+            ...POST_BOUNDS.vignetteRadius,
+            defaultValue: DEFAULT_POST.vignetteRadius,
+            onNumber: (v) => updatePost({ vignetteEnabled: true, vignetteRadius: v }),
           },
         ];
       }
-      // vignette
       return [
         {
-          id: 'post:vig:on',
+          id: 'post:crtOn',
           code: 'ON',
-          label: 'Vinheta Óptica',
-          kind: 'toggle',
-          value: post.vignetteEnabled,
-          displayValue: post.vignetteEnabled ? 'ON' : 'OFF',
-          onChange: (v) => {
+          label: 'Ativar Scanlines & CRT',
+          chipVal: post.scanlinesEnabled ? 'ON' : 'OFF',
+          type: 'toggle',
+          checked: post.scanlinesEnabled,
+          onToggle: (v) => {
             commitSnapshot();
-            updatePost({ vignetteEnabled: Boolean(v) });
+            updatePost({ scanlinesEnabled: v });
           },
         },
         {
-          id: 'post:vig:int',
-          code: 'INT',
-          label: 'Intensidade Vinheta',
-          kind: 'slider',
-          value: post.vignetteIntensity,
-          displayValue: formatParamValue(post.vignetteIntensity, 0.02),
-          min: 0.05,
-          max: 0.95,
-          step: 0.02,
-          defaultValue: DEFAULT_POST.vignetteIntensity,
-          onStartDrag: commitSnapshot,
-          onChange: (v) => updatePost({ vignetteEnabled: true, vignetteIntensity: Number(v) }),
+          id: 'post:crtOp',
+          code: 'LINHA',
+          label: 'Opacidade Scanlines',
+          chipVal: formatParamValue(post.scanlinesOpacity, 0.01),
+          type: 'slider',
+          value: post.scanlinesOpacity,
+          ...POST_BOUNDS.scanlinesOpacity,
+          defaultValue: DEFAULT_POST.scanlinesOpacity,
+          onNumber: (v) => updatePost({ scanlinesEnabled: true, scanlinesOpacity: v }),
         },
         {
-          id: 'post:vig:rad',
-          code: 'ABER',
-          label: 'Abertura Vinheta',
-          kind: 'slider',
-          value: post.vignetteRadius,
-          displayValue: formatParamValue(post.vignetteRadius, 0.02),
-          min: 0.15,
-          max: 0.9,
-          step: 0.02,
-          defaultValue: DEFAULT_POST.vignetteRadius,
-          onStartDrag: commitSnapshot,
-          onChange: (v) => updatePost({ vignetteEnabled: true, vignetteRadius: Number(v) }),
+          id: 'post:crtSp',
+          code: 'ESPAÇ',
+          label: 'Espaçamento Linhas',
+          chipVal: `${post.scanlinesSpacing}px`,
+          type: 'slider',
+          value: post.scanlinesSpacing,
+          ...POST_BOUNDS.scanlinesSpacing,
+          unit: 'px',
+          defaultValue: DEFAULT_POST.scanlinesSpacing,
+          onNumber: (v) => updatePost({ scanlinesEnabled: true, scanlinesSpacing: v }),
+        },
+        {
+          id: 'post:crtCrv',
+          code: 'CURV.',
+          label: 'Curvatura de Tubo',
+          chipVal: formatParamValue(post.crtCurve, 0.01),
+          type: 'slider',
+          value: post.crtCurve,
+          ...POST_BOUNDS.crtCurve,
+          defaultValue: DEFAULT_POST.crtCurve,
+          onNumber: (v) => updatePost({ scanlinesEnabled: true, crtCurve: v }),
         },
       ];
     }
 
     // Mask domain
     if (!selectedLayer || selectedLayer.mask.mode === 'none') return [];
-    const mask = selectedLayer.mask;
-    const list: DialControlItem[] = [
-      {
-        id: 'mask:inv',
-        code: 'INV',
-        label: 'Inverter Máscara',
-        kind: 'toggle',
-        value: mask.invert,
-        displayValue: mask.invert ? 'ON' : 'OFF',
-        onChange: (v) => {
-          commitSnapshot();
-          updateLayerMask(selectedLayer.id, { invert: Boolean(v) });
+    const m = selectedLayer.mask;
+    const maskItems: DialControlItem[] = [];
+    if (m.mode === 'radial') {
+      maskItems.push({
+        id: 'mask:radius',
+        code: 'RAIO',
+        label: 'Raio da Máscara',
+        chipVal: formatParamValue(m.radius, 0.01),
+        type: 'slider',
+        value: m.radius,
+        ...MASK_BOUNDS.radius,
+        defaultValue: DEFAULT_MASK.radius,
+        onNumber: (v) => updateLayerMask(selectedLayer.id, { radius: v }),
+      });
+    }
+    if (m.mode === 'linear') {
+      maskItems.push({
+        id: 'mask:angle',
+        code: 'ÂNG.',
+        label: 'Ângulo do Corte',
+        chipVal: `${Math.round(m.angle)}°`,
+        type: 'slider',
+        value: m.angle,
+        ...MASK_BOUNDS.angle,
+        unit: '°',
+        defaultValue: DEFAULT_MASK.angle,
+        onNumber: (v) => updateLayerMask(selectedLayer.id, { angle: v }),
+      });
+    }
+    if (m.mode === 'luma') {
+      maskItems.push(
+        {
+          id: 'mask:lumaMin',
+          code: 'MÍN.',
+          label: 'Luminância Mínima',
+          chipVal: formatParamValue(m.lumaMin, 0.01),
+          type: 'slider',
+          value: m.lumaMin,
+          ...MASK_BOUNDS.lumaMin,
+          defaultValue: DEFAULT_MASK.lumaMin,
+          onNumber: (v) => updateLayerMask(selectedLayer.id, { lumaMin: v }),
         },
-      },
+        {
+          id: 'mask:lumaMax',
+          code: 'MÁX.',
+          label: 'Luminância Máxima',
+          chipVal: formatParamValue(m.lumaMax, 0.01),
+          type: 'slider',
+          value: m.lumaMax,
+          ...MASK_BOUNDS.lumaMax,
+          defaultValue: DEFAULT_MASK.lumaMax,
+          onNumber: (v) => updateLayerMask(selectedLayer.id, { lumaMax: v }),
+        }
+      );
+    }
+    maskItems.push(
       {
         id: 'mask:feather',
-        code: 'SUAV',
-        label: 'Suavidade (Feather)',
-        kind: 'slider',
-        value: mask.feather,
-        displayValue: formatParamValue(mask.feather, 0.01),
-        min: 0.01,
-        max: 0.8,
-        step: 0.01,
+        code: 'SUAV.',
+        label: 'Suavização (Feather)',
+        chipVal: formatParamValue(m.feather, 0.01),
+        type: 'slider',
+        value: m.feather,
+        ...MASK_BOUNDS.feather,
         defaultValue: DEFAULT_MASK.feather,
-        onStartDrag: commitSnapshot,
-        onChange: (v) => updateLayerMask(selectedLayer.id, { feather: Number(v) }),
+        onNumber: (v) => updateLayerMask(selectedLayer.id, { feather: v }),
       },
-    ];
-
-    if (mask.mode === 'radial') {
-      list.splice(
-        1,
-        0,
-        {
-          id: 'mask:rad',
-          code: 'RAIO',
-          label: 'Raio Limpo',
-          kind: 'slider',
-          value: mask.radius,
-          displayValue: formatParamValue(mask.radius, 0.01),
-          min: 0.05,
-          max: 0.95,
-          step: 0.01,
-          defaultValue: DEFAULT_MASK.radius,
-          onStartDrag: commitSnapshot,
-          onChange: (v) => updateLayerMask(selectedLayer.id, { radius: Number(v) }),
+      {
+        id: 'mask:invert',
+        code: 'INV.',
+        label: 'Inverter Máscara',
+        chipVal: m.invert ? 'SIM' : 'NÃO',
+        type: 'toggle',
+        checked: m.invert,
+        onToggle: (v) => {
+          commitSnapshot();
+          updateLayerMask(selectedLayer.id, { invert: v });
         },
-        {
-          id: 'mask:cx',
-          code: 'POS X',
-          label: 'Centro X',
-          kind: 'slider',
-          value: mask.centerX,
-          displayValue: `${Math.round(mask.centerX * 100)}%`,
-          min: 0,
-          max: 1,
-          step: 0.01,
-          defaultValue: DEFAULT_MASK.centerX,
-          onStartDrag: commitSnapshot,
-          onChange: (v) => updateLayerMask(selectedLayer.id, { centerX: Number(v) }),
-        },
-        {
-          id: 'mask:cy',
-          code: 'POS Y',
-          label: 'Centro Y',
-          kind: 'slider',
-          value: mask.centerY,
-          displayValue: `${Math.round(mask.centerY * 100)}%`,
-          min: 0,
-          max: 1,
-          step: 0.01,
-          defaultValue: DEFAULT_MASK.centerY,
-          onStartDrag: commitSnapshot,
-          onChange: (v) => updateLayerMask(selectedLayer.id, { centerY: Number(v) }),
-        }
-      );
-    } else if (mask.mode === 'linear') {
-      list.splice(
-        1,
-        0,
-        {
-          id: 'mask:ang',
-          code: 'ANG',
-          label: 'Ângulo do Corte',
-          kind: 'slider',
-          value: mask.angle,
-          displayValue: `${Math.round(mask.angle)}°`,
-          min: 0,
-          max: 360,
-          step: 1,
-          unit: '°',
-          defaultValue: DEFAULT_MASK.angle,
-          onStartDrag: commitSnapshot,
-          onChange: (v) => updateLayerMask(selectedLayer.id, { angle: Number(v) }),
-        },
-        {
-          id: 'mask:cx',
-          code: 'POS X',
-          label: 'Centro X',
-          kind: 'slider',
-          value: mask.centerX,
-          displayValue: `${Math.round(mask.centerX * 100)}%`,
-          min: 0,
-          max: 1,
-          step: 0.01,
-          defaultValue: DEFAULT_MASK.centerX,
-          onStartDrag: commitSnapshot,
-          onChange: (v) => updateLayerMask(selectedLayer.id, { centerX: Number(v) }),
-        },
-        {
-          id: 'mask:cy',
-          code: 'POS Y',
-          label: 'Centro Y',
-          kind: 'slider',
-          value: mask.centerY,
-          displayValue: `${Math.round(mask.centerY * 100)}%`,
-          min: 0,
-          max: 1,
-          step: 0.01,
-          defaultValue: DEFAULT_MASK.centerY,
-          onStartDrag: commitSnapshot,
-          onChange: (v) => updateLayerMask(selectedLayer.id, { centerY: Number(v) }),
-        }
-      );
-    } else if (mask.mode === 'luma') {
-      list.splice(
-        1,
-        0,
-        {
-          id: 'mask:lmin',
-          code: 'L.MIN',
-          label: 'Luminância Mínima',
-          kind: 'slider',
-          value: mask.lumaMin,
-          displayValue: formatParamValue(mask.lumaMin, 0.01),
-          min: 0,
-          max: 1,
-          step: 0.01,
-          defaultValue: DEFAULT_MASK.lumaMin,
-          onStartDrag: commitSnapshot,
-          onChange: (v) => updateLayerMask(selectedLayer.id, { lumaMin: Number(v) }),
-        },
-        {
-          id: 'mask:lmax',
-          code: 'L.MAX',
-          label: 'Luminância Máxima',
-          kind: 'slider',
-          value: mask.lumaMax,
-          displayValue: formatParamValue(mask.lumaMax, 0.01),
-          min: 0,
-          max: 1,
-          step: 0.01,
-          defaultValue: DEFAULT_MASK.lumaMax,
-          onStartDrag: commitSnapshot,
-          onChange: (v) => updateLayerMask(selectedLayer.id, { lumaMax: Number(v) }),
-        }
-      );
-    }
-
-    return list;
+      }
+    );
+    return maskItems;
   }, [
-    dialDomain,
-    selectedLayer,
-    recipe.pre,
-    recipe.post,
-    activePostGroup,
+    activeEffectDef,
+    activeFilmStock,
     commitSnapshot,
+    dialDomain,
+    postGroup,
+    recipe.post,
+    recipe.pre,
+    selectedLayer,
     updateLayer,
-    updateLayerParam,
     updateLayerFilm,
+    updateLayerParam,
     updateLayerMask,
-    updatePre,
     updatePost,
+    updatePre,
   ]);
 
-  const activeControl =
-    dialControls.find((c) => c.id === selectedControlId) ??
-    dialControls.find((c) => c.kind === 'slider') ??
-    dialControls[0] ??
-    null;
+  const activeControl = useMemo(() => {
+    if (dialControls.length === 0) return null;
+    return dialControls.find((c) => c.id === selectedControlId) ?? dialControls[0];
+  }, [dialControls, selectedControlId]);
 
-  const handleModeSwitch = (target: 'single' | 'layers') => {
-    if (target === 'single' && recipe.layers.length > 1) {
-      const kept = selectedLayer ? getLayerDisplayName(selectedLayer) : 'camada ativa';
-      setStudioMode('single');
-      onToast(`Modo Simples: mantida apenas "${kept}" (Desfazer restaura).`);
+  useEffect(() => {
+    if (activeControl && activeControl.id !== selectedControlId) {
+      setSelectedControlId(activeControl.id);
+    }
+  }, [activeControl, selectedControlId]);
+
+  const pendingLayerName = pendingLayer ? getLayerDisplayName(pendingLayer) : null;
+
+  const handleConfirmPending = () => {
+    if (!pendingLayer) {
+      onToast('Toque em um filme ou efeito para testar antes de adicionar à pilha.');
       return;
     }
-    setStudioMode(target);
-  };
-
-  const handleSwitchDialDomain = (next: DialDomain) => {
-    setDialDomain(next);
-    setActiveTab(
-      next === 'layer' ? 'adjust' : next === 'color' ? 'color' : next === 'post' ? 'post' : 'mask'
-    );
-  };
-
-  const handleDeckTab = (tab: MobileDeckTab) => {
-    setMobileDeckTab(tab);
-    if (tab === 'dial') {
-      setActiveTab(
-        dialDomain === 'layer'
-          ? 'adjust'
-          : dialDomain === 'color'
-            ? 'color'
-            : dialDomain === 'post'
-              ? 'post'
-              : 'mask'
-      );
+    const label = getLayerDisplayName(pendingLayer);
+    const res = confirmPendingLayer();
+    if (res === 'limit') {
+      onToast(`Limite de ${MAX_LAYERS} camadas atingido.`);
+    } else if (res === 'added') {
+      try {
+        navigator.vibrate?.(12);
+      } catch {
+        // ignore
+      }
+      onToast(`${label} adicionado à pilha (${recipe.layers.length + 1}/${MAX_LAYERS}).`);
     }
   };
 
-  const activeLookLabel = selectedLayer
-    ? getLayerDisplayName(selectedLayer).slice(0, 9).toUpperCase()
-    : 'RAW';
+  const handlePickFilm = (stockId: FilmStockId) => {
+    const res = selectFilmFromDock(stockId);
+    setDialDomain('layer');
+    setSelectedControlId('');
+    if (res === 'limit') onToast(`Limite de ${MAX_LAYERS} camadas atingido.`);
+    else if (res === 'added') onToast(`Camada ${getFilmStockById(stockId).shortName} empilhada.`);
+    else if (res === 'preview' && mobileDeckTab !== 'looks') handleDeckTab('looks');
+  };
 
-  return (
-    <section
-      aria-label="Console tátil de edição"
-      className="z-20 shrink-0 border-t border-[var(--border-strong)] bg-[var(--surface-0)] lg:hidden"
-    >
-      <input
-        ref={lutInputRef}
-        type="file"
-        accept=".cube,text/plain"
-        className="hidden"
-        onChange={(e) => {
-          const f = e.target.files?.[0];
-          if (f) onImportLutFile(f);
-          e.target.value = '';
-        }}
-      />
+  const handlePickEffect = (id: EffectId) => {
+    const res = selectEffectFromDock(id);
+    setDialDomain('layer');
+    setSelectedControlId('');
+    if (res === 'limit') onToast(`Limite de ${MAX_LAYERS} camadas atingido.`);
+    else if (res === 'added') onToast(`Efeito ${getEffectById(id)?.shortName ?? id} empilhado.`);
+    else if (res === 'preview' && mobileDeckTab !== 'looks') handleDeckTab('looks');
+  };
 
-      {/* ─── CONTEXTUAL WORK TRAY (never overlays or covers the photo!) ─── */}
-      {mobileDeckTab === 'looks' && (
-        <div className="bg-[var(--surface-0)]">
-          {/* Categories + Layer Arming Row */}
-          <div className="dock-scroll flex items-center gap-1 overflow-x-auto border-b border-[var(--border-subtle)] px-2 py-1.5">
+  const activeLookLabel = pendingLayerName
+    ? `Prévia · ${pendingLayerName}`
+    : selectedLayer
+      ? getLayerDisplayName(selectedLayer)
+      : 'Original';
+  const isSelectedFilmFav = activeFilmStock ? favoriteFilmSet.has(activeFilmStock.id) : false;
+  const preDirty = hasNonDefaultPre(recipe.pre);
+  const postDirty = hasActivePost(recipe.post);
+  const cropDirty = hasNonDefaultCrop(recipe.crop);
+  const outDims = imageMeta ? computeCropGeometry(imageMeta.width, imageMeta.height, recipe.crop) : null;
+
+  const navItems: { id: MobileDeckTab; label: string; dirty?: boolean }[] = [
+    { id: 'looks', label: 'Looks', dirty: recipe.layers.some((l) => l.enabled) },
+    { id: 'dial', label: 'Ajuste', dirty: preDirty || postDirty },
+    { id: 'stack', label: 'Pilha', dirty: recipe.layers.length > 1 },
+    { id: 'crop', label: 'Corte', dirty: cropDirty },
+  ];
+
+  const renderPanelContent = () => {
+    if (mobileDeckTab === 'looks') {
+      return (
+        <div className="space-y-2 py-2">
+          {/* Pinned Mode Pill + Scrollable Categories + Prominent Stack Confirm "+" Button */}
+          <div className="flex items-center gap-1.5 px-3">
             <button
               type="button"
-              aria-pressed={studioMode === 'layers'}
-              onClick={() => handleModeSwitch(studioMode === 'layers' ? 'single' : 'layers')}
-              className={`font-mono-num flex h-10 shrink-0 items-center gap-1 rounded-[2px] border px-2.5 text-[10px] font-semibold tracking-wider uppercase transition ${
+              onClick={() => {
+                const next = studioMode === 'layers' ? 'single' : 'layers';
+                setStudioMode(next);
+                onToast(
+                  next === 'layers'
+                    ? 'Modo Pilha: toque nos efeitos para testar e confirme no botão +.'
+                    : 'Modo Simples ativo (1×).'
+                );
+              }}
+              aria-label={studioMode === 'layers' ? 'Desativar modo pilha' : 'Ativar modo pilha'}
+              className={`flex h-11 shrink-0 items-center gap-1 rounded-full border px-3 text-xs font-bold transition active:scale-95 ${
                 studioMode === 'layers'
-                  ? 'border-[var(--film-tone)] bg-[#38bdf8]/15 text-[var(--film-tone)]'
-                  : 'border-[var(--border-strong)] bg-[var(--surface-1)] text-[var(--ink-2)]'
+                  ? 'border-[var(--film-tone)] bg-[var(--film-soft)] text-[var(--film-tone)]'
+                  : 'border-[var(--border-subtle)] bg-[var(--pill-bg)] text-[var(--ink-2)]'
               }`}
             >
-              <Layers className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{studioMode === 'layers' ? `STK ${recipe.layers.length}` : '1×'}</span>
+              <Layers className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+              <span>{studioMode === 'layers' ? `Pilha ${recipe.layers.length}` : '1×'}</span>
             </button>
 
+            <div className="dock-scroll dock-fade-right flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto">
+              {CATEGORIES.map((cat) => {
+                const sel = activeCategory === cat.id;
+                return (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    aria-pressed={sel}
+                    onClick={() => setActiveCategory(cat.id)}
+                    className={`h-11 shrink-0 rounded-full border px-3.5 text-xs font-semibold transition active:scale-95 ${
+                      sel
+                        ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                        : 'border-[var(--border-subtle)] bg-[var(--pill-bg)] text-[var(--ink-2)]'
+                    }`}
+                  >
+                    {cat.label}
+                  </button>
+                );
+              })}
+            </div>
+
             {studioMode === 'layers' && (
+              <div className="flex shrink-0 items-center gap-1">
+                {pendingLayer && (
+                  <button
+                    type="button"
+                    onClick={clearPendingLayer}
+                    aria-label="Descartar prévia"
+                    title="Descartar prévia"
+                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--pill-bg)] text-[var(--ink-2)] transition hover:text-[var(--ink-1)] active:scale-95"
+                  >
+                    <X className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={atMaxLayers}
+                  onClick={handleConfirmPending}
+                  aria-label={
+                    pendingLayerName
+                      ? `Confirmar e adicionar ${pendingLayerName} à pilha`
+                      : 'Adicionar prévia à pilha'
+                  }
+                  title={
+                    pendingLayerName
+                      ? `Adicionar ${pendingLayerName} à pilha`
+                      : 'Toque em um look para testar e depois clique em + para adicionar'
+                  }
+                  className={`flex h-11 shrink-0 items-center justify-center gap-1 rounded-full font-bold transition active:scale-95 disabled:opacity-35 ${
+                    pendingLayer
+                      ? `${isLandscape ? 'w-11' : 'px-3.5'} bg-[var(--accent)] text-[var(--accent-ink)] ring-2 ring-[var(--accent)]/40 shadow-[0_0_18px_var(--accent-soft)]`
+                      : 'w-11 border border-dashed border-[var(--accent-border)] bg-[var(--accent-soft)]/50 text-[var(--accent)]'
+                  }`}
+                >
+                  <Plus className="h-5 w-5" strokeWidth={2.5} aria-hidden="true" />
+                  {pendingLayer && !isLandscape && <span className="text-xs">Pilha</span>}
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* 1 Clean Horizontal Card Strip: [⊞ 68] + Curated Films OR Category Effects */}
+          <div
+            className={
+              isLandscape
+                ? 'grid grid-cols-1 gap-2 px-3'
+                : 'dock-scroll dock-fade-right flex items-stretch gap-2 overflow-x-auto px-3'
+            }
+          >
+            {(activeCategory === 'film' || activeCategory === 'all') && (
               <button
                 type="button"
-                disabled={atMaxLayers && addLayerArmed}
-                aria-pressed={addLayerArmed && !atMaxLayers}
-                onClick={() => setAddLayerArmed(atMaxLayers ? false : !addLayerArmed)}
-                className={`font-mono-num flex h-10 shrink-0 items-center gap-1 rounded-[2px] border px-2.5 text-[10px] font-semibold tracking-wider uppercase transition ${
-                  addLayerArmed && !atMaxLayers
-                    ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-ink)]'
-                    : 'border-[var(--border-strong)] bg-[var(--surface-1)] text-[var(--ink-1)]'
-                }`}
+                onClick={() => setCatalogOpen(true)}
+                aria-label="Abrir catálogo completo com 68 películas 35mm"
+                className="flex h-[54px] shrink-0 items-center gap-2 rounded-2xl border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3.5 text-xs font-bold text-[var(--accent)] transition active:scale-95"
               >
-                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>
-                  {atMaxLayers
-                    ? `MÁX ${MAX_LAYERS}/${MAX_LAYERS}`
-                    : addLayerArmed
-                      ? `EMPILHAR #${recipe.layers.length + 1}`
-                      : selectedLayer
-                        ? `TROCAR #${selectedLayerIndex}`
-                        : 'EMPILHAR #1'}
-                </span>
+                <Grid2x2 className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
+                <span className="font-mono-num">68</span>
               </button>
             )}
 
-            <div className="h-4 w-px shrink-0 bg-[var(--border-strong)]" />
-
-            {CATEGORIES.map((cat) => {
-              const active = activeCategory === cat.id;
-              return (
-                <button
-                  key={cat.id}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => setActiveCategory(cat.id)}
-                  className={`font-mono-num flex h-10 shrink-0 items-center gap-1 rounded-[2px] border px-3 text-[10px] font-semibold tracking-wider uppercase transition ${
-                    active
-                      ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-ink)]'
-                      : 'border-[var(--border-subtle)] bg-[var(--surface-1)] text-[var(--ink-2)]'
-                  }`}
-                >
-                  {cat.id === 'film' && <Film className="h-3.5 w-3.5" aria-hidden="true" />}
-                  <span>{cat.label}</span>
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Film Family Sub-Filter Strip + Quick Search + Favorite Toggle */}
-          {showFilmItems && (
-            <div className="border-b border-[var(--border-subtle)] bg-[var(--surface-0)]">
-              <div className="flex items-center gap-1.5 px-2 pt-1.5 pb-1">
-                <div className="relative flex min-w-0 flex-1 items-center">
-                  <Search
-                    className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-[var(--ink-3)]"
-                    aria-hidden="true"
-                  />
-                  <input
-                    type="search"
-                    value={filmQuery}
-                    onChange={(e) => setFilmQuery(e.target.value)}
-                    placeholder="Buscar entre 68 filmes..."
-                    aria-label="Buscar película por nome ou era"
-                    className="font-mono-num h-9 w-full rounded-[2px] border border-[var(--border-strong)] bg-[var(--surface-1)] pr-8 pl-8 text-[11px] text-[var(--ink-1)] placeholder:text-[var(--ink-3)] focus:border-[var(--accent)] focus:outline-none"
-                  />
-                  {filmQuery && (
-                    <button
-                      type="button"
-                      onClick={() => setFilmQuery('')}
-                      aria-label="Limpar busca"
-                      className="absolute right-1 flex h-7 w-7 items-center justify-center text-[var(--ink-2)]"
-                    >
-                      <X className="h-3.5 w-3.5" aria-hidden="true" />
-                    </button>
-                  )}
-                </div>
-                {selectedLayer?.kind === 'film' &&
-                  selectedLayer.film &&
-                  selectedLayer.film.stock !== 'none' && (() => {
-                    const stockId = selectedLayer.film.stock;
-                    const isFav = favoriteFilmSet.has(stockId);
-                    return (
-                      <button
-                        type="button"
-                        aria-pressed={isFav}
-                        onClick={() => toggleFavoriteFilm(stockId)}
-                        aria-label={isFav ? 'Remover filme ativo dos favoritos' : 'Favoritar filme ativo'}
-                        className={`font-mono-num flex h-9 shrink-0 items-center gap-1 rounded-[2px] border px-2.5 text-[10px] font-semibold uppercase transition ${
-                          isFav
-                            ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
-                            : 'border-[var(--border-strong)] bg-[var(--surface-1)] text-[var(--ink-2)]'
-                        }`}
-                      >
-                        <Star
-                          className="h-3.5 w-3.5"
-                          fill={isFav ? 'currentColor' : 'none'}
-                          aria-hidden="true"
-                        />
-                        <span>{isFav ? 'FAV' : '+FAV'}</span>
-                      </button>
-                    );
-                  })()}
-              </div>
-              <div
-                role="group"
-                aria-label="Famílias de película"
-                className="dock-scroll flex items-center gap-1 overflow-x-auto px-2 pb-1.5"
-              >
-                {FILM_FAMILIES.map((fam) => {
-                  const isActive = !filmQuery.trim() && activeFilmFamily === fam.id;
-                  return (
-                    <button
-                      key={fam.id}
-                      type="button"
-                      aria-pressed={isActive}
-                      onClick={() => {
-                        setFilmQuery('');
-                        setActiveFilmFamily(fam.id);
-                      }}
-                      className={`font-mono-num flex h-9 shrink-0 items-center gap-1 rounded-[2px] border px-2.5 text-[10px] font-semibold tracking-wider uppercase transition ${
-                        isActive
-                          ? 'border-[var(--film-tone)] bg-[#38bdf8]/15 text-[var(--film-tone)]'
-                          : 'border-transparent bg-[var(--surface-1)] text-[var(--ink-2)]'
-                      }`}
-                    >
-                      <span>{fam.shortLabel}</span>
-                      {fam.id === 'favorites' && favoriteFilms.length > 0 && (
-                        <span>{favoriteFilms.length}</span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {/* Flat Hairline Live Thumbnail Strip */}
-          <div
-            role="toolbar"
-            aria-label={showFilmItems ? 'Perfis de película 35mm' : 'Efeitos digitais'}
-            className="dock-scroll flex items-end gap-1.5 overflow-x-auto px-2 py-2"
-          >
-            {showFilmItems ? (
-              <>
-                {visibleFilmStocks.map((stock) => {
-                  const selected = stock.id === 'none' ? isRaw : activeFilmIds.has(stock.id);
-                  const isFav = favoriteFilmSet.has(stock.id);
+            {activeCategory === 'film'
+              ? quickFilms.map((stock) => {
+                  const active = activeFilmIds.has(stock.id);
+                  const isPending = pendingLayer?.kind === 'film' && pendingLayer.film?.stock === stock.id;
                   const thumb = thumbnails[`film:${stock.id}`];
                   return (
                     <button
                       key={stock.id}
                       type="button"
-                      aria-pressed={selected}
-                      onClick={() => {
-                        const res = selectFilmFromDock(stock.id);
-                        if (res === 'limit') {
-                          onToast(`Limite de ${MAX_LAYERS} camadas atingido.`);
-                        } else if (res === 'added') {
-                          onToast(`Camada #${recipe.layers.length + 1}: ${stock.shortName}`);
-                        }
-                      }}
-                      className="flex shrink-0 flex-col items-stretch text-left"
+                      onClick={() => handlePickFilm(stock.id)}
+                      className={`flex h-[54px] shrink-0 items-center gap-2.5 rounded-2xl border pr-3.5 pl-1.5 text-left transition active:scale-95 ${
+                        isPending
+                          ? 'border-dashed border-[var(--accent)] bg-[var(--accent-soft)]'
+                          : active
+                            ? 'border-[var(--accent)] bg-white/[0.13]'
+                            : 'border-[var(--border-subtle)] bg-[var(--pill-bg)]'
+                      }`}
                     >
-                      <div
-                        className={`relative h-[58px] w-[58px] overflow-hidden border transition ${
-                          selected
-                            ? 'border-[var(--accent)]'
-                            : 'border-[var(--border-strong)] bg-[var(--surface-1)]'
-                        }`}
-                      >
+                      <span className="relative h-10 w-10 shrink-0 overflow-hidden rounded-xl bg-[var(--surface-0)]">
                         {thumb ? (
-                          <img
-                            src={thumb}
-                            alt={stock.name}
-                            className="h-full w-full object-cover"
-                            draggable={false}
-                          />
+                          <img src={thumb} alt="" className="h-full w-full object-cover" />
                         ) : (
-                          <div
-                            className="h-full w-full"
+                          <span
+                            className="block h-full w-full"
                             style={{
-                              background: `linear-gradient(135deg, ${stock.swatch[0]}, ${stock.swatch[1]})`,
+                              background: `linear-gradient(135deg, ${stock.swatch[0]}, ${stock.swatch[1]} 65%, ${stock.swatch[2]})`,
                             }}
                           />
                         )}
-                        {isFav && (
-                          <span className="absolute top-0.5 right-0.5 bg-black/80 p-0.5 text-[var(--accent)]">
-                            <Star className="h-2.5 w-2.5" fill="currentColor" aria-hidden="true" />
-                          </span>
-                        )}
-                        <div className="absolute inset-x-0 bottom-0 flex h-[3px]">
-                          <span className="flex-1" style={{ background: stock.swatch[0] }} />
-                          <span className="flex-1" style={{ background: stock.swatch[1] }} />
-                          <span className="flex-1" style={{ background: stock.swatch[2] }} />
-                        </div>
-                      </div>
-                      <span
-                        className={`font-mono-num mt-1 max-w-[58px] truncate text-[9px] font-semibold tracking-wide uppercase ${
-                          selected ? 'text-[var(--accent)]' : 'text-[var(--ink-2)]'
-                        }`}
-                      >
-                        {stock.shortName}
                       </span>
-                    </button>
-                  );
-                })}
-                {filmQuery.trim() && visibleFilmStocks.length <= 1 && (
-                  <div className="font-mono-num flex h-[58px] items-center px-2 text-[10px] text-[var(--ink-2)]">
-                    Nenhuma película para "{filmQuery.trim()}".
-                  </div>
-                )}
-                {!filmQuery.trim() && activeFilmFamily === 'favorites' && favoriteFilms.length === 0 && (
-                  <div className="font-mono-num flex h-[58px] items-center px-2 text-[10px] text-[var(--ink-2)]">
-                    Toque em +FAV para fixar películas aqui.
-                  </div>
-                )}
-              </>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  aria-pressed={studioMode === 'single' ? isRaw : false}
-                  onClick={() => {
-                    if (studioMode === 'single') clearLayers();
-                    else if (selectedLayer) removeLayer(selectedLayer.id);
-                  }}
-                  className="flex shrink-0 flex-col items-stretch text-left"
-                >
-                  <div
-                    className={`relative flex h-[58px] w-[58px] items-center justify-center overflow-hidden border transition ${
-                      studioMode === 'single' && isRaw
-                        ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
-                        : 'border-[var(--border-strong)] bg-[var(--surface-1)]'
-                    }`}
-                  >
-                    {studioMode === 'layers' && selectedLayer ? (
-                      <Trash2 className="h-4 w-4 text-[var(--danger-tone)]" aria-hidden="true" />
-                    ) : thumbnails['effect:none'] ? (
-                      <img
-                        src={thumbnails['effect:none']}
-                        alt="Limpo"
-                        className="h-full w-full object-cover opacity-80"
-                        draggable={false}
-                      />
-                    ) : (
-                      <Sparkles className="h-4 w-4 text-[var(--ink-3)]" aria-hidden="true" />
-                    )}
-                    {studioMode === 'single' && (
-                      <span className="font-mono-num absolute top-0.5 right-0.5 bg-black/85 px-1 text-[8px] font-semibold text-[var(--ink-1)]">
-                        RAW
-                      </span>
-                    )}
-                  </div>
-                  <span
-                    className={`font-mono-num mt-1 max-w-[58px] truncate text-[9px] font-semibold uppercase ${
-                      studioMode === 'single' && isRaw ? 'text-[var(--accent)]' : 'text-[var(--ink-2)]'
-                    }`}
-                  >
-                    {studioMode === 'layers'
-                      ? selectedLayer
-                        ? `REM #${selectedLayerIndex}`
-                        : 'LIMPO'
-                      : 'LIMPO'}
-                  </span>
-                </button>
-
-                {activeCategory === 'all' &&
-                  quickFilmStocks.map((stock) => {
-                    const selected = activeFilmIds.has(stock.id);
-                    const thumb = thumbnails[`film:${stock.id}`];
-                    return (
-                      <button
-                        key={`m-qfilm-${stock.id}`}
-                        type="button"
-                        aria-pressed={selected}
-                        onClick={() => {
-                          const res = selectFilmFromDock(stock.id);
-                          if (res === 'limit') {
-                            onToast(`Limite de ${MAX_LAYERS} camadas atingido.`);
-                          } else if (res === 'added') {
-                            onToast(`Camada #${recipe.layers.length + 1}: ${stock.shortName}`);
-                          }
-                        }}
-                        className="flex shrink-0 flex-col items-stretch text-left"
-                      >
-                        <div
-                          className={`relative h-[58px] w-[58px] overflow-hidden border transition ${
-                            selected
-                              ? 'border-[var(--accent)]'
-                              : 'border-[var(--border-strong)] bg-[var(--surface-1)]'
-                          }`}
-                        >
-                          {thumb ? (
-                            <img
-                              src={thumb}
-                              alt={stock.name}
-                              className="h-full w-full object-cover"
-                              draggable={false}
-                            />
-                          ) : (
-                            <div
-                              className="h-full w-full"
-                              style={{
-                                background: `linear-gradient(135deg, ${stock.swatch[0]}, ${stock.swatch[1]})`,
-                              }}
-                            />
-                          )}
-                          <span className="font-mono-num absolute top-0.5 left-0.5 bg-[var(--film-tone)] px-1 text-[7.5px] font-bold text-black">
-                            35MM
-                          </span>
-                        </div>
-                        <span
-                          className={`font-mono-num mt-1 max-w-[58px] truncate text-[9px] font-semibold uppercase ${
-                            selected ? 'text-[var(--accent)]' : 'text-[var(--ink-2)]'
-                          }`}
-                        >
+                      <div className="min-w-0">
+                        <div className="max-w-[92px] truncate text-xs font-semibold text-[var(--ink-1)]">
                           {stock.shortName}
-                        </span>
-                      </button>
-                    );
-                  })}
-
-                {filteredEffects.map((fx) => {
-                  const selected = activeEffectIds.has(fx.id);
-                  const thumb = thumbnails[`effect:${fx.id}`];
-                  return (
-                    <button
-                      key={fx.id}
-                      type="button"
-                      aria-pressed={selected}
-                      onClick={() => {
-                        const res = selectEffectFromDock(fx.id);
-                        if (res === 'limit') {
-                          onToast(`Limite de ${MAX_LAYERS} camadas atingido.`);
-                        } else if (res === 'added') {
-                          onToast(`Camada #${recipe.layers.length + 1}: ${fx.shortName}`);
-                        }
-                      }}
-                      className="flex shrink-0 flex-col items-stretch text-left"
-                    >
-                      <div
-                        className={`relative h-[58px] w-[58px] overflow-hidden border transition ${
-                          selected
-                            ? 'border-[var(--accent)]'
-                            : 'border-[var(--border-strong)] bg-[var(--surface-1)]'
-                        }`}
-                      >
-                        {thumb ? (
-                          <img
-                            src={thumb}
-                            alt={fx.name}
-                            className="h-full w-full object-cover"
-                            draggable={false}
-                          />
-                        ) : (
-                          <div className="font-mono-num flex h-full w-full items-center justify-center bg-[var(--surface-2)] text-[10px] font-semibold text-[var(--ink-3)]">
-                            {fx.shortName.slice(0, 3)}
-                          </div>
-                        )}
-                        {fx.badge && (
-                          <span className="font-mono-num absolute top-0.5 right-0.5 bg-black/85 px-1 text-[7.5px] font-semibold text-[var(--accent)]">
-                            {fx.badge}
-                          </span>
-                        )}
+                        </div>
+                        <div
+                          className={`font-mono-num text-[11px] ${
+                            isPending ? 'font-bold text-[var(--accent)]' : 'text-[var(--ink-3)]'
+                          }`}
+                        >
+                          {isPending ? 'PRÉVIA' : favoriteFilmSet.has(stock.id) ? '★ 35MM' : '35MM'}
+                        </div>
                       </div>
-                      <span
-                        className={`font-mono-num mt-1 max-w-[58px] truncate text-[9px] font-semibold uppercase ${
-                          selected ? 'text-[var(--accent)]' : 'text-[var(--ink-2)]'
-                        }`}
-                      >
-                        {fx.shortName}
-                      </span>
                     </button>
                   );
-                })}
-              </>
-            )}
+                })
+              : (
+                  <>
+                    {activeCategory === 'all' &&
+                      quickFilms.slice(0, 6).map((stock) => {
+                        const active = activeFilmIds.has(stock.id);
+                        const isPending = pendingLayer?.kind === 'film' && pendingLayer.film?.stock === stock.id;
+                        const thumb = thumbnails[`film:${stock.id}`];
+                        return (
+                          <button
+                            key={stock.id}
+                            type="button"
+                            onClick={() => handlePickFilm(stock.id)}
+                            className={`flex h-[54px] shrink-0 items-center gap-2.5 rounded-2xl border pr-3.5 pl-1.5 text-left transition active:scale-95 ${
+                              isPending
+                                ? 'border-dashed border-[var(--accent)] bg-[var(--accent-soft)]'
+                                : active
+                                  ? 'border-[var(--accent)] bg-white/[0.13]'
+                                  : 'border-[var(--border-subtle)] bg-[var(--pill-bg)]'
+                            }`}
+                          >
+                            <span className="relative h-10 w-10 shrink-0 overflow-hidden rounded-xl bg-[var(--surface-0)]">
+                              {thumb ? (
+                                <img src={thumb} alt="" className="h-full w-full object-cover" />
+                              ) : (
+                                <span
+                                  className="block h-full w-full"
+                                  style={{
+                                    background: `linear-gradient(135deg, ${stock.swatch[0]}, ${stock.swatch[1]} 65%, ${stock.swatch[2]})`,
+                                  }}
+                                />
+                              )}
+                            </span>
+                            <div className="min-w-0">
+                              <div className="max-w-[92px] truncate text-xs font-semibold text-[var(--ink-1)]">
+                                {stock.shortName}
+                              </div>
+                              <div
+                                className={`font-mono-num text-[11px] ${
+                                  isPending ? 'font-bold text-[var(--accent)]' : 'text-[var(--film-tone)]'
+                                }`}
+                              >
+                                {isPending ? 'PRÉVIA' : '35MM'}
+                              </div>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    {filteredEffects.map((fx) => {
+                      const active = activeEffectIds.has(fx.id);
+                      const isPending = pendingLayer?.kind === 'effect' && pendingLayer.effectId === fx.id;
+                      const thumb = thumbnails[`effect:${fx.id}`];
+                      return (
+                        <button
+                          key={fx.id}
+                          type="button"
+                          onClick={() => handlePickEffect(fx.id)}
+                          className={`flex h-[54px] shrink-0 items-center gap-2.5 rounded-2xl border pr-3.5 pl-1.5 text-left transition active:scale-95 ${
+                            isPending
+                              ? 'border-dashed border-[var(--accent)] bg-[var(--accent-soft)]'
+                              : active
+                                ? 'border-[var(--accent)] bg-white/[0.13]'
+                                : 'border-[var(--border-subtle)] bg-[var(--pill-bg)]'
+                          }`}
+                        >
+                          <span className="h-10 w-10 shrink-0 overflow-hidden rounded-xl bg-[var(--surface-2)]">
+                            {thumb ? (
+                              <img src={thumb} alt="" className="h-full w-full object-cover" />
+                            ) : (
+                              <span className="flex h-full w-full items-center justify-center text-xs text-[var(--ink-3)]">
+                                FX
+                              </span>
+                            )}
+                          </span>
+                          <div className="min-w-0">
+                            <div className="max-w-[96px] truncate text-xs font-semibold text-[var(--ink-1)]">
+                              {fx.shortName}
+                            </div>
+                            <div
+                              className={`font-mono-num text-[11px] ${
+                                isPending ? 'font-bold text-[var(--accent)]' : 'text-[var(--ink-3)]'
+                              }`}
+                            >
+                              {isPending ? 'PRÉVIA' : fx.badge === 'CPU' ? 'CPU' : 'FX'}
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </>
+                )}
           </div>
         </div>
-      )}
+      );
+    }
 
-      {mobileDeckTab === 'dial' && (
-        <div className="bg-[var(--surface-1)]">
-          {/* Domain Selector Bar: CAMADA | COR | ACAB. | MÁSC. + Reset */}
-          <div className="flex items-center justify-between border-b border-[var(--border-subtle)] bg-[var(--surface-0)]">
-            <div className="grid flex-1 grid-cols-4 divide-x divide-[var(--border-subtle)]">
+    if (mobileDeckTab === 'dial') {
+      return (
+        <div className="space-y-1.5 py-2">
+          {/* Domain Pills + Section Reset */}
+          <div className="flex items-center justify-between gap-1.5 px-3">
+            <div className="dock-scroll flex flex-1 items-center gap-1 overflow-x-auto">
               {(
                 [
-                  { id: 'layer', label: 'CAMADA' },
-                  { id: 'color', label: 'COR' },
-                  { id: 'post', label: 'ACAB.' },
-                  { id: 'mask', label: 'MÁSC.' },
-                ] as { id: DialDomain; label: string }[]
-              ).map((dom) => {
-                const active = dialDomain === dom.id;
+                  { id: 'layer', label: 'Camada' },
+                  { id: 'color', label: 'Cor', dirty: preDirty },
+                  { id: 'post', label: 'Acab.', dirty: postDirty },
+                  {
+                    id: 'mask',
+                    label: 'Másc.',
+                    dirty: Boolean(selectedLayer && selectedLayer.mask.mode !== 'none'),
+                  },
+                ] as { id: DialDomain; label: string; dirty?: boolean }[]
+              ).map((d) => {
+                const sel = dialDomain === d.id;
                 return (
                   <button
-                    key={dom.id}
+                    key={d.id}
                     type="button"
-                    aria-pressed={active}
-                    onClick={() => handleSwitchDialDomain(dom.id)}
-                    className={`font-mono-num h-11 text-[10px] font-semibold tracking-wider uppercase transition ${
-                      active
-                        ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                        : 'text-[var(--ink-2)]'
+                    aria-pressed={sel}
+                    onClick={() => handleDialDomain(d.id)}
+                    className={`flex h-11 shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs font-semibold transition active:scale-95 ${
+                      sel
+                        ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                        : 'border-[var(--border-subtle)] bg-[var(--pill-bg)] text-[var(--ink-2)]'
                     }`}
                   >
-                    {dom.label}
+                    <span>{d.label}</span>
+                    {d.dirty && (
+                      <span
+                        aria-hidden="true"
+                        className="h-1.5 w-1.5 rounded-full bg-[var(--accent)]"
+                      />
+                    )}
                   </button>
                 );
               })}
@@ -1718,315 +1366,284 @@ export function MobileGridDeck({
                 if (dialDomain === 'layer' && selectedLayer) resetLayerParams(selectedLayer.id);
                 else if (dialDomain === 'color') resetPre();
                 else if (dialDomain === 'post') resetPost();
-                else if (dialDomain === 'mask' && selectedLayer) resetLayerMask(selectedLayer.id);
+                else if (selectedLayer) resetLayerMask(selectedLayer.id);
+                onToast('Seção restaurada para o padrão.');
               }}
               aria-label="Resetar seção atual"
-              title="Resetar seção atual"
-              className="flex h-11 w-11 shrink-0 items-center justify-center border-l border-[var(--border-subtle)] text-[var(--ink-2)] hover:text-[var(--ink-1)]"
+              className="kino-pill flex h-11 w-11 shrink-0 items-center justify-center text-[var(--ink-2)] hover:text-[var(--ink-1)]"
             >
-              <RotateCcw className="h-4 w-4" aria-hidden="true" />
+              <RotateCcw className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
             </button>
           </div>
 
-          {/* Active Layer Identity, Quick Film Swap & Favorite Bar */}
-          {dialDomain === 'layer' && selectedLayer && (
-            <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--surface-0)] px-2.5 py-1.5">
-              <div className="flex min-w-0 items-center gap-1.5">
-                <span className="font-mono-num text-[10px] text-[var(--ink-3)]">
-                  #{selectedLayerIndex}
-                </span>
-                <span className="font-mono-num border border-[var(--border-strong)] px-1 text-[9px] font-bold text-[var(--ink-2)]">
-                  {selectedLayer.kind === 'film'
-                    ? '35MM'
-                    : selectedLayer.kind === 'lut'
-                      ? 'LUT'
-                      : 'FX'}
-                </span>
-                {selectedLayer.kind === 'film' && selectedLayer.film ? (
-                  <select
-                    aria-label="Trocar película da camada ativa"
-                    value={selectedLayer.film.stock}
-                    onChange={(e) =>
-                      changeFilmLayerStock(selectedLayer.id, e.target.value as FilmStockId)
-                    }
-                    className="font-mono-num min-w-0 flex-1 truncate rounded-[2px] border border-[var(--border-strong)] bg-[var(--surface-1)] px-2 py-1 text-[11px] font-semibold text-[var(--ink-1)]"
-                  >
-                    {FILM_STOCKS.filter((s) => s.id !== 'none').map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.shortName} · {s.era}
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  <span className="truncate text-xs font-semibold text-[var(--ink-1)]">
-                    {getLayerDisplayName(selectedLayer)}
-                  </span>
-                )}
-              </div>
-              {selectedLayer.kind === 'film' &&
-                selectedLayer.film &&
-                selectedLayer.film.stock !== 'none' && (() => {
-                  const sid = selectedLayer.film.stock;
-                  const isFav = favoriteFilmSet.has(sid);
-                  return (
-                    <button
-                      type="button"
-                      aria-pressed={isFav}
-                      onClick={() => toggleFavoriteFilm(sid)}
-                      aria-label={isFav ? 'Remover dos favoritos' : 'Favoritar película'}
-                      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-[2px] border ${
-                        isFav
-                          ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
-                          : 'border-[var(--border-strong)] bg-[var(--surface-1)] text-[var(--ink-2)]'
-                      }`}
-                    >
-                      <Star
-                        className="h-3.5 w-3.5"
-                        fill={isFav ? 'currentColor' : 'none'}
-                        aria-hidden="true"
-                      />
-                    </button>
-                  );
-                })()}
+          {/* Hidden Layer Warning Banner (prevents editing invisible layers blindly!) */}
+          {dialDomain === 'layer' && selectedLayer && !selectedLayer.enabled && (
+            <div className="mx-3 flex items-center justify-between gap-2 rounded-2xl border border-amber-400/40 bg-amber-500/12 px-3 py-1.5">
+              <span className="text-xs font-semibold text-amber-200">
+                Camada #{selectedLayerIndex} está oculta
+              </span>
+              <button
+                type="button"
+                onClick={() => toggleLayerEnabled(selectedLayer.id)}
+                className="min-h-[36px] rounded-full bg-amber-400 px-3 text-xs font-bold text-black"
+              >
+                Mostrar
+              </button>
             </div>
           )}
 
-          {/* Sub-selector for Post groups or Mask modes */}
+          {/* Post Sub-group Pills OR Mask Mode Pills */}
           {dialDomain === 'post' && (
-            <div className="dock-scroll flex items-center gap-1 overflow-x-auto border-b border-[var(--border-subtle)] bg-[var(--surface-0)] px-2 py-1.5">
-              {(
-                [
-                  { id: 'grain', label: 'GRÃO', on: recipe.post.grainEnabled },
-                  { id: 'halation', label: 'HALATION', on: recipe.post.halationEnabled },
-                  { id: 'bloom', label: 'BLOOM', on: recipe.post.bloomEnabled },
-                  { id: 'vignette', label: 'VINHETA', on: recipe.post.vignetteEnabled },
-                  { id: 'chromatic', label: 'CROMÁT.', on: recipe.post.chromaticEnabled },
-                  { id: 'scanlines', label: 'CRT', on: recipe.post.scanlinesEnabled },
-                ] as const
-              ).map((g) => (
-                <button
-                  key={g.id}
-                  type="button"
-                  aria-pressed={activePostGroup === g.id}
-                  onClick={() => setActivePostGroup(g.id)}
-                  className={`font-mono-num flex h-9 shrink-0 items-center gap-1.5 rounded-[2px] border px-2.5 text-[10px] font-semibold uppercase ${
-                    activePostGroup === g.id
-                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
-                      : 'border-[var(--border-subtle)] bg-[var(--surface-1)] text-[var(--ink-2)]'
-                  }`}
-                >
-                  <span
-                    className={`h-1.5 w-1.5 ${
-                      g.on ? 'bg-[var(--accent)]' : 'bg-[var(--border-strong)]'
+            <div className="dock-scroll dock-fade-right flex items-center gap-1.5 overflow-x-auto px-3">
+              {POST_GROUPS.map((g) => {
+                const sel = postGroup === g.id;
+                const enabled = Boolean(recipe.post[g.flag]);
+                return (
+                  <button
+                    key={g.id}
+                    type="button"
+                    onClick={() => {
+                      setPostGroup(g.id);
+                      setSelectedControlId('');
+                    }}
+                    className={`flex h-10 shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs font-semibold ${
+                      sel
+                        ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                        : 'border-[var(--border-subtle)] bg-[var(--pill-bg)] text-[var(--ink-2)]'
                     }`}
-                  />
-                  <span>{g.label}</span>
-                </button>
-              ))}
+                  >
+                    <span>{g.label}</span>
+                    {enabled && <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent)]" />}
+                  </button>
+                );
+              })}
             </div>
           )}
 
           {dialDomain === 'mask' && selectedLayer && (
-            <div className="grid grid-cols-4 divide-x divide-[var(--border-subtle)] border-b border-[var(--border-subtle)] bg-[var(--surface-0)]">
-              {(
-                [
-                  { id: 'none', label: 'OFF' },
-                  { id: 'radial', label: 'RADIAL' },
-                  { id: 'linear', label: 'LINEAR' },
-                  { id: 'luma', label: 'LUZ' },
-                ] as const
-              ).map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  aria-pressed={selectedLayer.mask.mode === m.id}
-                  onClick={() => {
-                    commitSnapshot();
-                    updateLayerMask(selectedLayer.id, { mode: m.id });
-                  }}
-                  className={`font-mono-num h-10 text-[10px] font-semibold uppercase ${
-                    selectedLayer.mask.mode === m.id
-                      ? 'bg-[var(--accent)] text-[var(--accent-ink)]'
-                      : 'text-[var(--ink-2)]'
-                  }`}
-                >
-                  {m.label}
-                </button>
-              ))}
+            <div className="dock-scroll flex items-center gap-1.5 overflow-x-auto px-3">
+              {(['none', 'radial', 'linear', 'luma'] as MaskSettings['mode'][]).map((mode) => {
+                const sel = selectedLayer.mask.mode === mode;
+                return (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => {
+                      commitSnapshot();
+                      updateLayerMask(selectedLayer.id, { mode });
+                    }}
+                    className={`h-10 shrink-0 rounded-full border px-3.5 text-xs font-semibold ${
+                      sel
+                        ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                        : 'border-[var(--border-subtle)] bg-[var(--pill-bg)] text-[var(--ink-2)]'
+                    }`}
+                  >
+                    {MASK_MODE_LABELS[mode]}
+                  </button>
+                );
+              })}
             </div>
           )}
 
-          {/* Active Control (TickDial / Select / Toggle / Color) */}
-          {activeControl ? (
-            <>
-              {activeControl.kind === 'slider' ? (
+          {/* FIXED 100px CONTROL SLOT — ZERO LAYOUT SHIFT WHEN SWITCHING PARAMETERS! */}
+          <div className="flex h-[100px] items-center justify-center">
+            {activeControl ? (
+              activeControl.type === 'slider' ? (
                 <TickDial
                   code={activeControl.code}
                   label={activeControl.label}
-                  value={Number(activeControl.value)}
+                  value={activeControl.value ?? 0}
                   min={activeControl.min ?? 0}
                   max={activeControl.max ?? 1}
                   step={activeControl.step ?? 0.01}
-                  unit={activeControl.unit}
+                  unit={activeControl.unit ?? ''}
                   defaultValue={activeControl.defaultValue}
-                  onStartDrag={activeControl.onStartDrag}
-                  onChange={(v) => activeControl.onChange(v)}
+                  onStartDrag={commitSnapshot}
+                  onChange={(v) => activeControl.onNumber?.(v)}
                 />
-              ) : activeControl.kind === 'select' && activeControl.options ? (
-                <div className="px-3 py-2">
-                  <SelectRow
-                    label={activeControl.label}
-                    value={String(activeControl.value)}
-                    options={activeControl.options}
-                    onChange={(v) => activeControl.onChange(v)}
-                  />
-                </div>
-              ) : activeControl.kind === 'toggle' ? (
-                <div className="px-3 py-2">
+              ) : activeControl.type === 'toggle' ? (
+                <div className="w-full px-4">
                   <ToggleRow
                     label={activeControl.label}
-                    checked={Boolean(activeControl.value)}
-                    onChange={(v) => activeControl.onChange(v)}
+                    checked={Boolean(activeControl.checked)}
+                    onChange={(v) => activeControl.onToggle?.(v)}
+                  />
+                </div>
+              ) : activeControl.type === 'select' && activeControl.options ? (
+                <div className="w-full px-4">
+                  <SelectRow
+                    label={activeControl.label}
+                    value={activeControl.selectValue ?? ''}
+                    options={activeControl.options}
+                    onChange={(v) => activeControl.onSelect?.(v)}
                   />
                 </div>
               ) : (
-                <div className="px-3 py-2">
+                <div className="w-full px-4">
                   <ColorRow
                     label={activeControl.label}
-                    value={String(activeControl.value)}
-                    onStartEdit={activeControl.onStartDrag}
-                    onChange={(v) => activeControl.onChange(v)}
+                    value={activeControl.colorValue ?? '#ffffff'}
+                    onStartEdit={commitSnapshot}
+                    onChange={(hex) => activeControl.onColor?.(hex)}
                   />
                 </div>
-              )}
+              )
+            ) : (
+              <div className="px-4 text-center text-xs text-[var(--ink-3)]">
+                {dialDomain === 'mask'
+                  ? 'Escolha Radial, Linear ou Luz para mascarar esta camada.'
+                  : 'Escolha um filme ou efeito em Looks para ajustar seus parâmetros.'}
+              </div>
+            )}
+          </div>
 
-              {/* Scrubbable Parameter Chips Strip */}
-              <div className="dock-scroll flex divide-x divide-[var(--border-subtle)] overflow-x-auto border-t border-[var(--border-subtle)] bg-[var(--surface-0)]">
-                {dialControls.map((ctrl) => {
-                  const sel = ctrl.id === activeControl.id;
-                  return (
-                    <button
-                      key={ctrl.id}
-                      type="button"
-                      aria-pressed={sel}
-                      onClick={() => setSelectedControlId(ctrl.id)}
-                      className={`shrink-0 px-3 py-1.5 text-center transition ${
-                        sel
-                          ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                          : 'text-[var(--ink-2)]'
+          {/* PT-BR Parameter Pills Row (>= 44px) */}
+          {dialControls.length > 0 && (
+            <div className="dock-scroll dock-fade-right flex items-center gap-1.5 overflow-x-auto px-3">
+              {dialControls.map((ctrl) => {
+                const sel = activeControl?.id === ctrl.id;
+                return (
+                  <button
+                    key={ctrl.id}
+                    type="button"
+                    aria-pressed={sel}
+                    onClick={() => setSelectedControlId(ctrl.id)}
+                    className={`flex h-11 min-w-[60px] shrink-0 flex-col items-center justify-center rounded-2xl border px-2.5 transition active:scale-95 ${
+                      sel
+                        ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+                        : 'border-[var(--border-subtle)] bg-[var(--pill-bg)]'
+                    }`}
+                  >
+                    <span
+                      className={`font-mono-num text-[11px] leading-tight font-bold ${
+                        sel ? 'text-[var(--accent)]' : 'text-[var(--ink-3)]'
                       }`}
                     >
-                      <div className="font-mono-num text-[9px] font-semibold tracking-wider uppercase">
-                        {ctrl.code}
-                      </div>
-                      <div className="font-mono-num mt-0.5 text-[10px] opacity-90">
-                        {ctrl.displayValue}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            </>
-          ) : (
-            <div className="px-3 py-4 text-center text-xs text-[var(--ink-2)]">
-              {dialDomain === 'mask'
-                ? selectedLayer
-                  ? 'Escolha Radial, Linear ou Luz acima para mascarar esta camada.'
-                  : 'Selecione um Look primeiro para aplicar máscara.'
-                : 'Foto limpa (RAW). Escolha um estilo em LOOKS ou ajuste em COR.'}
+                      {ctrl.code}
+                    </span>
+                    <span
+                      className={`font-mono-num text-[11px] leading-tight font-bold ${
+                        sel ? 'text-[var(--ink-1)]' : 'text-[var(--ink-2)]'
+                      }`}
+                    >
+                      {ctrl.chipVal}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           )}
         </div>
-      )}
+      );
+    }
 
-      {mobileDeckTab === 'stack' && (
-        <div className="bg-[var(--surface-1)]">
-          {/* Quick Stack Actions */}
-          <div className="grid grid-cols-4 divide-x divide-[var(--border-subtle)] border-b border-[var(--border-subtle)] bg-[var(--surface-0)]">
-            <button
-              type="button"
-              aria-pressed={studioMode === 'layers'}
-              onClick={() => handleModeSwitch(studioMode === 'layers' ? 'single' : 'layers')}
-              className={`font-mono-num h-11 text-[10px] font-semibold uppercase ${
-                studioMode === 'layers'
-                  ? 'bg-[#38bdf8]/15 text-[var(--film-tone)]'
-                  : 'bg-[var(--accent-soft)] text-[var(--accent)]'
-              }`}
-            >
-              {studioMode === 'layers' ? 'STACK ON' : 'ATIVAR'}
-            </button>
+    if (mobileDeckTab === 'stack') {
+      return (
+        <div className="space-y-2.5 px-3 py-2">
+          <input
+            ref={lutInputRef}
+            type="file"
+            accept=".cube,text/plain"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) onImportLutFile(file);
+              e.target.value = '';
+            }}
+          />
+
+          {/* Quick Stack Actions (all >= 44px) */}
+          <div className="flex items-center gap-1.5 overflow-x-auto">
             <button
               type="button"
               disabled={atMaxLayers}
               onClick={() => {
-                setStudioMode('layers');
+                if (studioMode !== 'layers') setStudioMode('layers');
+                setAddLayerArmed(true);
+                setCatalogOpen(true);
+              }}
+              className="flex h-11 shrink-0 items-center gap-1.5 rounded-full bg-[var(--accent)] px-3.5 text-xs font-bold text-[var(--accent-ink)] disabled:opacity-40"
+            >
+              <Plus className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
+              <span>Filme</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={atMaxLayers}
+              onClick={() => {
+                if (studioMode !== 'layers') setStudioMode('layers');
                 setAddLayerArmed(true);
                 setActiveCategory('glitch');
-                setMobileDeckTab('looks');
+                handleDeckTab('looks');
               }}
-              className="font-mono-num flex h-11 items-center justify-center gap-1 text-[10px] font-semibold text-[var(--accent)] uppercase disabled:opacity-40"
+              className="kino-pill flex h-11 shrink-0 items-center gap-1.5 px-3.5 text-xs font-semibold text-[var(--ink-1)] disabled:opacity-40"
             >
-              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              <Plus className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
               <span>FX</span>
             </button>
-            <button
-              type="button"
-              disabled={atMaxLayers}
-              onClick={() => {
-                setStudioMode('layers');
-                setAddLayerArmed(true);
-                setActiveCategory('film');
-                setMobileDeckTab('looks');
-              }}
-              className="font-mono-num flex h-11 items-center justify-center gap-1 text-[10px] font-semibold text-[var(--film-tone)] uppercase disabled:opacity-40"
-            >
-              <Film className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>35MM</span>
-            </button>
+
             <button
               type="button"
               onClick={() => lutInputRef.current?.click()}
-              className="font-mono-num flex h-11 items-center justify-center gap-1 text-[10px] font-semibold text-[var(--lut-tone)] uppercase"
+              className="kino-pill flex h-11 shrink-0 items-center gap-1.5 px-3.5 text-xs font-semibold text-[var(--lut-tone)]"
             >
-              <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>.CUBE</span>
+              <Upload className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+              <span>.cube</span>
             </button>
+
+            <span className="font-mono-num ml-auto shrink-0 text-xs text-[var(--ink-3)]">
+              {recipe.layers.length}/{MAX_LAYERS}
+            </span>
           </div>
 
-          {/* Compact Scrollable Stack List (bounded height so photo stays unobstructed) */}
-          <div className="studio-scroll max-h-[184px] divide-y divide-[var(--border-subtle)] overflow-y-auto">
+          {/* Layer List */}
+          <div className="studio-scroll max-h-[164px] space-y-1.5 overflow-y-auto pr-0.5">
             {recipe.layers.length === 0 ? (
-              <div className="px-3 py-4 text-center text-xs text-[var(--ink-2)]">
-                Nenhuma camada ativa (RAW). Toque em +FX, +35MM ou LOOKS.
+              <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-2)] px-3 py-4 text-center text-xs text-[var(--ink-3)]">
+                Nenhuma camada ativa. Toque em + Filme ou + FX para começar.
               </div>
             ) : (
               [...recipe.layers].reverse().map((layer, revIdx) => {
-                const actualIdx = recipe.layers.length - 1 - revIdx;
-                const isSel = selectedLayer?.id === layer.id;
+                const realIdx = recipe.layers.length - 1 - revIdx;
+                const isSelected = selectedLayer?.id === layer.id;
                 const isSolo = soloLayerId === layer.id;
-                const kindBadge =
-                  layer.kind === 'film' ? '35MM' : layer.kind === 'lut' ? 'LUT' : 'FX';
-
                 return (
                   <div
                     key={layer.id}
-                    className={`px-2 py-1.5 ${
-                      isSel ? 'bg-[var(--accent-soft)]' : 'bg-[var(--surface-1)]'
+                    className={`rounded-2xl border p-2 transition ${
+                      isSelected
+                        ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+                        : 'border-[var(--border-subtle)] bg-[var(--surface-2)]'
                     }`}
                   >
-                    <div className="flex items-center gap-1">
+                    <div className="flex items-center gap-1.5">
                       <button
                         type="button"
-                        aria-pressed={layer.enabled}
                         onClick={() => toggleLayerEnabled(layer.id)}
                         aria-label={layer.enabled ? 'Ocultar camada' : 'Mostrar camada'}
-                        className="flex h-10 w-10 shrink-0 items-center justify-center text-[var(--ink-2)]"
+                        className="kino-pill flex h-11 w-11 shrink-0 items-center justify-center text-[var(--ink-1)]"
                       >
                         {layer.enabled ? (
-                          <Eye className="h-4 w-4 text-[var(--ink-1)]" aria-hidden="true" />
+                          <Eye className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
                         ) : (
-                          <EyeOff className="h-4 w-4 text-[var(--ink-3)]" aria-hidden="true" />
+                          <EyeOff className="h-4 w-4 text-amber-300" strokeWidth={1.5} aria-hidden="true" />
                         )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => selectLayer(layer.id)}
+                        className="min-w-0 flex-1 text-left"
+                      >
+                        <div className="truncate text-xs font-bold text-[var(--ink-1)]">
+                          #{realIdx + 1} {getLayerDisplayName(layer)}
+                        </div>
+                        <div className="font-mono-num text-[11px] text-[var(--ink-3)]">
+                          {layer.enabled
+                            ? `${Math.round(layer.opacity * 100)}% · ${BLEND_MODE_LABELS[layer.blendMode]}`
+                            : 'OCULTA'}
+                        </div>
                       </button>
 
                       <button
@@ -2036,222 +1653,163 @@ export function MobileGridDeck({
                           setDialDomain('layer');
                           handleDeckTab('dial');
                         }}
-                        className="min-w-0 flex-1 py-1 text-left"
+                        aria-label="Ajustar camada"
+                        className="kino-pill flex h-11 items-center gap-1 px-3 text-xs font-semibold text-[var(--ink-1)]"
                       >
-                        <div className="flex items-center gap-1.5">
-                          <span className="font-mono-num text-[10px] text-[var(--ink-3)]">
-                            #{actualIdx + 1}
-                          </span>
-                          <span className="font-mono-num border border-[var(--border-strong)] px-1 text-[9px] font-semibold text-[var(--ink-2)]">
-                            {kindBadge}
-                          </span>
-                          <span
-                            className={`truncate text-xs font-medium ${
-                              layer.enabled ? 'text-[var(--ink-1)]' : 'text-[var(--ink-3)] line-through'
-                            }`}
-                          >
-                            {getLayerDisplayName(layer)}
-                          </span>
-                        </div>
-                        <div className="font-mono-num mt-0.5 text-[9.5px] text-[var(--ink-3)]">
-                          {Math.round(layer.opacity * 100)}% · {layer.blendMode}
-                          {layer.mask.mode !== 'none' ? ` · másc:${layer.mask.mode}` : ''}
-                        </div>
-                      </button>
-
-                      <button
-                        type="button"
-                        aria-pressed={isSolo}
-                        onClick={() => toggleSoloLayer(layer.id)}
-                        aria-label="Isolar camada"
-                        className={`font-mono-num flex h-10 w-10 shrink-0 items-center justify-center rounded-[2px] border text-[11px] font-bold ${
-                          isSolo
-                            ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-ink)]'
-                            : 'border-[var(--border-subtle)] text-[var(--ink-2)]'
-                        }`}
-                      >
-                        S
+                        <SlidersHorizontal className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+                        <span>Ajustar</span>
                       </button>
                     </div>
 
-                    <div className="mt-1 flex items-center justify-between border-t border-[var(--border-subtle)] pt-1">
-                      <div className="flex items-center gap-1">
+                    {isSelected && (
+                      <div className="mt-1.5 flex items-center justify-between gap-1 border-t border-[var(--border-subtle)] pt-1.5">
                         <button
                           type="button"
-                          disabled={actualIdx === recipe.layers.length - 1}
+                          aria-pressed={isSolo}
+                          onClick={() => toggleSoloLayer(layer.id)}
+                          aria-label="Isolar camada"
+                          className={`flex h-11 flex-1 items-center justify-center rounded-full text-xs font-bold ${
+                            isSolo
+                              ? 'bg-[var(--accent)] text-[var(--accent-ink)]'
+                              : 'bg-[var(--pill-bg)] text-[var(--ink-2)]'
+                          }`}
+                        >
+                          Solo
+                        </button>
+                        <button
+                          type="button"
+                          disabled={realIdx === recipe.layers.length - 1}
                           onClick={() => moveLayer(layer.id, 'up')}
                           aria-label="Subir camada"
-                          className="flex h-10 w-10 items-center justify-center text-[var(--ink-2)] disabled:opacity-25"
+                          className="kino-pill flex h-11 w-11 items-center justify-center text-[var(--ink-1)] disabled:opacity-30"
                         >
-                          <ArrowUp className="h-4 w-4" aria-hidden="true" />
+                          <ArrowUp className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
                         </button>
                         <button
                           type="button"
-                          disabled={actualIdx === 0}
+                          disabled={realIdx === 0}
                           onClick={() => moveLayer(layer.id, 'down')}
                           aria-label="Descer camada"
-                          className="flex h-10 w-10 items-center justify-center text-[var(--ink-2)] disabled:opacity-25"
+                          className="kino-pill flex h-11 w-11 items-center justify-center text-[var(--ink-1)] disabled:opacity-30"
                         >
-                          <ArrowDown className="h-4 w-4" aria-hidden="true" />
+                          <ArrowDown className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
                         </button>
-                      </div>
-                      <div className="flex items-center gap-1.5">
                         <button
                           type="button"
                           disabled={atMaxLayers}
-                          onClick={() => {
-                            if (!duplicateLayer(layer.id)) {
-                              onToast(`Limite de ${MAX_LAYERS} camadas atingido.`);
-                            }
-                          }}
+                          onClick={() => duplicateLayer(layer.id)}
                           aria-label="Duplicar camada"
-                          className="flex h-10 w-10 items-center justify-center text-[var(--ink-2)] disabled:opacity-25"
+                          className="kino-pill flex h-11 w-11 items-center justify-center text-[var(--ink-1)] disabled:opacity-30"
                         >
-                          <Copy className="h-4 w-4" aria-hidden="true" />
+                          <Copy className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
                         </button>
                         <button
                           type="button"
                           onClick={() => removeLayer(layer.id)}
                           aria-label="Remover camada"
-                          className="flex h-10 w-10 items-center justify-center text-[var(--danger-tone)]"
+                          className="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--danger-soft)] text-[var(--danger-tone)]"
                         >
-                          <Trash2 className="h-4 w-4" aria-hidden="true" />
+                          <Trash2 className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
                         </button>
                       </div>
-                    </div>
+                    )}
                   </div>
                 );
               })
             )}
+          </div>
 
-            {luts.length > 0 ? (
-              <div className="dock-scroll flex items-center gap-1.5 overflow-x-auto bg-[var(--surface-0)] px-2 py-1.5">
-                <span className="font-mono-num shrink-0 text-[9px] text-[var(--ink-3)] uppercase">
-                  LUTS:
-                </span>
-                {luts.map((lut) => (
-                  <div
-                    key={lut.id}
-                    className="flex shrink-0 items-center border border-[var(--border-strong)] bg-[var(--surface-1)]"
+          {/* Stored .cube LUTs */}
+          {luts.length > 0 && (
+            <div className="dock-scroll flex items-center gap-2 overflow-x-auto pt-0.5">
+              {luts.map((lut) => (
+                <div
+                  key={lut.id}
+                  className="flex shrink-0 items-center gap-1 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-2)] pl-3 pr-1"
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const ok = addLutLayer(lut.id, lut.name);
+                      onToast(ok ? `LUT ${lut.name} adicionada.` : `Limite de ${MAX_LAYERS} camadas.`);
+                    }}
+                    className="min-h-[44px] text-xs font-semibold text-[var(--lut-tone)]"
                   >
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (!addLutLayer(lut.id, lut.name, true)) {
-                          onToast(`Limite de ${MAX_LAYERS} camadas atingido.`);
-                        }
-                      }}
-                      className="font-mono-num h-9 px-2.5 text-[10px] text-[var(--lut-tone)]"
-                    >
-                      +{lut.name}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onDeleteLut(lut.id)}
-                      aria-label={`Excluir LUT ${lut.name}`}
-                      className="flex h-9 w-9 items-center justify-center border-l border-[var(--border-subtle)] text-[var(--ink-3)]"
-                    >
-                      <X className="h-3.5 w-3.5" aria-hidden="true" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <div className="flex items-center justify-between gap-2 bg-[var(--surface-0)] px-3 py-2 text-[10px] text-[var(--ink-3)]">
-                <span>LUTs .cube 3D ficam salvas offline no dispositivo.</span>
-                <button
-                  type="button"
-                  onClick={() => lutInputRef.current?.click()}
-                  className="font-mono-num shrink-0 text-[10px] font-semibold text-[var(--lut-tone)] uppercase"
-                >
-                  + IMPORTAR
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {mobileDeckTab === 'crop' && (
-        <div className="bg-[var(--surface-1)]">
-          {/* Aspect Ratio Strip */}
-          <div className="grid grid-cols-7 divide-x divide-[var(--border-subtle)] border-b border-[var(--border-subtle)] bg-[var(--surface-0)]">
-            {ASPECT_OPTIONS.map((opt) => {
-              const sel = recipe.crop.aspect === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  aria-pressed={sel}
-                  onClick={() => {
-                    commitSnapshot();
-                    if (opt.id === 'original') setCropDialTarget('rotation');
-                    updateCrop({ aspect: opt.id });
-                  }}
-                  className={`font-mono-num h-11 text-[10px] font-semibold transition ${
-                    sel
-                      ? 'bg-[var(--accent)] text-[var(--accent-ink)]'
-                      : 'text-[var(--ink-2)]'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Crop TickDial (Horizon / Pan X / Pan Y) */}
-          {effectiveCropDial === 'rotation' ? (
-            <TickDial
-              code="HORIZ"
-              label="Endireitar Horizonte"
-              value={recipe.crop.rotation}
-              min={-45}
-              max={45}
-              step={0.5}
-              unit="°"
-              defaultValue={0}
-              onStartDrag={commitSnapshot}
-              onChange={(rotation) => updateCrop({ rotation })}
-            />
-          ) : effectiveCropDial === 'panX' ? (
-            <TickDial
-              code="PAN X"
-              label="Deslocar Horizontal"
-              value={recipe.crop.panX}
-              min={-1}
-              max={1}
-              step={0.02}
-              defaultValue={0}
-              onStartDrag={commitSnapshot}
-              onChange={(panX) => updateCrop({ panX })}
-            />
-          ) : (
-            <TickDial
-              code="PAN Y"
-              label="Deslocar Vertical"
-              value={recipe.crop.panY}
-              min={-1}
-              max={1}
-              step={0.02}
-              defaultValue={0}
-              onStartDrag={commitSnapshot}
-              onChange={(panY) => updateCrop({ panY })}
-            />
+                    + {lut.name} ({lut.size}³)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onDeleteLut(lut.id)}
+                    aria-label={`Remover LUT ${lut.name}`}
+                    className="flex h-10 w-10 items-center justify-center rounded-full text-[var(--ink-3)] hover:text-[var(--danger-tone)]"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+                  </button>
+                </div>
+              ))}
+            </div>
           )}
+        </div>
+      );
+    }
 
-          {/* Transform Actions Row */}
-          <div className="grid grid-cols-5 divide-x divide-[var(--border-subtle)] border-t border-[var(--border-subtle)] bg-[var(--surface-0)]">
+    // 04 Corte
+    return (
+      <div className="space-y-2 py-2">
+        {/* Aspect Ratio Pills (>= 44px) */}
+        <div className="dock-scroll dock-fade-right flex items-center gap-1.5 overflow-x-auto px-3">
+          {CROP_ASPECT_OPTIONS.map((opt) => {
+            const sel = recipe.crop.aspect === opt.value;
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                aria-pressed={sel}
+                onClick={() => {
+                  commitSnapshot();
+                  updateCrop({ aspect: opt.value, panX: 0, panY: 0 });
+                }}
+                className={`font-mono-num h-11 min-w-[56px] shrink-0 rounded-full border px-3.5 text-xs font-bold transition active:scale-95 ${
+                  sel
+                    ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-ink)]'
+                    : 'border-[var(--border-subtle)] bg-[var(--pill-bg)] text-[var(--ink-2)]'
+                }`}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Dedicated Horizon Straighten TickDial 2.0 (Direct Pan happens by dragging the photo!) */}
+        <TickDial
+          code="HORIZ."
+          label="Endireitar Horizonte"
+          value={recipe.crop.rotation}
+          min={CROP_BOUNDS.rotation.min}
+          max={CROP_BOUNDS.rotation.max}
+          step={CROP_BOUNDS.rotation.step}
+          unit="°"
+          defaultValue={0}
+          dragWidthPx={320}
+          onStartDrag={commitSnapshot}
+          onChange={(v) => updateCrop({ rotation: v })}
+        />
+
+        {/* Transform Pills + Live Dimensions (>= 44px) */}
+        <div className="flex items-center justify-between gap-1.5 px-3">
+          <div className="flex items-center gap-1.5">
             <button
               type="button"
               onClick={() => {
                 commitSnapshot();
                 updateCrop({ quarterTurns: (recipe.crop.quarterTurns + 1) % 4 });
               }}
-              className="font-mono-num flex h-11 items-center justify-center gap-1 text-[10px] text-[var(--ink-1)]"
+              aria-label="Girar 90 graus"
+              className="kino-pill flex h-11 items-center gap-1 px-3 text-xs font-semibold text-[var(--ink-1)]"
             >
-              <RotateCw className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>90°</span>
+              <RotateCw className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+              <span className="font-mono-num">90°</span>
             </button>
             <button
               type="button"
@@ -2260,12 +1818,14 @@ export function MobileGridDeck({
                 commitSnapshot();
                 updateCrop({ flipH: !recipe.crop.flipH });
               }}
-              className={`font-mono-num flex h-11 items-center justify-center gap-1 text-[10px] ${
-                recipe.crop.flipH ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'text-[var(--ink-2)]'
+              aria-label="Espelhar horizontal"
+              className={`kino-pill flex h-11 w-11 items-center justify-center ${
+                recipe.crop.flipH
+                  ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                  : 'text-[var(--ink-1)]'
               }`}
             >
-              <FlipHorizontal2 className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>H</span>
+              <FlipHorizontal2 className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
             </button>
             <button
               type="button"
@@ -2274,99 +1834,253 @@ export function MobileGridDeck({
                 commitSnapshot();
                 updateCrop({ flipV: !recipe.crop.flipV });
               }}
-              className={`font-mono-num flex h-11 items-center justify-center gap-1 text-[10px] ${
-                recipe.crop.flipV ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'text-[var(--ink-2)]'
+              aria-label="Espelhar vertical"
+              className={`kino-pill flex h-11 w-11 items-center justify-center ${
+                recipe.crop.flipV
+                  ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                  : 'text-[var(--ink-1)]'
               }`}
             >
-              <FlipVertical2 className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>V</span>
+              <FlipVertical2 className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
             </button>
-            <button
-              type="button"
-              disabled={recipe.crop.aspect === 'original'}
-              onClick={() =>
-                setCropDialTarget((cur) =>
-                  cur === 'rotation' ? 'panX' : cur === 'panX' ? 'panY' : 'rotation'
-                )
-              }
-              className={`font-mono-num h-11 text-[10px] font-semibold uppercase disabled:opacity-30 ${
-                effectiveCropDial !== 'rotation'
-                  ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                  : 'text-[var(--ink-2)]'
-              }`}
-            >
-              {effectiveCropDial === 'rotation' ? 'PAN' : effectiveCropDial.toUpperCase()}
-            </button>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {outDims && (
+              <span className="font-mono-num text-[11px] text-[var(--ink-3)]">
+                {outDims.outWidth}×{outDims.outHeight}
+              </span>
+            )}
             <button
               type="button"
               onClick={() => {
-                setCropDialTarget('rotation');
                 resetCrop();
+                onToast('Enquadramento restaurado.');
               }}
               aria-label="Resetar recorte"
-              className="flex h-11 items-center justify-center text-[var(--ink-2)]"
+              className="kino-pill flex h-11 w-11 items-center justify-center text-[var(--ink-2)] hover:text-[var(--ink-1)]"
             >
-              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+              <RotateCcw className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
             </button>
           </div>
         </div>
-      )}
+      </div>
+    );
+  };
 
-      {/* ─── MBL 4-CELL HARDWARE THUMB DECK ─── */}
-      <nav
-        aria-label="Modos do estúdio"
-        className="pb-safe grid grid-cols-4 divide-x divide-[var(--border-subtle)] border-t border-[var(--border-strong)] bg-[var(--surface-0)]"
+  return (
+    <>
+      <section
+        aria-label="Controles do estúdio"
+        className={
+          isLandscape
+            ? 'px-safe flex h-full w-[284px] shrink-0 flex-col border-l border-[var(--border-subtle)] bg-[var(--surface-1)]/92 backdrop-blur-md'
+            : 'flex shrink-0 flex-col bg-gradient-to-t from-[var(--surface-1)] via-[var(--surface-1)]/95 to-transparent'
+        }
       >
-        {(
-          [
-            { id: 'looks', idx: '01', label: 'LOOKS', val: activeLookLabel },
-            {
-              id: 'dial',
-              idx: '02',
-              label: 'DIAL',
-              val: activeControl ? activeControl.code : dialDomain.toUpperCase(),
-            },
-            { id: 'stack', idx: '03', label: 'STACK', val: `${activeLayersCount} LYR` },
-            {
-              id: 'crop',
-              idx: '04',
-              label: 'FRAME',
-              val: recipe.crop.aspect === 'original' ? 'ORIG' : recipe.crop.aspect,
-            },
-          ] as { id: MobileDeckTab; idx: string; label: string; val: string }[]
-        ).map((cell) => {
-          const sel = mobileDeckTab === cell.id;
-          return (
-            <button
-              key={cell.id}
-              type="button"
-              aria-current={sel ? 'page' : undefined}
-              onClick={() => handleDeckTab(cell.id)}
-              className={`relative min-h-[50px] px-2.5 py-2 text-left transition ${
-                sel ? 'bg-[var(--accent-soft)]' : 'bg-[var(--surface-0)] hover:bg-[var(--surface-1)]'
-              }`}
-            >
-              {sel && (
-                <span
-                  aria-hidden="true"
-                  className="absolute inset-x-0 top-0 h-[2px] bg-[var(--accent)]"
-                />
+        {/* ─── FLOATING CAPSULE THUMB-ZONE UTILITY STRIP (Portrait) ─── */}
+        {!isLandscape && (
+          <div className="flex justify-center px-3 pt-1 pb-1">
+            <div className="flex h-11 items-center gap-0.5 rounded-full border border-[var(--border-subtle)] bg-[var(--surface-1)]/92 px-1 shadow-lg backdrop-blur-md">
+              <button
+                type="button"
+                disabled={pastLen === 0}
+                onClick={undo}
+                aria-label="Desfazer"
+                className="flex h-11 w-11 items-center justify-center rounded-full text-[var(--ink-1)] transition hover:bg-[var(--pill-hover)] active:scale-90 disabled:opacity-30"
+              >
+                <Undo2 className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                disabled={futureLen === 0}
+                onClick={redo}
+                aria-label="Refazer"
+                className="flex h-11 w-11 items-center justify-center rounded-full text-[var(--ink-1)] transition hover:bg-[var(--pill-hover)] active:scale-90 disabled:opacity-30"
+              >
+                <Redo2 className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
+              </button>
+
+              <span className="h-4 w-px bg-[var(--border-subtle)]" aria-hidden="true" />
+
+              <button
+                type="button"
+                onClick={() =>
+                  pendingLayer
+                    ? handleDeckTab('looks')
+                    : activeFilmStock
+                      ? setCatalogOpen(true)
+                      : handleDeckTab('looks')
+                }
+                className="flex min-h-[44px] max-w-[136px] items-center gap-1.5 px-2.5 text-xs font-bold text-[var(--accent)]"
+                title={pendingLayer ? 'Prévia ativa — clique em + para adicionar à pilha' : 'Trocar película ou efeito'}
+              >
+                <span className="truncate">{activeLookLabel}</span>
+              </button>
+
+              {pendingLayer && mobileDeckTab !== 'looks' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleConfirmPending}
+                    aria-label={`Confirmar e adicionar ${pendingLayerName} à pilha`}
+                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--accent-ink)] shadow-[0_0_16px_var(--accent-soft)] transition active:scale-90"
+                  >
+                    <Plus className="h-5 w-5" strokeWidth={2.5} aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={clearPendingLayer}
+                    aria-label="Descartar prévia"
+                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-[var(--ink-2)] transition hover:text-[var(--ink-1)] active:scale-90"
+                  >
+                    <X className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+                  </button>
+                </>
               )}
-              <div className="font-mono-num flex items-center justify-between text-[9px] tracking-wider text-[var(--ink-3)] uppercase">
-                <span>{cell.label}</span>
-                <span>{cell.idx}</span>
-              </div>
-              <div
-                className={`font-mono-num mt-1 truncate text-[11px] font-semibold uppercase ${
-                  sel ? 'text-[var(--accent)]' : 'text-[var(--ink-1)]'
+
+              <span className="h-4 w-px bg-[var(--border-subtle)]" aria-hidden="true" />
+
+              <button
+                type="button"
+                aria-pressed={splitCompareEnabled}
+                onClick={toggleSplitCompare}
+                aria-label="Alternar comparação antes e depois"
+                className={`flex h-11 w-11 items-center justify-center rounded-full transition active:scale-90 ${
+                  splitCompareEnabled
+                    ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                    : 'text-[var(--ink-2)] hover:text-[var(--ink-1)]'
                 }`}
               >
-                {cell.val}
-              </div>
-            </button>
-          );
-        })}
-      </nav>
-    </section>
+                <SplitSquareHorizontal className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
+              </button>
+
+              <button
+                type="button"
+                aria-pressed={showHistogram}
+                onClick={toggleHistogram}
+                aria-label="Alternar histograma RGB"
+                className={`flex h-11 w-11 items-center justify-center rounded-full transition active:scale-90 ${
+                  showHistogram
+                    ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                    : 'text-[var(--ink-2)] hover:text-[var(--ink-1)]'
+                }`}
+              >
+                <BarChart3 className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
+              </button>
+
+              {activeFilmStock && (
+                <button
+                  type="button"
+                  aria-pressed={isSelectedFilmFav}
+                  onClick={() => toggleFavoriteFilm(activeFilmStock.id)}
+                  aria-label={isSelectedFilmFav ? 'Remover dos favoritos' : 'Favoritar película'}
+                  className="flex h-11 w-11 items-center justify-center rounded-full text-[var(--accent)] transition active:scale-90"
+                >
+                  <Star
+                    className="h-4 w-4"
+                    strokeWidth={1.5}
+                    fill={isSelectedFilmFav ? 'var(--accent)' : 'none'}
+                    aria-hidden="true"
+                  />
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Landscape Top Mode Tabs */}
+        {isLandscape && (
+          <nav
+            aria-label="Modos do estúdio"
+            className="grid shrink-0 grid-cols-4 gap-1 border-b border-[var(--border-subtle)] p-2"
+          >
+            {navItems.map((item) => {
+              const sel = mobileDeckTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-current={sel ? 'page' : undefined}
+                  onClick={() => handleDeckTab(item.id)}
+                  className={`flex min-h-[40px] items-center justify-center gap-1 rounded-full text-xs font-semibold transition ${
+                    sel
+                      ? 'bg-white/[0.14] text-[var(--ink-1)]'
+                      : 'text-[var(--ink-3)] hover:text-[var(--ink-2)]'
+                  }`}
+                >
+                  <span>{item.label}</span>
+                  {item.dirty && (
+                    <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent)]" aria-hidden="true" />
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+        )}
+
+        {/* Contextual Panel Content */}
+        <div className={isLandscape ? 'studio-scroll min-h-0 flex-1 overflow-y-auto' : ''}>
+          {renderPanelContent()}
+        </div>
+
+        {/* Portrait Bottom Capsule Navigation */}
+        {!isLandscape && (
+          <nav
+            aria-label="Modos do estúdio"
+            className="pb-safe grid grid-cols-4 gap-1 border-t border-[var(--border-subtle)] bg-[var(--surface-1)] px-2 pt-1.5"
+          >
+            {navItems.map((item) => {
+              const sel = mobileDeckTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-current={sel ? 'page' : undefined}
+                  onClick={() => handleDeckTab(item.id)}
+                  className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-full text-xs font-semibold transition active:scale-95 ${
+                    sel
+                      ? 'bg-white/[0.14] text-[var(--ink-1)]'
+                      : 'text-[var(--ink-3)] hover:text-[var(--ink-2)]'
+                  }`}
+                >
+                  <span>{item.label}</span>
+                  {item.dirty && (
+                    <span
+                      aria-hidden="true"
+                      className="h-1.5 w-1.5 rounded-full bg-[var(--accent)]"
+                    />
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+        )}
+
+        {/* Stack append hint when armed */}
+        {studioMode === 'layers' && addLayerArmed && mobileDeckTab === 'looks' && (
+          <div className="sr-only" role="status">
+            {pendingLayerName
+              ? `Prévia de ${pendingLayerName} ativa. Toque em + para adicionar à pilha.`
+              : 'Modo Pilha ativo: toque em um look para testar e confirme no botão +.'}
+          </div>
+        )}
+      </section>
+
+      {/* Full 68-Film 2-Column Catalog Modal */}
+      <FilmCatalogModal
+        open={catalogOpen}
+        onClose={() => setCatalogOpen(false)}
+        activeStockId={
+          pendingLayer?.kind === 'film' && pendingLayer.film
+            ? pendingLayer.film.stock
+            : (activeFilmStock?.id ?? null)
+        }
+        thumbnails={thumbnails}
+        onSelectStock={handlePickFilm}
+      />
+    </>
   );
-}
+});
+
+export default MobileGridDeck;

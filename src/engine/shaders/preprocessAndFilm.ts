@@ -115,8 +115,8 @@ void main() {
     col = acc;
   }
 
-  // Optional unsharp mask sharpen
-  if (u_sharpen > 0.01) {
+  // Optional unsharp mask sharpen (skip when strong Gaussian blur is active to prevent inverted halos)
+  if (u_sharpen > 0.01 && u_blur <= 0.05) {
     float r = 1.15 * (max(u_outRes.x, u_outRes.y) / 1000.0);
     vec3 blurN = (
       sampleSrc(fullUv + vec2(r, 0.0) * px) +
@@ -165,15 +165,14 @@ void main() {
     col = mix(vec3(l), col, 1.0 + amt);
   }
 
-  // Hue & Saturation
+  // Hue & Saturation (scale HDR headroom proportionally so hue rotation doesn't tint highlights)
   if (abs(u_hue) > 0.5 || abs(u_saturation) > 0.5) {
-    vec3 clamped = clamp(col, 0.0, 1.0);
-    vec3 hsl = rgb2hsl(clamped);
+    float peak = max(1.0, max(col.r, max(col.g, col.b)));
+    vec3 normCol = clamp(col / peak, 0.0, 1.0);
+    vec3 hsl = rgb2hsl(normCol);
     hsl.x = fract(hsl.x + u_hue / 360.0);
     hsl.y = clamp(hsl.y * (1.0 + u_saturation * 0.01), 0.0, 1.0);
-    vec3 rgbOut = hsl2rgb(hsl);
-    // Preserve any HDR highlight excess above 1.0
-    col = rgbOut + max(col - 1.0, 0.0);
+    col = hsl2rgb(hsl) * peak;
   }
 
   if (u_invert == 1) {
@@ -272,9 +271,9 @@ void main() {
   // 1b. Selective 3-band spectral HSL response (R/Skin, G/Foliage, B/Sky)
   // Runs BEFORE monochrome conversion so B&W IR (Wood Effect) & Ortho work authentically!
   if (u_hasHslAdjust == 1) {
-    vec3 excess = max(col - 1.0, 0.0);
-    vec3 clamped = clamp(col, 0.0, 1.0);
-    vec3 hsl = rgb2hsl(clamped);
+    float peak = max(1.0, max(col.r, max(col.g, col.b)));
+    vec3 normCol = clamp(col / peak, 0.0, 1.0);
+    vec3 hsl = rgb2hsl(normCol);
     float chromaGate = smoothstep(0.05, 0.26, hsl.y);
     if (chromaGate > 0.001) {
       float hDeg = hsl.x * 360.0;
@@ -287,7 +286,7 @@ void main() {
       hsl.x = fract(hsl.x + dHue / 360.0);
       hsl.y = clamp(hsl.y * (1.0 + dSat), 0.0, 1.0);
       hsl.z = clamp(hsl.z + dLum * (0.25 + 0.75 * hsl.z) * (1.0 - hsl.z * 0.35), 0.0, 1.0);
-      col = hsl2rgb(hsl) + excess;
+      col = hsl2rgb(hsl) * peak;
     }
   }
 
@@ -367,22 +366,24 @@ void main() {
     col = 1.0 - (1.0 - clamp(col, 0.0, 1.0)) * (1.0 - clamp(hal, 0.0, 1.0));
   }
 
-  fragColor = finishEffect(clamp(base, 0.0, 1.0), clamp(col, 0.0, 1.0), fullUv, u_fullRes);
+  fragColor = finishEffect(max(base, 0.0), clamp(col, 0.0, 1.0), fullUv, u_fullRes);
 }
 `;
 
 /**
- * Dedicated 3D .cube LUT Layer Shader (can be placed anywhere in the layer stack with Blend + Mask!)
+ * Dedicated 3D .cube LUT Layer Shader using native WebGL2 TEXTURE_3D hardware trilinear lookup
+ * (supports up to 65³+ DaVinci/Premiere LUTs with 1 texture fetch and zero 2D strip limits).
  */
 export const LUT_LAYER_FRAG = `#version 300 es
 precision highp float;
 precision highp int;
+precision highp sampler3D;
 
 in vec2 v_uv;
 out vec4 fragColor;
 
 uniform sampler2D u_tex;
-uniform sampler2D u_lutTex;
+uniform sampler3D u_lutTex;
 uniform float u_lutSize;
 uniform vec3 u_domainMin;
 uniform vec3 u_domainMax;
@@ -397,20 +398,8 @@ vec3 sampleLut3D(vec3 color) {
   float size = u_lutSize;
   vec3 span = max(u_domainMax - u_domainMin, vec3(1e-5));
   vec3 c = clamp((color - u_domainMin) / span, 0.0, 1.0);
-  float bCoord = c.b * (size - 1.0);
-  float b0 = floor(bCoord);
-  float b1 = min(size - 1.0, b0 + 1.0);
-  float bFrac = bCoord - b0;
-
-  float rCoord = (c.r * (size - 1.0) + 0.5) / (size * size);
-  float gCoord = (c.g * (size - 1.0) + 0.5) / size;
-
-  vec2 uv0 = vec2(b0 / size + rCoord, gCoord);
-  vec2 uv1 = vec2(b1 / size + rCoord, gCoord);
-
-  vec3 s0 = texture(u_lutTex, uv0).rgb;
-  vec3 s1 = texture(u_lutTex, uv1).rgb;
-  return mix(s0, s1, bFrac);
+  vec3 uvw = (c * (size - 1.0) + 0.5) / size;
+  return texture(u_lutTex, uvw).rgb;
 }
 
 void main() {

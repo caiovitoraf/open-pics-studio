@@ -6,17 +6,20 @@ import {
   Image as ImageIcon,
   Loader2,
   Share2,
+  X,
 } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   buildDefaultGalleryCaption,
   computeExportDimensions,
-  copyBlobToClipboard,
+  copyPromiseToClipboard,
+  isWebpEncodingSupported,
   renderFullResolutionExport,
   runBatchExport,
   shareExportedBlob,
   triggerBlobDownload,
   willRecipeUseTiling,
+  type ExportResult,
 } from '../engine/ExportPipeline';
 import type { LoadedImageSource } from '../engine/ImageLoader';
 import type { StoredLutRecord } from '../engine/lutStorage';
@@ -28,16 +31,30 @@ import { StudioDialog } from './StudioDialog';
 interface ExportModalProps {
   imageSource: LoadedImageSource | null;
   luts: StoredLutRecord[];
+  previewThumbUrl?: string | null;
   onToast: (msg: string) => void;
 }
 
-export function ExportModal({ imageSource, luts, onToast }: ExportModalProps) {
+const PAPER_SWATCHES = [
+  { color: '#ffffff', label: 'Branco', ink: '#18181b' },
+  { color: '#f4f1ea', label: 'Creme', ink: '#292524' },
+  { color: '#0a0a0d', label: 'Preto', ink: '#d4d4d8' },
+] as const;
+
+export function ExportModal({ imageSource, luts, previewThumbUrl, onToast }: ExportModalProps) {
   const open = useEditorStore((s) => s.exportModalOpen);
   if (!open) return null;
-  return <ExportModalInner imageSource={imageSource} luts={luts} onToast={onToast} />;
+  return (
+    <ExportModalInner
+      imageSource={imageSource}
+      luts={luts}
+      previewThumbUrl={previewThumbUrl}
+      onToast={onToast}
+    />
+  );
 }
 
-function ExportModalInner({ imageSource, luts, onToast }: ExportModalProps) {
+function ExportModalInner({ imageSource, luts, previewThumbUrl, onToast }: ExportModalProps) {
   const open = useEditorStore((s) => s.exportModalOpen);
   const setOpen = useEditorStore((s) => s.setExportModalOpen);
   const recipe = useEditorStore((s) => s.recipe);
@@ -49,7 +66,26 @@ function ExportModalInner({ imageSource, luts, onToast }: ExportModalProps) {
   const [progress, setProgress] = useState(0);
   const [batchStatus, setBatchStatus] = useState<string | null>(null);
   const [lastInfo, setLastInfo] = useState<string | null>(null);
+  const [pendingShare, setPendingShare] = useState<ExportResult | null>(null);
   const batchInputRef = useRef<HTMLInputElement>(null);
+  const abortRef = useRef<AbortController | null>(null);
+
+  const webpSupported = useMemo(() => isWebpEncodingSupported(), []);
+
+  // Cancel any in-flight export if the modal closes/unmounts
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+      abortRef.current = null;
+    };
+  }, []);
+
+  // Automatically migrate away from WebP if browser doesn't support encoding WebP (Safari)
+  useEffect(() => {
+    if (!webpSupported && options.format === 'image/webp') {
+      updateOptions({ format: 'image/jpeg' });
+    }
+  }, [options.format, updateOptions, webpSupported]);
 
   const dims = imageSource
     ? computeExportDimensions(imageSource.meta.width, imageSource.meta.height, recipe, options)
@@ -70,382 +106,519 @@ function ExportModalInner({ imageSource, luts, onToast }: ExportModalProps) {
       ? (estMegapixels * 1.45).toFixed(1)
       : (estMegapixels * (0.18 + (options.quality - 0.8) * 1.8)).toFixed(1);
 
+  const handleCancel = () => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+  };
+
+  const handleClose = () => {
+    handleCancel();
+    setPendingShare(null);
+    setOpen(false);
+  };
+
   const handleExport = async (mode: 'download' | 'share' | 'copy') => {
     if (!imageSource || busy) return;
+    const ac = new AbortController();
+    abortRef.current = ac;
     setBusy(true);
     setProgress(5);
     setLastInfo(null);
-    try {
+    setPendingShare(null);
+
+    const runRender = async () => {
       if (options.borderEnabled && options.borderCaption && typeof document !== 'undefined') {
         await document.fonts?.ready;
       }
-      const res = await renderFullResolutionExport(
-        imageSource.fullBitmap,
+      return renderFullResolutionExport(
+        imageSource,
         imageSource.meta.name,
         recipe,
         options,
         luts,
-        setProgress
+        setProgress,
+        ac.signal
       );
+    };
+
+    try {
+      if (mode === 'copy') {
+        // Safari-safe: pass Promise<Blob> synchronously inside the click gesture!
+        let resultRef: ExportResult | null = null;
+        const blobPromise = runRender().then((res) => {
+          resultRef = res;
+          return res.blob;
+        });
+        const ok = await copyPromiseToClipboard(blobPromise);
+        if (resultRef) {
+          const r = resultRef as ExportResult;
+          const mb = (r.blob.size / (1024 * 1024)).toFixed(2);
+          setLastInfo(`${r.width}×${r.height}px · ${mb} MB`);
+        }
+        onToast(ok ? 'Imagem copiada em alta resolução.' : 'Clipboard indisponível neste navegador.');
+        return;
+      }
+
+      const res = await runRender();
       const mb = (res.blob.size / (1024 * 1024)).toFixed(2);
       setLastInfo(
-        `${res.width}×${res.height}px · ${mb} MB${res.usedTiling ? ' (Full-Res em blocos)' : ''}`
+        `${res.width}×${res.height}px · ${mb} MB${res.usedTiling ? ' · Blocos' : ''}${
+          res.cappedForPlatform ? ' · Ajustado p/ limite do navegador' : ''
+        }`
       );
 
-      if (mode === 'copy') {
-        const ok = await copyBlobToClipboard(res.blob);
-        onToast(ok ? 'Imagem copiada em alta resolução.' : 'Clipboard indisponível neste navegador.');
-      } else if (mode === 'share') {
-        const shared = await shareExportedBlob(res.blob, res.filename);
-        if (!shared) {
-          triggerBlobDownload(res.blob, res.filename);
-          onToast(`Baixado em alta resolução (${res.width}×${res.height}px)`);
-        } else {
-          onToast('Compartilhado em resolução máxima.');
+      if (mode === 'share') {
+        try {
+          const shared = await shareExportedBlob(res.blob, res.filename);
+          if (!shared) {
+            triggerBlobDownload(res.blob, res.filename);
+            onToast(`Baixado em alta resolução (${res.width}×${res.height}px)`);
+          } else {
+            onToast('Compartilhado em resolução máxima.');
+          }
+        } catch (shareErr) {
+          if (shareErr instanceof DOMException && shareErr.name === 'AbortError') {
+            return; // User cancelled native share sheet — never show an error toast
+          }
+          // Transient user activation expired on iOS/Android during long render -> 1-tap synchronous share button!
+          setPendingShare(res);
+          onToast('Arquivo pronto! Toque em "Compartilhar agora" para abrir a galeria/apps.');
         }
       } else {
         triggerBlobDownload(res.blob, res.filename);
         onToast(`Exportado: ${res.filename} (${res.width}×${res.height}px)`);
       }
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Erro ao exportar imagem.');
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        onToast('Exportação cancelada.');
+      } else {
+        onToast(err instanceof Error ? err.message : 'Erro ao exportar imagem.');
+      }
     } finally {
+      abortRef.current = null;
       setBusy(false);
+    }
+  };
+
+  const handleConfirmPendingShare = async () => {
+    if (!pendingShare) return;
+    try {
+      const shared = await shareExportedBlob(pendingShare.blob, pendingShare.filename);
+      if (!shared) {
+        triggerBlobDownload(pendingShare.blob, pendingShare.filename);
+      }
+      setPendingShare(null);
+      onToast('Compartilhado com sucesso.');
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      triggerBlobDownload(pendingShare.blob, pendingShare.filename);
+      setPendingShare(null);
+      onToast('Compartilhamento indisponível — arquivo baixado.');
     }
   };
 
   const handleBatchFiles = async (files: FileList | null) => {
     if (!files || files.length === 0 || busy) return;
+    const ac = new AbortController();
+    abortRef.current = ac;
     setBusy(true);
     setBatchStatus(`Preparando ${files.length} fotos…`);
     try {
       const arr = Array.from(files);
-      const zipBlob = await runBatchExport(arr, recipe, options, luts, (idx, total, name) => {
-        setBatchStatus(`Processando ${idx}/${total}: ${name}`);
-        setProgress(Math.round((idx / total) * 100));
-      });
-      triggerBlobDownload(zipBlob, `openpics-lote-${arr.length}-fotos.zip`);
-      onToast(`Lote de ${arr.length} fotos exportado em resolução original.`);
+      const batch = await runBatchExport(
+        arr,
+        recipe,
+        options,
+        luts,
+        (idx, total, name) => {
+          setBatchStatus(`Processando ${idx}/${total}: ${name}`);
+          setProgress(Math.round((idx / total) * 100));
+        },
+        ac.signal
+      );
+      triggerBlobDownload(batch.blob, `openpics-lote-${batch.succeeded}-fotos.zip`);
+      onToast(
+        batch.failed.length > 0
+          ? `Lote concluído: ${batch.succeeded} exportadas, ${batch.failed.length} ignoradas.`
+          : `Lote de ${batch.succeeded} fotos exportado em resolução original.`
+      );
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Erro no processamento em lote.');
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        onToast('Processamento em lote cancelado.');
+      } else {
+        onToast(err instanceof Error ? err.message : 'Erro no processamento em lote.');
+      }
     } finally {
+      abortRef.current = null;
       setBusy(false);
       setBatchStatus(null);
       setProgress(0);
     }
   };
 
+  const formatOptions: { id: ExportFormat; label: string; note: string }[] = [
+    { id: 'image/jpeg', label: 'JPEG', note: 'Ágil e leve' },
+    { id: 'image/png', label: 'PNG', note: 'Sem perdas' },
+    ...(webpSupported ? [{ id: 'image/webp' as ExportFormat, label: 'WebP', note: 'Compacto' }] : []),
+  ];
+
+  const captionPreview =
+    options.customCaption?.trim() || buildDefaultGalleryCaption(recipe, dims.width, dims.height);
+  const paperInk =
+    PAPER_SWATCHES.find((p) => p.color === options.borderColor)?.ink ?? '#292524';
+
+  const footerNode = (
+    <div className="space-y-2">
+      {busy && (
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between text-xs text-[var(--ink-2)]">
+            <span className="truncate">{batchStatus ?? 'Renderizando em alta resolução…'}</span>
+            <span className="font-mono-num font-bold text-[var(--accent)]">{progress}%</span>
+          </div>
+          <progress value={progress} max={100} className="studio-progress" />
+        </div>
+      )}
+
+      {pendingShare ? (
+        <div className="flex gap-2">
+          <button
+            type="button"
+            onClick={handleConfirmPendingShare}
+            className="flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-full bg-[var(--accent)] px-5 text-sm font-bold text-[var(--accent-ink)]"
+          >
+            <Share2 className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+            <span>Compartilhar agora</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              triggerBlobDownload(pendingShare.blob, pendingShare.filename);
+              setPendingShare(null);
+            }}
+            className="kino-pill min-h-[46px] px-4 text-xs font-semibold text-[var(--ink-1)]"
+          >
+            Baixar
+          </button>
+        </div>
+      ) : busy ? (
+        <button
+          type="button"
+          onClick={handleCancel}
+          className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-full border border-[var(--danger-tone)] bg-[var(--danger-soft)] px-4 text-sm font-bold text-[var(--danger-tone)]"
+        >
+          <X className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+          <span>Cancelar exportação</span>
+        </button>
+      ) : (
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            disabled={!imageSource}
+            onClick={() => handleExport('download')}
+            className="flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-full bg-[var(--accent)] px-5 text-sm font-bold text-[var(--accent-ink)] transition hover:brightness-110 active:scale-[0.98] disabled:opacity-40"
+          >
+            <span>Baixar HD</span>
+            <ArrowUpRight className="h-4 w-4" strokeWidth={2} aria-hidden="true" />
+          </button>
+          {canCopyClipboard && (
+            <button
+              type="button"
+              disabled={!imageSource}
+              onClick={() => handleExport('copy')}
+              aria-label="Copiar imagem em alta resolução"
+              className="kino-pill flex min-h-[46px] items-center justify-center gap-1.5 px-4 text-xs font-semibold text-[var(--ink-1)] disabled:opacity-40"
+            >
+              <ClipboardCopy className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
+              <span className="hidden sm:inline">Copiar</span>
+            </button>
+          )}
+          {canWebShare && (
+            <button
+              type="button"
+              disabled={!imageSource}
+              onClick={() => handleExport('share')}
+              aria-label="Compartilhar foto"
+              className="kino-pill flex min-h-[46px] items-center justify-center gap-1.5 px-4 text-xs font-semibold text-[var(--ink-1)] disabled:opacity-40"
+            >
+              <Share2 className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
+              <span>Enviar</span>
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+
   return (
     <StudioDialog
       open={open}
-      onClose={() => setOpen(false)}
+      onClose={handleClose}
       title="Exportar em Alta Resolução"
-      subtitle="Renderização dedicada na resolução nativa — 100% local, sem compressão forçada."
+      subtitle="Renderização dedicada na GPU — 100% local, sem upload."
+      footer={footerNode}
     >
-      <div className="space-y-4">
-        {/* Spec Diagnostics Row */}
-        <div className="flex items-center justify-between gap-3 border border-[var(--accent-border)] bg-[var(--accent-soft)] px-3.5 py-2.5">
-          <div className="flex items-center gap-2.5">
-            <ImageIcon className="h-4 w-4 shrink-0 text-[var(--accent)]" aria-hidden="true" />
+      <div className="divide-y divide-[var(--border-subtle)]">
+        {/* Spec Summary */}
+        <div className="flex items-center justify-between gap-3 pb-4">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[var(--accent-soft)] text-[var(--accent)]">
+              <ImageIcon className="h-5 w-5" strokeWidth={1.5} aria-hidden="true" />
+            </div>
             <div>
-              <div className="font-mono-num text-xs font-semibold text-[var(--ink-1)]">
-                {dims.finalWidth} × {dims.finalHeight} PX · ~{estMb} MB
+              <div className="font-mono-num text-sm font-bold text-[var(--ink-1)]">
+                {dims.finalWidth} × {dims.finalHeight} px · ~{estMb} MB
               </div>
-              <div className="text-[11px] text-[var(--ink-2)]">
+              <div className="text-xs text-[var(--ink-2)]">
                 {soloLayerId
-                  ? 'Modo Solo ativo no preview — a exportação inclui todas as camadas visíveis.'
+                  ? 'Modo Solo ativo no preview — exporta todas as camadas visíveis.'
                   : willUseTiling
-                    ? 'Full-Res em blocos automático (sem emendas p/ fotos grandes)'
+                    ? 'Exportação em blocos sem emendas ativada'
                     : 'Renderização GPU nativa em passo único'}
               </div>
             </div>
           </div>
-          {options.format === 'image/png' && (
-            <span className="font-mono-num shrink-0 border border-[var(--lut-tone)] px-1.5 py-0.5 text-[9px] font-bold text-[var(--lut-tone)]">
-              LOSSLESS
+          {lastInfo && (
+            <span className="font-mono-num inline-flex items-center gap-1 rounded-full bg-[var(--lut-soft)] px-2.5 py-1 text-[11px] font-bold text-[var(--status-success)]">
+              <Check className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
+              OK
             </span>
           )}
         </div>
 
-        {/* Format Selection Grid */}
-        <div className="space-y-1.5">
-          <span className="font-mono-num text-[10px] font-semibold tracking-wider text-[var(--ink-3)] uppercase">
-            FORMATO
-          </span>
-          <div className="grid grid-cols-3 divide-x divide-[var(--border-strong)] border border-[var(--border-strong)]">
-            {(
-              [
-                { id: 'image/png', label: 'PNG', sub: 'Sem perdas' },
-                { id: 'image/jpeg', label: 'JPEG', sub: 'Compacto' },
-                { id: 'image/webp', label: 'WebP', sub: 'Moderno' },
-              ] as { id: ExportFormat; label: string; sub: string }[]
-            ).map((f) => (
-              <button
-                key={f.id}
-                type="button"
-                aria-pressed={options.format === f.id}
-                onClick={() => updateOptions({ format: f.id })}
-                className={`px-3 py-2 text-left transition ${
-                  options.format === f.id
-                    ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                    : 'bg-[var(--surface-0)] text-[var(--ink-2)] hover:bg-[var(--surface-2)]'
-                }`}
-              >
-                <div className="font-mono-num text-xs font-semibold">{f.label}</div>
-                <div className="text-[10px] opacity-80">{f.sub}</div>
-              </button>
-            ))}
+        {/* Format & Quality */}
+        <div className="space-y-3 py-4">
+          <div className="text-xs font-bold tracking-wider text-[var(--ink-3)] uppercase">
+            Formato
           </div>
-        </div>
-
-        {options.format !== 'image/png' && (
-          <SliderRow
-            label="Qualidade de Compressão"
-            value={Math.round(options.quality * 100)}
-            min={80}
-            max={100}
-            step={1}
-            unit="%"
-            defaultValue={95}
-            onChange={(v) => updateOptions({ quality: v / 100 })}
-          />
-        )}
-
-        {/* Scale Mode Grid */}
-        <div className="space-y-1.5">
-          <span className="font-mono-num text-[10px] font-semibold tracking-wider text-[var(--ink-3)] uppercase">
-            ESCALA / RESOLUÇÃO
-          </span>
-          <div className="grid grid-cols-3 divide-x divide-[var(--border-strong)] border border-[var(--border-strong)]">
-            {(
-              [
-                { id: '1x', label: '1× NATIVO', sub: 'Tamanho real' },
-                { id: '2x-crisp', label: '2× CRISP', sub: 'Ideal p/ Dither' },
-                { id: 'custom', label: 'CUSTOM', sub: 'Largura fixa' },
-              ] as const
-            ).map((s) => (
-              <button
-                key={s.id}
-                type="button"
-                aria-pressed={options.scaleMode === s.id}
-                onClick={() => updateOptions({ scaleMode: s.id })}
-                className={`px-3 py-2 text-left transition ${
-                  options.scaleMode === s.id
-                    ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                    : 'bg-[var(--surface-0)] text-[var(--ink-2)] hover:bg-[var(--surface-2)]'
-                }`}
-              >
-                <div className="font-mono-num text-[11px] font-semibold">{s.label}</div>
-                <div className="text-[10px] opacity-80">{s.sub}</div>
-              </button>
-            ))}
+          <div className={`grid gap-2 ${formatOptions.length === 2 ? 'grid-cols-2' : 'grid-cols-3'}`}>
+            {formatOptions.map((fmt) => {
+              const sel = options.format === fmt.id;
+              return (
+                <button
+                  key={fmt.id}
+                  type="button"
+                  aria-pressed={sel}
+                  onClick={() => updateOptions({ format: fmt.id })}
+                  className={`flex min-h-[52px] flex-col items-center justify-center rounded-2xl border px-2 py-2 transition active:scale-95 ${
+                    sel
+                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                      : 'border-[var(--border-subtle)] bg-[var(--surface-2)] text-[var(--ink-1)]'
+                  }`}
+                >
+                  <span className="font-mono-num text-xs font-bold">{fmt.label}</span>
+                  <span className="text-[11px] text-[var(--ink-3)]">{fmt.note}</span>
+                </button>
+              );
+            })}
           </div>
-          {options.scaleMode === 'custom' && (
-            <div className="pt-1">
-              <SliderRow
-                label="Largura Final"
-                value={options.customWidth ?? 2400}
-                min={600}
-                max={6000}
-                step={100}
-                unit="px"
-                defaultValue={2400}
-                onChange={(customWidth) => updateOptions({ customWidth })}
-              />
-            </div>
+
+          {options.format !== 'image/png' && (
+            <SliderRow
+              label="Qualidade de Compressão"
+              value={Math.round(options.quality * 100)}
+              min={70}
+              max={100}
+              step={1}
+              unit="%"
+              defaultValue={95}
+              onChange={(v) => updateOptions({ quality: v / 100 })}
+            />
           )}
         </div>
 
-        {/* Gallery Border */}
-        <div className="space-y-3 border border-[var(--border-strong)] bg-[var(--surface-0)] p-3">
-          <ToggleRow
-            label="Moldura de Galeria (Passe-partout)"
-            description="Adiciona margem limpa ao redor da foto"
-            checked={options.borderEnabled}
-            onChange={(borderEnabled) => updateOptions({ borderEnabled })}
-          />
-          {options.borderEnabled && (
-            <div className="space-y-3 border-t border-[var(--border-subtle)] pt-3">
-              <div className="flex justify-center">
-                <div
-                  style={{
-                    background: options.borderColor,
-                    padding: `${Math.round(options.borderPadding * 140)}px`,
-                    aspectRatio:
-                      options.borderRatio === '1:1'
-                        ? '1 / 1'
-                        : options.borderRatio === '4:5'
-                          ? '4 / 5'
-                          : `${dims.width || 4} / ${dims.height || 5}`,
-                  }}
-                  className="flex h-28 flex-col items-center justify-center border border-[var(--border-strong)]"
+        {/* Scale */}
+        <div className="space-y-3 py-4">
+          <div className="text-xs font-bold tracking-wider text-[var(--ink-3)] uppercase">
+            Escala
+          </div>
+          <div className="grid grid-cols-3 gap-2">
+            {(
+              [
+                { id: '1x', label: '1× Nativa', note: `${dims.baseWidth}px` },
+                { id: '2x-crisp', label: '2× Crisp', note: 'Pixel/Dither' },
+                { id: 'custom', label: 'Largura', note: `${options.customWidth}px` },
+              ] as const
+            ).map((sc) => {
+              const sel = options.scaleMode === sc.id;
+              return (
+                <button
+                  key={sc.id}
+                  type="button"
+                  aria-pressed={sel}
+                  onClick={() => updateOptions({ scaleMode: sc.id })}
+                  className={`flex min-h-[52px] flex-col items-center justify-center rounded-2xl border px-2 py-2 transition active:scale-95 ${
+                    sel
+                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                      : 'border-[var(--border-subtle)] bg-[var(--surface-2)] text-[var(--ink-1)]'
+                  }`}
                 >
-                  <div className="h-full w-full bg-zinc-800" />
+                  <span className="text-xs font-bold">{sc.label}</span>
+                  <span className="font-mono-num text-[11px] text-[var(--ink-3)]">{sc.note}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {options.scaleMode === 'custom' && (
+            <SliderRow
+              label="Largura Personalizada"
+              value={options.customWidth ?? 2400}
+              min={600}
+              max={6000}
+              step={100}
+              unit="px"
+              defaultValue={2400}
+              onChange={(v) => updateOptions({ customWidth: v })}
+            />
+          )}
+        </div>
+
+        {/* Live Gallery Frame Passe-Partout */}
+        <div className="space-y-3 py-4">
+          <ToggleRow
+            label="Moldura de Galeria (Passe-Partout)"
+            description="Borda fine-art com preview real da foto editada"
+            checked={options.borderEnabled}
+            onChange={(v) => updateOptions({ borderEnabled: v })}
+          />
+
+          {options.borderEnabled && (
+            <div className="space-y-3.5 pt-1">
+              {/* REAL LIVE PHOTO PREVIEW INSIDE PASSE-PARTOUT (no more static bg-zinc-800!) */}
+              <div className="flex items-center justify-center rounded-2xl bg-[var(--surface-0)] p-5">
+                <div
+                  className="flex w-44 flex-col items-center shadow-2xl transition-colors"
+                  style={{
+                    backgroundColor: options.borderColor,
+                    padding: `${Math.round(8 + options.borderPadding * 110)}px`,
+                    paddingBottom: options.borderCaption
+                      ? `${Math.round(6 + options.borderPadding * 65)}px`
+                      : undefined,
+                  }}
+                >
+                  <div className="aspect-[4/5] w-full overflow-hidden bg-[var(--surface-2)]">
+                    {previewThumbUrl ? (
+                      <img
+                        src={previewThumbUrl}
+                        alt="Prévia da foto na moldura de galeria"
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <div className="flex h-full w-full items-center justify-center text-xs text-[var(--ink-3)]">
+                        Prévia
+                      </div>
+                    )}
+                  </div>
                   {options.borderCaption && (
-                    <span
-                      className={`font-mono-num mt-1 max-w-full truncate text-[6px] tracking-wider ${
-                        options.borderColor === '#0a0a0d' ? 'text-zinc-400' : 'text-zinc-600'
-                      }`}
+                    <div
+                      className="font-mono-num mt-2 w-full truncate text-center text-[10px] font-bold tracking-wider uppercase"
+                      style={{ color: paperInk }}
                     >
-                      {options.customCaption?.trim() ||
-                        buildDefaultGalleryCaption(recipe, dims.width, dims.height)}
-                    </span>
+                      {captionPreview}
+                    </div>
                   )}
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs text-[var(--ink-2)]">Papel</span>
-                <div className="flex gap-1">
-                  {(
-                    [
-                      { c: '#ffffff', label: 'Branco' },
-                      { c: '#f4f1ea', label: 'Creme' },
-                      { c: '#0a0a0d', label: 'Preto' },
-                    ] as const
-                  ).map((item) => (
+              {/* Paper Swatches */}
+              <div className="grid grid-cols-3 gap-2">
+                {PAPER_SWATCHES.map((sw) => {
+                  const sel = options.borderColor === sw.color;
+                  return (
                     <button
-                      key={item.c}
+                      key={sw.color}
                       type="button"
-                      aria-pressed={options.borderColor === item.c}
-                      onClick={() => updateOptions({ borderColor: item.c })}
-                      className={`flex min-h-[38px] items-center gap-1.5 rounded-[2px] border px-2.5 py-1 text-[11px] lg:min-h-[30px] lg:px-2 ${
-                        options.borderColor === item.c
-                          ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--ink-1)]'
-                          : 'border-[var(--border-subtle)] text-[var(--ink-2)]'
+                      aria-pressed={sel}
+                      onClick={() => updateOptions({ borderColor: sw.color })}
+                      className={`flex min-h-[44px] items-center justify-center gap-2 rounded-full border text-xs font-semibold transition ${
+                        sel
+                          ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                          : 'border-[var(--border-subtle)] bg-[var(--surface-2)] text-[var(--ink-1)]'
                       }`}
                     >
                       <span
-                        className="h-2.5 w-2.5 border border-white/30"
-                        style={{ background: item.c }}
+                        className="h-3.5 w-3.5 rounded-full border border-white/30"
+                        style={{ backgroundColor: sw.color }}
+                        aria-hidden="true"
                       />
-                      {item.label}
+                      <span>{sw.label}</span>
                     </button>
-                  ))}
-                </div>
+                  );
+                })}
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs text-[var(--ink-2)]">Quadro</span>
-                <div className="flex gap-1">
-                  {(['auto', '4:5', '1:1'] as const).map((r) => (
+              {/* Frame Ratio */}
+              <div className="grid grid-cols-3 gap-2">
+                {(
+                  [
+                    { id: 'auto', label: 'Auto' },
+                    { id: '1:1', label: '1:1' },
+                    { id: '4:5', label: '4:5' },
+                  ] as const
+                ).map((r) => {
+                  const sel = options.borderRatio === r.id;
+                  return (
                     <button
-                      key={r}
+                      key={r.id}
                       type="button"
-                      aria-pressed={options.borderRatio === r}
-                      onClick={() => updateOptions({ borderRatio: r })}
-                      className={`font-mono-num min-h-[38px] rounded-[2px] border px-3 py-1 text-[10px] uppercase lg:min-h-[30px] lg:px-2.5 ${
-                        options.borderRatio === r
+                      aria-pressed={sel}
+                      onClick={() => updateOptions({ borderRatio: r.id })}
+                      className={`font-mono-num min-h-[44px] rounded-full border text-xs font-bold transition ${
+                        sel
                           ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
-                          : 'border-[var(--border-subtle)] text-[var(--ink-2)]'
+                          : 'border-[var(--border-subtle)] bg-[var(--surface-2)] text-[var(--ink-2)]'
                       }`}
                     >
-                      {r === 'auto' ? 'AUTO' : r}
+                      {r.label}
                     </button>
-                  ))}
-                </div>
+                  );
+                })}
               </div>
 
               <SliderRow
-                label="Espessura da Margem"
+                label="Margem da Moldura"
                 value={Math.round(options.borderPadding * 100)}
-                min={3}
+                min={2}
                 max={15}
                 step={1}
                 unit="%"
                 defaultValue={6}
                 onChange={(v) => updateOptions({ borderPadding: v / 100 })}
               />
+
               <ToggleRow
-                label="Assinatura Técnica Discreta"
+                label="Legenda Técnica na Moldura"
                 checked={options.borderCaption}
-                onChange={(borderCaption) => updateOptions({ borderCaption })}
+                onChange={(v) => updateOptions({ borderCaption: v })}
               />
+
               {options.borderCaption && (
                 <input
                   type="text"
-                  aria-label="Legenda técnica da moldura de galeria"
-                  value={options.customCaption ?? ''}
+                  aria-label="Legenda personalizada da moldura"
+                  value={options.customCaption}
                   onChange={(e) => updateOptions({ customCaption: e.target.value })}
                   placeholder={buildDefaultGalleryCaption(recipe, dims.width, dims.height)}
-                  className="font-mono-num w-full rounded-[2px] border border-[var(--border-strong)] bg-[var(--surface-1)] px-2.5 py-2 text-[11px] text-[var(--ink-1)] placeholder:text-[var(--ink-3)]"
+                  className="min-h-[44px] w-full rounded-full border border-[var(--border-strong)] bg-[var(--surface-2)] px-4 text-base text-[var(--ink-1)] placeholder:text-[var(--ink-3)] lg:text-xs"
                 />
               )}
             </div>
           )}
         </div>
 
-        {/* Progress Indicator */}
-        {busy && (
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-xs text-[var(--accent)]">
-              <span className="flex items-center gap-1.5">
-                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                {batchStatus ?? 'Renderizando em resolução máxima…'}
-              </span>
-              <span className="font-mono-num">{progress}%</span>
-            </div>
-            <progress
-              aria-label="Progresso da exportação"
-              value={progress}
-              max={100}
-              className="studio-progress"
-            />
+        {/* Batch ZIP Export */}
+        <div className="flex items-center justify-between gap-3 pt-4">
+          <div className="min-w-0">
+            <div className="text-xs font-bold text-[var(--ink-1)]">Exportação em Lote (ZIP)</div>
+            <p className="text-xs text-[var(--ink-3)]">
+              Aplica esta receita a várias fotos mantendo a resolução original.
+            </p>
           </div>
-        )}
-
-        {lastInfo && !busy && (
-          <div className="font-mono-num flex items-center gap-2 border border-[var(--lut-tone)] bg-[#34d399]/10 px-3 py-2 text-[11px] text-[var(--lut-tone)]">
-            <Check className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>{lastInfo}</span>
-          </div>
-        )}
-
-        {/* Primary Export Actions */}
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            disabled={busy || !imageSource}
-            onClick={() => handleExport('download')}
-            className="font-mono-num flex min-h-[44px] min-w-[170px] flex-1 items-center justify-center gap-1.5 rounded-[2px] bg-[var(--accent)] px-4 py-2.5 text-xs font-bold tracking-wider text-[var(--accent-ink)] uppercase transition hover:brightness-110 disabled:opacity-50"
-          >
-            <span>BAIXAR ALTA RESOLUÇÃO</span>
-            <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
-          </button>
-
-          {canCopyClipboard && (
-            <button
-              type="button"
-              disabled={busy || !imageSource}
-              onClick={() => handleExport('copy')}
-              title="Copiar imagem final para a área de transferência"
-              className="font-mono-num flex min-h-[44px] items-center justify-center gap-1.5 rounded-[2px] border border-[var(--border-strong)] bg-[var(--surface-0)] px-3.5 text-[11px] font-semibold text-[var(--ink-1)] uppercase transition hover:border-[var(--ink-2)] disabled:opacity-50"
-            >
-              <ClipboardCopy className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>COPIAR</span>
-            </button>
-          )}
-
-          {canWebShare && (
-            <button
-              type="button"
-              disabled={busy || !imageSource}
-              onClick={() => handleExport('share')}
-              className="font-mono-num flex min-h-[44px] items-center justify-center gap-1.5 rounded-[2px] border border-[var(--border-strong)] bg-[var(--surface-0)] px-3.5 text-[11px] font-semibold text-[var(--ink-1)] uppercase transition hover:border-[var(--ink-2)] disabled:opacity-50"
-            >
-              <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>ENVIAR</span>
-            </button>
-          )}
-        </div>
-
-        {/* Batch Export */}
-        <div className="border-t border-[var(--border-subtle)] pt-4">
           <input
             ref={batchInputRef}
             type="file"
-            accept="image/*"
             multiple
+            accept="image/*,.heic,.heif"
             className="hidden"
             onChange={(e) => {
               handleBatchFiles(e.target.files);
@@ -456,26 +629,19 @@ function ExportModalInner({ imageSource, luts, onToast }: ExportModalProps) {
             type="button"
             disabled={busy}
             onClick={() => batchInputRef.current?.click()}
-            className="flex w-full items-center justify-between gap-3 border border-dashed border-[var(--border-strong)] bg-[var(--surface-0)] px-3.5 py-3 text-left transition hover:border-[var(--accent)] disabled:opacity-50"
+            className="kino-pill flex min-h-[44px] shrink-0 items-center gap-1.5 px-4 text-xs font-semibold text-[var(--ink-1)] disabled:opacity-40"
           >
-            <div className="flex items-center gap-3">
-              <FolderArchive className="h-4 w-4 shrink-0 text-[var(--ink-2)]" aria-hidden="true" />
-              <div>
-                <div className="text-xs font-semibold text-[var(--ink-1)]">
-                  Aplicar receita em lote (Lote → ZIP)
-                </div>
-                <div className="text-[11px] text-[var(--ink-3)]">
-                  Selecione várias fotos e exporte em resolução original
-                </div>
-              </div>
-            </div>
-            <span className="font-mono-num shrink-0 border border-[var(--border-strong)] px-2 py-1 text-[10px] font-semibold text-[var(--ink-2)] uppercase">
-              ABRIR
-            </span>
+            {busy ? (
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+            ) : (
+              <FolderArchive className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
+            )}
+            <span>Selecionar</span>
           </button>
         </div>
       </div>
     </StudioDialog>
   );
 }
+
 export default ExportModal;

@@ -7,6 +7,7 @@ export interface StoredLutRecord {
   width: number;
   height: number;
   data: Uint8Array;
+  layout?: '2d' | '3d';
   domainMin?: [number, number, number];
   domainMax?: [number, number, number];
   createdAt: number;
@@ -79,6 +80,7 @@ export async function saveLutRecord(lut: ParsedLut3D): Promise<StoredLutRecord> 
     width: lut.width,
     height: lut.height,
     data: lut.data,
+    layout: lut.layout,
     domainMin: lut.domainMin,
     domainMax: lut.domainMax,
     createdAt: Date.now(),

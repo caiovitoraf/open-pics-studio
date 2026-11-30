@@ -523,7 +523,7 @@ export const EFFECTS: EffectDefinition[] = [
     name: 'Quartz Date 90s',
     shortName: 'Date 90s',
     category: 'retro',
-    badge: '35MM',
+    badge: 'FX',
     description: 'Carimbo de data Quartz LED laranja-avermelhado de câmeras 35mm point-and-shoot.',
     params: [
       { key: 'year', label: 'Ano (00–99)', type: 'slider', min: 0, max: 99, step: 1, defaultValue: 98, randomRange: [90, 99] },
@@ -793,8 +793,10 @@ export const EFFECTS: EffectDefinition[] = [
   },
 ];
 
+const EFFECT_MAP = new Map<EffectId, EffectDefinition>(EFFECTS.map((e) => [e.id, e]));
+
 export function getEffectById(id: EffectId): EffectDefinition | undefined {
-  return EFFECTS.find((e) => e.id === id);
+  return EFFECT_MAP.get(id);
 }
 
 export function getDefaultParamsForEffect(id: EffectId): Record<string, number | string | boolean> {

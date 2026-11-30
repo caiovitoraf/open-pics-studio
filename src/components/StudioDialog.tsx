@@ -6,15 +6,24 @@ interface StudioDialogProps {
   onClose: () => void;
   title: string;
   subtitle?: string;
+  footer?: ReactNode;
   children: ReactNode;
 }
 
 /**
- * Accessible flat 1px-hairline native <dialog> modal adhering to modern-web-guidance:
+ * Accessible Kino Flux native <dialog> sheet/modal:
  * - showModal() top-layer + inert background + Esc/back dismissal
  * - closedby="any" with feature-detected pointer-bounds fallback
+ * - Optional sticky footer with safe-area padding so primary mobile CTAs never scroll out of view
  */
-export function StudioDialog({ open, onClose, title, subtitle, children }: StudioDialogProps) {
+export function StudioDialog({
+  open,
+  onClose,
+  title,
+  subtitle,
+  footer,
+  children,
+}: StudioDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
@@ -78,25 +87,37 @@ export function StudioDialog({ open, onClose, title, subtitle, children }: Studi
       aria-labelledby={titleId}
       className="studio-dialog"
     >
-      <div className="shrink-0 flex items-start justify-between gap-4 border-b border-[var(--border-strong)] bg-[var(--surface-0)] px-4 py-3.5 sm:px-5">
-        <div>
-          <h2 id={titleId} className="text-sm font-semibold tracking-tight text-[var(--ink-1)] sm:text-base">
+      {/* Mobile sheet handle indicator */}
+      <div className="flex shrink-0 justify-center pt-2.5 sm:hidden" aria-hidden="true">
+        <span className="h-1 w-10 rounded-full bg-white/20" />
+      </div>
+
+      <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--border-subtle)] px-4 py-3 sm:px-5 sm:py-4">
+        <div className="min-w-0">
+          <h2 id={titleId} className="truncate text-base font-bold tracking-tight text-[var(--ink-1)]">
             {title}
           </h2>
-          {subtitle && <p className="mt-0.5 text-xs text-[var(--ink-2)]">{subtitle}</p>}
+          {subtitle && <p className="mt-0.5 truncate text-xs text-[var(--ink-2)]">{subtitle}</p>}
         </div>
         <button
           type="button"
           onClick={() => dialogRef.current?.close()}
           aria-label="Fechar janela"
-          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[2px] border border-[var(--border-strong)] bg-[var(--surface-1)] text-[var(--ink-2)] transition hover:border-[var(--ink-1)] hover:text-[var(--ink-1)] lg:h-9 lg:w-9"
+          className="kino-pill flex h-11 w-11 shrink-0 items-center justify-center text-[var(--ink-2)] hover:text-[var(--ink-1)] lg:h-9 lg:w-9"
         >
-          <X className="h-4 w-4" aria-hidden="true" />
+          <X className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
         </button>
       </div>
-      <div className="studio-scroll min-h-0 flex-initial overflow-y-auto p-4 sm:p-5">
+
+      <div className="studio-scroll min-h-0 flex-1 overflow-y-auto p-4 sm:p-5">
         {open ? children : null}
       </div>
+
+      {open && footer && (
+        <div className="pb-safe shrink-0 border-t border-[var(--border-subtle)] bg-[var(--surface-1)] px-4 pt-3 sm:px-5">
+          {footer}
+        </div>
+      )}
     </dialog>
   );
 }

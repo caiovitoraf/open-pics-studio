@@ -2,8 +2,12 @@ import type { LoadedImageMeta } from '../types/editor';
 
 export interface LoadedImageSource {
   meta: LoadedImageMeta;
-  /** Full native resolution bitmap (EXIF orientation normalized) */
-  fullBitmap: ImageBitmap;
+  /**
+   * Compressed source Blob kept for on-demand full-resolution decode during export
+   * (avoids pinning ~195 MB decoded 48MP ImageBitmap in mobile RAM during editing).
+   * Null for synthetic built-in samples whose proxyBitmap is already full-resolution.
+   */
+  sourceBlob: Blob | null;
   /** Optimized preview bitmap (max 1600px) for locked 60fps on mobile & desktop */
   proxyBitmap: ImageBitmap;
   /** Small thumbnail bitmap (180px) for instant dock previews */
@@ -18,20 +22,29 @@ function nextImageId(): string {
 export function disposeImageSource(src: LoadedImageSource | null): void {
   if (!src) return;
   try {
-    src.fullBitmap.close();
+    src.proxyBitmap.close();
   } catch {
     // ignore
   }
   try {
-    if (src.proxyBitmap !== src.fullBitmap) src.proxyBitmap.close();
+    if (src.thumbBitmap !== src.proxyBitmap) src.thumbBitmap.close();
   } catch {
     // ignore
   }
-  try {
-    src.thumbBitmap.close();
-  } catch {
-    // ignore
+}
+
+/**
+ * Resolves the full-resolution ImageBitmap on demand for export.
+ * Caller MUST close `bitmap` in a `finally` block when `ownsBitmap === true`.
+ */
+export async function resolveFullBitmapForExport(
+  src: LoadedImageSource
+): Promise<{ bitmap: ImageBitmap; ownsBitmap: boolean }> {
+  if (src.sourceBlob) {
+    const bitmap = await decodeFullBitmapOnly(src.sourceBlob);
+    return { bitmap, ownsBitmap: true };
   }
+  return { bitmap: src.proxyBitmap, ownsBitmap: false };
 }
 
 async function createScaledBitmap(
@@ -42,7 +55,7 @@ async function createScaledBitmap(
   const sh = source.height;
   const longest = Math.max(sw, sh);
   if (longest <= maxEdge && source instanceof ImageBitmap) {
-    return createImageBitmap(source);
+    return source;
   }
   const scale = Math.min(1, maxEdge / longest);
   const tw = Math.max(1, Math.round(sw * scale));
@@ -58,14 +71,19 @@ async function createScaledBitmap(
     const canvas = document.createElement('canvas');
     canvas.width = tw;
     canvas.height = th;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) {
-      throw new Error('Contexto 2D indisponível para redimensionar a imagem.');
+    try {
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        throw new Error('Contexto 2D indisponível para redimensionar a imagem.');
+      }
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(source, 0, 0, tw, th);
+      return await createImageBitmap(canvas);
+    } finally {
+      canvas.width = 0;
+      canvas.height = 0;
     }
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(source, 0, 0, tw, th);
-    return createImageBitmap(canvas);
   }
 }
 
@@ -110,25 +128,57 @@ export async function loadImageFile(
   name = 'photo.png',
   maxProxyEdge = 1600
 ): Promise<LoadedImageSource> {
-  const fullBitmap = await decodeFullBitmapOnly(file);
-  const proxyBitmap = await createScaledBitmap(fullBitmap, maxProxyEdge);
-  const thumbBitmap = await createScaledBitmap(proxyBitmap, 180);
+  let fullBitmap: ImageBitmap | null = null;
+  let proxyBitmap: ImageBitmap | null = null;
+  let thumbBitmap: ImageBitmap | null = null;
 
-  return {
-    meta: {
-      id: nextImageId(),
-      name,
-      width: fullBitmap.width,
-      height: fullBitmap.height,
-      proxyWidth: proxyBitmap.width,
-      proxyHeight: proxyBitmap.height,
-      sizeBytes: file.size,
-      type: file.type || 'image/png',
-    },
-    fullBitmap,
-    proxyBitmap,
-    thumbBitmap,
-  };
+  try {
+    fullBitmap = await decodeFullBitmapOnly(file);
+    const fullW = fullBitmap.width;
+    const fullH = fullBitmap.height;
+    proxyBitmap = await createScaledBitmap(fullBitmap, maxProxyEdge);
+    thumbBitmap = await createScaledBitmap(proxyBitmap, 180);
+
+    // Release fullBitmap immediately if proxyBitmap is a separate downscaled bitmap
+    const needsOnDemandDecode = proxyBitmap !== fullBitmap;
+    if (needsOnDemandDecode) {
+      fullBitmap.close();
+      fullBitmap = null;
+    }
+
+    return {
+      meta: {
+        id: nextImageId(),
+        name,
+        width: fullW,
+        height: fullH,
+        proxyWidth: proxyBitmap.width,
+        proxyHeight: proxyBitmap.height,
+        sizeBytes: file.size,
+        type: file.type || 'image/png',
+      },
+      sourceBlob: needsOnDemandDecode ? file : null,
+      proxyBitmap,
+      thumbBitmap,
+    };
+  } catch (err) {
+    try {
+      thumbBitmap?.close();
+    } catch {
+      // ignore
+    }
+    try {
+      if (proxyBitmap && proxyBitmap !== fullBitmap) proxyBitmap.close();
+    } catch {
+      // ignore
+    }
+    try {
+      fullBitmap?.close();
+    } catch {
+      // ignore
+    }
+    throw err;
+  }
 }
 
 export type SampleId = 'neon-city' | 'golden-dune' | 'botanical-brutalism';
@@ -365,22 +415,28 @@ export async function loadSampleImage(sampleId: SampleId): Promise<LoadedImageSo
     ctx.fill();
   }
 
-  const fullBitmap = await createImageBitmap(canvas);
-  const proxyBitmap = await createScaledBitmap(fullBitmap, 1600);
-  const thumbBitmap = await createScaledBitmap(proxyBitmap, 180);
+  let proxyBitmap: ImageBitmap;
+  let thumbBitmap: ImageBitmap;
+  try {
+    proxyBitmap = await createImageBitmap(canvas);
+    thumbBitmap = await createScaledBitmap(proxyBitmap, 180);
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
+  }
 
   return {
     meta: {
       id: nextImageId(),
       name: `${sampleId}.png`,
-      width: fullBitmap.width,
-      height: fullBitmap.height,
+      width: proxyBitmap.width,
+      height: proxyBitmap.height,
       proxyWidth: proxyBitmap.width,
       proxyHeight: proxyBitmap.height,
-      sizeBytes: fullBitmap.width * fullBitmap.height * 4,
+      sizeBytes: proxyBitmap.width * proxyBitmap.height * 4,
       type: 'image/png',
     },
-    fullBitmap,
+    sourceBlob: null,
     proxyBitmap,
     thumbBitmap,
   };

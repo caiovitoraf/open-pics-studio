@@ -1548,8 +1548,12 @@ export const FILM_STOCKS: FilmStockDefinition[] = [
   },
 ];
 
+const FILM_STOCK_MAP = new Map<FilmStockId, FilmStockDefinition>(
+  FILM_STOCKS.map((s) => [s.id, s])
+);
+
 export function getFilmStockById(id: FilmStockId): FilmStockDefinition {
-  return FILM_STOCKS.find((s) => s.id === id) ?? FILM_STOCKS[0];
+  return FILM_STOCK_MAP.get(id) ?? FILM_STOCKS[0];
 }
 
 export function filterFilmStocks(

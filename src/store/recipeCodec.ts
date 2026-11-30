@@ -1,4 +1,5 @@
 import { FILM_STOCKS } from '../effects/filmStocks';
+import { CROP_BOUNDS, FILM_BOUNDS, MASK_BOUNDS, POST_BOUNDS, PRE_BOUNDS } from '../effects/controlSchemas';
 import {
   createDefaultRecipe,
   createEffectLayer,
@@ -89,18 +90,18 @@ function pickSafeObject<T extends object>(defaults: T, incoming: unknown): T {
 function sanitizePre(incoming: unknown): PreAdjustments {
   const p = pickSafeObject(DEFAULT_PRE, incoming);
   return {
-    exposure: clampNum(p.exposure, -2, 2),
-    contrast: clampNum(p.contrast, -100, 100),
-    highlights: clampNum(p.highlights, -100, 100),
-    shadows: clampNum(p.shadows, -100, 100),
-    gamma: clampNum(p.gamma, 0.36, 2.4),
-    vibrance: clampNum(p.vibrance, -100, 100),
-    saturation: clampNum(p.saturation, -100, 100),
-    hue: clampNum(p.hue, -180, 180),
-    temperature: clampNum(p.temperature, -100, 100),
-    tint: clampNum(p.tint, -100, 100),
-    sharpen: clampNum(p.sharpen, 0, 100),
-    blur: clampNum(p.blur, 0, 8),
+    exposure: clampNum(p.exposure, PRE_BOUNDS.exposure.min, PRE_BOUNDS.exposure.max),
+    contrast: clampNum(p.contrast, PRE_BOUNDS.contrast.min, PRE_BOUNDS.contrast.max),
+    highlights: clampNum(p.highlights, PRE_BOUNDS.highlights.min, PRE_BOUNDS.highlights.max),
+    shadows: clampNum(p.shadows, PRE_BOUNDS.shadows.min, PRE_BOUNDS.shadows.max),
+    gamma: clampNum(p.gamma, PRE_BOUNDS.gamma.min, PRE_BOUNDS.gamma.max),
+    vibrance: clampNum(p.vibrance, PRE_BOUNDS.vibrance.min, PRE_BOUNDS.vibrance.max),
+    saturation: clampNum(p.saturation, PRE_BOUNDS.saturation.min, PRE_BOUNDS.saturation.max),
+    hue: clampNum(p.hue, PRE_BOUNDS.hue.min, PRE_BOUNDS.hue.max),
+    temperature: clampNum(p.temperature, PRE_BOUNDS.temperature.min, PRE_BOUNDS.temperature.max),
+    tint: clampNum(p.tint, PRE_BOUNDS.tint.min, PRE_BOUNDS.tint.max),
+    sharpen: clampNum(p.sharpen, PRE_BOUNDS.sharpen.min, PRE_BOUNDS.sharpen.max),
+    blur: clampNum(p.blur, PRE_BOUNDS.blur.min, PRE_BOUNDS.blur.max),
     invert: Boolean(p.invert),
   };
 }
@@ -109,28 +110,28 @@ function sanitizePost(incoming: unknown): PostSettings {
   const p = pickSafeObject(DEFAULT_POST, incoming);
   return {
     halationEnabled: Boolean(p.halationEnabled),
-    halationIntensity: clampNum(p.halationIntensity, 0, 1.5),
-    halationThreshold: clampNum(p.halationThreshold, 0.35, 0.98),
-    halationRadius: clampNum(p.halationRadius, 1, 24),
+    halationIntensity: clampNum(p.halationIntensity, POST_BOUNDS.halationIntensity.min, POST_BOUNDS.halationIntensity.max),
+    halationThreshold: clampNum(p.halationThreshold, POST_BOUNDS.halationThreshold.min, POST_BOUNDS.halationThreshold.max),
+    halationRadius: clampNum(p.halationRadius, POST_BOUNDS.halationRadius.min, POST_BOUNDS.halationRadius.max),
     bloomEnabled: Boolean(p.bloomEnabled),
-    bloomIntensity: clampNum(p.bloomIntensity, 0, 2.0),
-    bloomThreshold: clampNum(p.bloomThreshold, 0.1, 0.95),
-    bloomRadius: clampNum(p.bloomRadius, 1, 24),
+    bloomIntensity: clampNum(p.bloomIntensity, POST_BOUNDS.bloomIntensity.min, POST_BOUNDS.bloomIntensity.max),
+    bloomThreshold: clampNum(p.bloomThreshold, POST_BOUNDS.bloomThreshold.min, POST_BOUNDS.bloomThreshold.max),
+    bloomRadius: clampNum(p.bloomRadius, POST_BOUNDS.bloomRadius.min, POST_BOUNDS.bloomRadius.max),
     chromaticEnabled: Boolean(p.chromaticEnabled),
-    chromaticOffset: clampNum(p.chromaticOffset, 0, 35),
+    chromaticOffset: clampNum(p.chromaticOffset, POST_BOUNDS.chromaticOffset.min, POST_BOUNDS.chromaticOffset.max),
     chromaticRadial: Boolean(p.chromaticRadial),
     grainEnabled: Boolean(p.grainEnabled),
-    grainIntensity: clampNum(p.grainIntensity, 0, 1.0),
-    grainSize: clampNum(p.grainSize, 0.5, 4.0),
+    grainIntensity: clampNum(p.grainIntensity, POST_BOUNDS.grainIntensity.min, POST_BOUNDS.grainIntensity.max),
+    grainSize: clampNum(p.grainSize, POST_BOUNDS.grainSize.min, POST_BOUNDS.grainSize.max),
     grainColor: Boolean(p.grainColor),
-    grainSeed: Math.round(clampNum(p.grainSeed, 1, 100)),
+    grainSeed: Math.round(clampNum(p.grainSeed, POST_BOUNDS.grainSeed.min, POST_BOUNDS.grainSeed.max)),
     scanlinesEnabled: Boolean(p.scanlinesEnabled),
-    scanlinesOpacity: clampNum(p.scanlinesOpacity, 0, 0.85),
-    scanlinesSpacing: Math.round(clampNum(p.scanlinesSpacing, 2, 16)),
-    crtCurve: clampNum(p.crtCurve, 0, 0.35),
+    scanlinesOpacity: clampNum(p.scanlinesOpacity, POST_BOUNDS.scanlinesOpacity.min, POST_BOUNDS.scanlinesOpacity.max),
+    scanlinesSpacing: Math.round(clampNum(p.scanlinesSpacing, POST_BOUNDS.scanlinesSpacing.min, POST_BOUNDS.scanlinesSpacing.max)),
+    crtCurve: clampNum(p.crtCurve, POST_BOUNDS.crtCurve.min, POST_BOUNDS.crtCurve.max),
     vignetteEnabled: Boolean(p.vignetteEnabled),
-    vignetteIntensity: clampNum(p.vignetteIntensity, 0, 1.0),
-    vignetteRadius: clampNum(p.vignetteRadius, 0.15, 0.95),
+    vignetteIntensity: clampNum(p.vignetteIntensity, POST_BOUNDS.vignetteIntensity.min, POST_BOUNDS.vignetteIntensity.max),
+    vignetteRadius: clampNum(p.vignetteRadius, POST_BOUNDS.vignetteRadius.min, POST_BOUNDS.vignetteRadius.max),
   };
 }
 
@@ -138,12 +139,12 @@ function sanitizeCrop(incoming: unknown): CropSettings {
   const c = pickSafeObject(DEFAULT_CROP, incoming);
   return {
     aspect: VALID_ASPECTS.has(c.aspect) ? c.aspect : 'original',
-    rotation: clampNum(c.rotation, -45, 45),
+    rotation: clampNum(c.rotation, CROP_BOUNDS.rotation.min, CROP_BOUNDS.rotation.max),
     quarterTurns: ((Math.round(c.quarterTurns) % 4) + 4) % 4,
     flipH: Boolean(c.flipH),
     flipV: Boolean(c.flipV),
-    panX: clampNum(c.panX, -1, 1),
-    panY: clampNum(c.panY, -1, 1),
+    panX: clampNum(c.panX, CROP_BOUNDS.panX.min, CROP_BOUNDS.panX.max),
+    panY: clampNum(c.panY, CROP_BOUNDS.panY.min, CROP_BOUNDS.panY.max),
   };
 }
 
@@ -152,13 +153,13 @@ function sanitizeMask(incoming: unknown): MaskSettings {
   return {
     mode: VALID_MASK_MODES.has(m.mode) ? m.mode : 'none',
     invert: Boolean(m.invert),
-    centerX: clampNum(m.centerX, 0, 1),
-    centerY: clampNum(m.centerY, 0, 1),
-    radius: clampNum(m.radius, 0.05, 1.0),
+    centerX: clampNum(m.centerX, MASK_BOUNDS.centerX.min, MASK_BOUNDS.centerX.max),
+    centerY: clampNum(m.centerY, MASK_BOUNDS.centerY.min, MASK_BOUNDS.centerY.max),
+    radius: clampNum(m.radius, MASK_BOUNDS.radius.min, MASK_BOUNDS.radius.max),
     angle: ((m.angle % 360) + 360) % 360,
-    feather: clampNum(m.feather, 0.01, 0.8),
-    lumaMin: clampNum(m.lumaMin, 0, 1),
-    lumaMax: clampNum(m.lumaMax, 0, 1),
+    feather: clampNum(m.feather, MASK_BOUNDS.feather.min, MASK_BOUNDS.feather.max),
+    lumaMin: clampNum(m.lumaMin, MASK_BOUNDS.lumaMin.min, MASK_BOUNDS.lumaMin.max),
+    lumaMax: clampNum(m.lumaMax, MASK_BOUNDS.lumaMax.min, MASK_BOUNDS.lumaMax.max),
   };
 }
 
@@ -166,19 +167,19 @@ function sanitizeFilmParams(stockId: FilmStockId, incoming: unknown): FilmLayerP
   const def = createFilmLayerParams(stockId);
   const f = pickSafeObject(def, incoming);
   return {
-    stock: stockId, // Always enforce validated stockId (never allow fp.stock override!)
-    fade: clampNum(f.fade, 0, 0.35),
-    highlightRolloff: clampNum(f.highlightRolloff, 0, 1),
-    contrast: clampNum(f.contrast, -0.5, 0.85),
-    warmth: clampNum(f.warmth, -1, 1),
-    saturation: clampNum(f.saturation, -1, 1),
-    halation: clampNum(f.halation, 0, 1.4),
+    stock: stockId,
+    fade: clampNum(f.fade, FILM_BOUNDS.fade.min, FILM_BOUNDS.fade.max),
+    highlightRolloff: clampNum(f.highlightRolloff, FILM_BOUNDS.highlightRolloff.min, FILM_BOUNDS.highlightRolloff.max),
+    contrast: clampNum(f.contrast, FILM_BOUNDS.contrast.min, FILM_BOUNDS.contrast.max),
+    warmth: clampNum(f.warmth, FILM_BOUNDS.warmth.min, FILM_BOUNDS.warmth.max),
+    saturation: clampNum(f.saturation, FILM_BOUNDS.saturation.min, FILM_BOUNDS.saturation.max),
+    halation: clampNum(f.halation, FILM_BOUNDS.halation.min, FILM_BOUNDS.halation.max),
     shadowHue: ((f.shadowHue % 360) + 360) % 360,
-    shadowStrength: clampNum(f.shadowStrength, 0, 1),
+    shadowStrength: clampNum(f.shadowStrength, FILM_BOUNDS.shadowStrength.min, FILM_BOUNDS.shadowStrength.max),
     highlightHue: ((f.highlightHue % 360) + 360) % 360,
-    highlightStrength: clampNum(f.highlightStrength, 0, 1),
-    ccdSharpness: clampNum(f.ccdSharpness, 0, 1),
-    ccdBloom: clampNum(f.ccdBloom, 0, 1),
+    highlightStrength: clampNum(f.highlightStrength, FILM_BOUNDS.highlightStrength.min, FILM_BOUNDS.highlightStrength.max),
+    ccdSharpness: clampNum(f.ccdSharpness, FILM_BOUNDS.ccdSharpness.min, FILM_BOUNDS.ccdSharpness.max),
+    ccdBloom: clampNum(f.ccdBloom, FILM_BOUNDS.ccdBloom.min, FILM_BOUNDS.ccdBloom.max),
   };
 }
 
@@ -432,6 +433,10 @@ export function decodeRecipeFromToken(token: string): EditorRecipe | null {
     const parsed = JSON.parse(new TextDecoder().decode(bytes)) as Partial<CompactRecipe> &
       Record<string, unknown>;
 
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return null;
+    }
+
     if (parsed.v === 2 && Array.isArray(parsed.l)) {
       const layers: EffectLayer[] = [];
       for (const cl of parsed.l) {
@@ -458,6 +463,15 @@ export function decodeRecipeFromToken(token: string): EditorRecipe | null {
       };
     }
 
+    // Require an explicit recipe signature before normalizing legacy/full JSON payloads
+    const hasRecipeSignature =
+      (parsed.version === 2 && Array.isArray(parsed.layers)) ||
+      'activeEffect' in parsed ||
+      'film' in parsed;
+    if (!hasRecipeSignature) {
+      return null;
+    }
+
     return normalizeRecipe(parsed);
   } catch {
     return null;
@@ -473,10 +487,11 @@ export function buildRecipeShareUrl(recipe: EditorRecipe): string {
 
 export function readRecipeFromCurrentUrl(): { found: boolean; recipe: EditorRecipe | null } {
   if (typeof window === 'undefined') return { found: false, recipe: null };
-  const hash = window.location.hash;
-  const match = hash.match(/recipe=([A-Za-z0-9_-]+)/);
-  if (!match?.[1]) {
-    return { found: /(?:^|[#&])recipe=/.test(hash), recipe: null };
-  }
-  return { found: true, recipe: decodeRecipeFromToken(match[1]) };
+  const rawHash = window.location.hash.replace(/^#/, '');
+  if (!rawHash) return { found: false, recipe: null };
+  const params = new URLSearchParams(rawHash);
+  if (!params.has('recipe')) return { found: false, recipe: null };
+  const token = (params.get('recipe') ?? '').trim();
+  if (!token) return { found: true, recipe: null };
+  return { found: true, recipe: decodeRecipeFromToken(token) };
 }

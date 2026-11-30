@@ -116,6 +116,8 @@ export function hexToRgbNorm(hex: string): [number, number, number] {
   return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
 }
 
+const PALETTE_MAP = new Map<string, ColorPalette>(PALETTES.map((p) => [p.id, p]));
+
 export function getPaletteById(id: string): ColorPalette {
-  return PALETTES.find((p) => p.id === id) ?? PALETTES[0];
+  return PALETTE_MAP.get(id) ?? PALETTES[0];
 }

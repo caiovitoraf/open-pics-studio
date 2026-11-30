@@ -25,9 +25,11 @@ ${GLSL_COMMON}
 ${COMPOSITE_EFFECT_FOOTER}
 
 vec3 sampleGradient(float t) {
-  float scaled = clamp(t, 0.0, 1.0) * float(max(1, u_paletteLen - 1));
-  int idx = int(floor(scaled));
-  int nextIdx = min(u_paletteLen - 1, idx + 1);
+  int maxIdx = max(0, min(15, u_paletteLen - 1));
+  if (maxIdx == 0) return u_palette[0];
+  float scaled = clamp(t, 0.0, 1.0) * float(maxIdx);
+  int idx = clamp(int(floor(scaled)), 0, maxIdx);
+  int nextIdx = min(maxIdx, idx + 1);
   float f = fract(scaled);
   return mix(u_palette[idx], u_palette[nextIdx], f);
 }
@@ -390,6 +392,8 @@ void main() {
   vec2 px = max(0.3, u_resScale) / max(u_res, vec2(1.0));
 
   int rad = clamp(u_radius, 1, 6);
+  // Adaptive stride prevents GPU watchdog timeouts (TDR / mobile TBDR) on large radii
+  int stepInc = rad >= 5 ? 2 : 1;
   vec3 mean[4];
   vec3 sq[4];
   float cnt[4];
@@ -401,8 +405,10 @@ void main() {
 
   for (int y = -6; y <= 6; y++) {
     if (y < -rad || y > rad) continue;
+    if (stepInc == 2 && (y != 0) && ((y & 1) != 0)) continue;
     for (int x = -6; x <= 6; x++) {
       if (x < -rad || x > rad) continue;
+      if (stepInc == 2 && (x != 0) && ((x & 1) != 0)) continue;
       vec3 c = texture(u_tex, clamp(v_uv + vec2(float(x), float(y)) * px, 0.0, 1.0)).rgb;
       if (x <= 0 && y <= 0) { mean[0] += c; sq[0] += c * c; cnt[0] += 1.0; }
       if (x >= 0 && y <= 0) { mean[1] += c; sq[1] += c * c; cnt[1] += 1.0; }

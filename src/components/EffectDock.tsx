@@ -1,11 +1,12 @@
-import { Film, Layers, Plus, Search, Sparkles, Star, Trash2, X } from 'lucide-react';
-import { useState } from 'react';
+import { Grid2x2, Layers, Plus, Search, Star, X } from 'lucide-react';
+import { memo, useMemo, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { FILM_FAMILIES, FILM_STOCKS, filterFilmStocks } from '../effects/filmStocks';
-import { EFFECTS, getLayerDisplayName } from '../effects/registry';
+import { EFFECTS, getEffectById, getLayerDisplayName } from '../effects/registry';
 import type { ThumbnailMap } from '../engine/ThumbnailGenerator';
-import { getSelectedLayer, MAX_LAYERS, useEditorStore } from '../store/useEditorStore';
-import type { EffectCategory } from '../types/editor';
+import { MAX_LAYERS, useEditorStore } from '../store/useEditorStore';
+import type { EffectCategory, EffectId, FilmStockId } from '../types/editor';
+import { FilmCatalogModal } from './ui/FilmCatalogModal';
 
 interface EffectDockProps {
   thumbnails: ThumbnailMap;
@@ -13,553 +14,522 @@ interface EffectDockProps {
 }
 
 const CATEGORIES: { id: EffectCategory; label: string }[] = [
-  { id: 'all', label: 'TODOS' },
-  { id: 'film', label: 'FILME 35MM' },
-  { id: 'glitch', label: 'GLITCH' },
-  { id: 'retro', label: 'RETRÔ' },
-  { id: 'geometry', label: 'GEOMETRIA' },
-  { id: 'tactile', label: 'TÁTIL' },
+  { id: 'all', label: 'Todos' },
+  { id: 'film', label: '35MM (68)' },
+  { id: 'glitch', label: 'Glitch' },
+  { id: 'retro', label: 'Retrô' },
+  { id: 'geometry', label: 'Geometria' },
+  { id: 'tactile', label: 'Tátil' },
 ];
 
-/**
- * Desktop-only flat 1px-hairline Film & Effects Dock.
- * On viewports < 1024px, MobileGridDeck handles the complete zero-occlusion thumb workflow.
- */
-export function EffectDock({ thumbnails, onToast }: EffectDockProps) {
+export const EffectDock = memo(function EffectDock({ thumbnails, onToast }: EffectDockProps) {
   const {
-    activeCategory,
-    setActiveCategory,
-    activeFilmFamily,
-    setActiveFilmFamily,
-    favoriteFilms,
-    toggleFavoriteFilm,
-    studioMode,
-    setStudioMode,
-    addLayerArmed,
-    setAddLayerArmed,
     layers,
-    selectedLayerId,
+    studioMode,
+    addLayerArmed,
+    pendingLayer,
+    activeCategory,
+    activeFilmFamily,
+    favoriteFilms,
+    setStudioMode,
+    setAddLayerArmed,
+    setActiveCategory,
+    setActiveFilmFamily,
+    toggleFavoriteFilm,
     selectEffectFromDock,
     selectFilmFromDock,
+    confirmPendingLayer,
+    clearPendingLayer,
     clearLayers,
-    removeLayer,
   } = useEditorStore(
     useShallow((s) => ({
-      activeCategory: s.activeCategory,
-      setActiveCategory: s.setActiveCategory,
-      activeFilmFamily: s.activeFilmFamily,
-      setActiveFilmFamily: s.setActiveFilmFamily,
-      favoriteFilms: s.favoriteFilms,
-      toggleFavoriteFilm: s.toggleFavoriteFilm,
-      studioMode: s.studioMode,
-      setStudioMode: s.setStudioMode,
-      addLayerArmed: s.addLayerArmed,
-      setAddLayerArmed: s.setAddLayerArmed,
       layers: s.recipe.layers,
-      selectedLayerId: s.selectedLayerId,
+      studioMode: s.studioMode,
+      addLayerArmed: s.addLayerArmed,
+      pendingLayer: s.pendingLayer,
+      activeCategory: s.activeCategory,
+      activeFilmFamily: s.activeFilmFamily,
+      favoriteFilms: s.favoriteFilms,
+      setStudioMode: s.setStudioMode,
+      setAddLayerArmed: s.setAddLayerArmed,
+      setActiveCategory: s.setActiveCategory,
+      setActiveFilmFamily: s.setActiveFilmFamily,
+      toggleFavoriteFilm: s.toggleFavoriteFilm,
       selectEffectFromDock: s.selectEffectFromDock,
       selectFilmFromDock: s.selectFilmFromDock,
+      confirmPendingLayer: s.confirmPendingLayer,
+      clearPendingLayer: s.clearPendingLayer,
       clearLayers: s.clearLayers,
-      removeLayer: s.removeLayer,
     }))
   );
 
-  const [filmQuery, setFilmQuery] = useState('');
-  const selectedLayer = getSelectedLayer(layers, selectedLayerId);
-  const selectedLayerIndex = selectedLayer
-    ? layers.findIndex((l) => l.id === selectedLayer.id) + 1
-    : 0;
-  const atMaxLayers = layers.length >= MAX_LAYERS;
+  const [filmSearch, setFilmSearch] = useState('');
+  const [catalogOpen, setCatalogOpen] = useState(false);
 
-  const showFilmItems = activeCategory === 'film';
-  const favoriteFilmSet = new Set(favoriteFilms);
-  const visibleFilmStocks = showFilmItems
-    ? filterFilmStocks(activeFilmFamily, favoriteFilms, true, filmQuery)
-    : [];
-  const quickFilmStocks = (() => {
-    const byId = new Map(FILM_STOCKS.map((s) => [s.id, s]));
-    const favList = favoriteFilms
-      .map((id) => byId.get(id))
-      .filter((s): s is (typeof FILM_STOCKS)[number] => Boolean(s && s.id !== 'none'));
-    const featuredList = FILM_STOCKS.filter(
-      (s) => s.id !== 'none' && s.featured && !favoriteFilmSet.has(s.id)
-    );
-    return [...favList, ...featuredList].slice(0, 8);
-  })();
-  const filteredEffects =
-    activeCategory === 'all'
-      ? EFFECTS
-      : activeCategory === 'film'
-        ? []
-        : EFFECTS.filter((e) => e.category === activeCategory);
+  const favoriteFilmSet = useMemo(() => new Set<FilmStockId>(favoriteFilms), [favoriteFilms]);
 
-  const activeEffectIds = new Set(
-    layers.filter((l) => l.enabled && l.kind === 'effect' && l.effectId).map((l) => l.effectId!)
+  const activeFilmIds = useMemo(
+    () =>
+      new Set(
+        layers
+          .filter((l) => l.enabled && l.kind === 'film' && l.film)
+          .map((l) => l.film!.stock)
+      ),
+    [layers]
   );
-  const activeFilmIds = new Set(
-    layers.filter((l) => l.enabled && l.kind === 'film' && l.film).map((l) => l.film!.stock)
-  );
-  const isRaw = layers.length === 0;
 
-  const handleModeSwitch = (target: 'single' | 'layers') => {
-    if (target === 'single' && layers.length > 1) {
-      const kept = selectedLayer ? getLayerDisplayName(selectedLayer) : 'camada ativa';
-      setStudioMode('single');
-      onToast(`Modo Simples: mantida apenas "${kept}" (Ctrl+Z restaura todas).`);
+  const activeEffectIds = useMemo(
+    () =>
+      new Set(
+        layers
+          .filter((l) => l.enabled && l.kind === 'effect' && l.effectId)
+          .map((l) => l.effectId!)
+      ),
+    [layers]
+  );
+
+  const quickFilmStocks = useMemo(() => {
+    const picked = FILM_STOCKS.filter((s) => s.id !== 'none' && (favoriteFilmSet.has(s.id) || s.featured));
+    return picked.slice(0, 8);
+  }, [favoriteFilmSet]);
+
+  const visibleFilmStocks = useMemo(
+    () => filterFilmStocks(activeFilmFamily, favoriteFilms, false, filmSearch),
+    [activeFilmFamily, favoriteFilms, filmSearch]
+  );
+
+  const filteredEffects = useMemo(
+    () =>
+      activeCategory === 'all' || activeCategory === 'film'
+        ? EFFECTS
+        : EFFECTS.filter((e) => e.category === activeCategory),
+    [activeCategory]
+  );
+
+  const familyCounts = useMemo(() => {
+    const counts: Record<string, number> = {
+      all: FILM_STOCKS.length - 1,
+      favorites: favoriteFilms.length,
+    };
+    for (const s of FILM_STOCKS) {
+      if (s.id === 'none') continue;
+      counts[s.family] = (counts[s.family] ?? 0) + 1;
+    }
+    return counts;
+  }, [favoriteFilms.length]);
+
+  const pendingLayerName = pendingLayer ? getLayerDisplayName(pendingLayer) : null;
+
+  const handleConfirmPending = () => {
+    if (!pendingLayer) {
+      onToast('Clique em uma película ou efeito para testar antes de adicionar à pilha.');
       return;
     }
-    setStudioMode(target);
+    const label = getLayerDisplayName(pendingLayer);
+    const res = confirmPendingLayer();
+    if (res === 'limit') onToast(`Limite de ${MAX_LAYERS} camadas atingido.`);
+    else if (res === 'added') onToast(`${label} adicionado à pilha (${layers.length + 1}/${MAX_LAYERS}).`);
   };
 
-  const handlePickEffect = (id: (typeof EFFECTS)[number]['id']) => {
+  const handlePickFilm = (id: FilmStockId) => {
+    const res = selectFilmFromDock(id);
+    if (res === 'limit') onToast(`Limite de ${MAX_LAYERS} camadas atingido.`);
+    else if (res === 'added') onToast(`Película empilhada como camada #${layers.length + 1}.`);
+  };
+
+  const handlePickEffect = (id: EffectId) => {
     const res = selectEffectFromDock(id);
-    if (res === 'limit') {
-      onToast(`Limite de ${MAX_LAYERS} camadas atingido.`);
-    } else if (res === 'added') {
-      const fx = EFFECTS.find((e) => e.id === id);
-      onToast(`Camada #${layers.length + 1} adicionada: ${fx?.shortName ?? id}`);
-    }
+    if (res === 'limit') onToast(`Limite de ${MAX_LAYERS} camadas atingido.`);
+    else if (res === 'added') onToast(`${getEffectById(id)?.shortName ?? id} empilhado.`);
   };
 
-  const handlePickFilm = (stockId: (typeof FILM_STOCKS)[number]['id']) => {
-    const res = selectFilmFromDock(stockId);
-    if (res === 'limit') {
-      onToast(`Limite de ${MAX_LAYERS} camadas atingido.`);
-    } else if (res === 'added') {
-      const st = FILM_STOCKS.find((s) => s.id === stockId);
-      onToast(`Camada #${layers.length + 1} adicionada: ${st?.shortName ?? stockId}`);
-    }
-  };
+  const atMax = layers.length >= MAX_LAYERS;
 
   return (
-    <section
-      aria-label="Galeria de efeitos e películas"
-      className="z-20 hidden shrink-0 border-t border-[var(--border-strong)] bg-[var(--surface-1)] lg:block"
-    >
-      {/* Hairline Control Header */}
-      <div className="flex items-center justify-between gap-3 border-b border-[var(--border-subtle)] px-3 py-1.5">
-        <div className="dock-scroll flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto">
-          <div
-            role="group"
-            aria-label="Modo de edição"
-            className="flex shrink-0 border border-[var(--border-strong)] bg-[var(--surface-0)]"
-          >
-            <button
-              type="button"
-              aria-pressed={studioMode === 'single'}
-              onClick={() => handleModeSwitch('single')}
-              className={`font-mono-num px-2.5 py-1 text-[10px] font-semibold tracking-wider uppercase transition ${
-                studioMode === 'single'
-                  ? 'bg-[var(--ink-1)] text-[var(--surface-0)]'
-                  : 'text-[var(--ink-2)] hover:text-[var(--ink-1)]'
-              }`}
-            >
-              SIMPLES
-            </button>
-            <button
-              type="button"
-              aria-pressed={studioMode === 'layers'}
-              onClick={() => handleModeSwitch('layers')}
-              className={`font-mono-num flex items-center gap-1.5 border-l border-[var(--border-strong)] px-2.5 py-1 text-[10px] font-semibold tracking-wider uppercase transition ${
-                studioMode === 'layers'
-                  ? 'bg-[var(--film-tone)] text-black'
-                  : 'text-[var(--ink-2)] hover:text-[var(--ink-1)]'
-              }`}
-            >
-              <Layers className="h-3 w-3" aria-hidden="true" />
-              <span>CAMADAS</span>
-              {layers.length > 0 && (
-                <span className="font-mono-num bg-black/25 px-1 text-[9px]">{layers.length}</span>
-              )}
-            </button>
-          </div>
-
-          {studioMode === 'layers' && (
+    <>
+      <section
+        aria-label="Catálogo de películas e efeitos"
+        className="shrink-0 border-t border-[var(--border-subtle)] bg-[var(--surface-1)]/85 backdrop-blur-md"
+      >
+        {/* Top Dock Controls Row */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-4 py-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {/* Unified Studio Mode Pill */}
             <div
               role="group"
-              aria-label="Ação do clique no dock"
-              className="flex shrink-0 border border-[var(--border-strong)] bg-[var(--surface-0)]"
+              aria-label="Modo de camadas"
+              className="flex items-center rounded-full border border-[var(--border-subtle)] bg-[var(--surface-2)] p-0.5"
             >
               <button
                 type="button"
-                disabled={atMaxLayers}
-                aria-pressed={addLayerArmed && !atMaxLayers}
-                onClick={() => setAddLayerArmed(true)}
-                title={
-                  atMaxLayers
-                    ? `Limite de ${MAX_LAYERS} camadas atingido`
-                    : 'Cada clique no dock adiciona uma nova camada na pilha'
-                }
-                className={`font-mono-num flex items-center gap-1 px-2 py-1 text-[10px] font-semibold tracking-wider uppercase transition disabled:opacity-45 ${
-                  addLayerArmed && !atMaxLayers
-                    ? 'bg-[var(--accent)] text-[var(--accent-ink)]'
-                    : 'text-[var(--ink-2)] hover:text-[var(--ink-1)]'
+                aria-pressed={studioMode === 'single'}
+                onClick={() => setStudioMode('single')}
+                className={`h-7 rounded-full px-3 text-xs font-semibold transition ${
+                  studioMode === 'single'
+                    ? 'bg-white/[0.15] text-[var(--ink-1)]'
+                    : 'text-[var(--ink-3)] hover:text-[var(--ink-1)]'
                 }`}
               >
-                <Plus className="h-3 w-3" aria-hidden="true" />
-                <span>
-                  {atMaxLayers ? `MÁX ${MAX_LAYERS}/${MAX_LAYERS}` : `EMPILHAR #${layers.length + 1}`}
-                </span>
+                1× Simples
               </button>
-              {selectedLayer && (
+              <button
+                type="button"
+                aria-pressed={studioMode === 'layers'}
+                onClick={() => setStudioMode('layers')}
+                className={`flex h-7 items-center gap-1 rounded-full px-3 text-xs font-semibold transition ${
+                  studioMode === 'layers'
+                    ? 'bg-[var(--film-soft)] text-[var(--film-tone)]'
+                    : 'text-[var(--ink-3)] hover:text-[var(--ink-1)]'
+                }`}
+              >
+                <Layers className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+                <span>Pilha {layers.length}</span>
+              </button>
+            </div>
+
+            {studioMode === 'layers' && (
+              <>
                 <button
                   type="button"
-                  aria-pressed={!addLayerArmed}
-                  onClick={() => setAddLayerArmed(false)}
-                  title="Substituir apenas a camada selecionada ao clicar no dock"
-                  className={`font-mono-num border-l border-[var(--border-strong)] px-2 py-1 text-[10px] font-semibold tracking-wider uppercase transition ${
-                    !addLayerArmed
-                      ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                      : 'text-[var(--ink-2)] hover:text-[var(--ink-1)]'
+                  disabled={atMax}
+                  onClick={() => {
+                    if (!addLayerArmed) {
+                      setAddLayerArmed(true);
+                    } else {
+                      handleConfirmPending();
+                    }
+                  }}
+                  title={
+                    pendingLayerName
+                      ? `Confirmar e adicionar ${pendingLayerName} à pilha`
+                      : 'Clique em um look para testar e depois confirme aqui para adicionar à pilha'
+                  }
+                  className={`flex h-8 items-center gap-1.5 rounded-full px-3.5 text-xs font-bold transition disabled:opacity-35 ${
+                    pendingLayer
+                      ? 'bg-[var(--accent)] text-[var(--accent-ink)] ring-2 ring-[var(--accent)]/40 shadow-[0_0_16px_var(--accent-soft)]'
+                      : 'border border-dashed border-[var(--accent-border)] bg-[var(--accent-soft)]/55 text-[var(--accent)] hover:bg-[var(--accent-soft)]'
                   }`}
                 >
-                  TROCAR #{selectedLayerIndex}: {getLayerDisplayName(selectedLayer)}
+                  <Plus className="h-4 w-4" strokeWidth={2.4} aria-hidden="true" />
+                  <span>
+                    {pendingLayerName
+                      ? `Adicionar ${pendingLayerName}`
+                      : addLayerArmed
+                        ? 'Adicionar à pilha'
+                        : 'Modo empilhar'}
+                  </span>
                 </button>
-              )}
-            </div>
-          )}
 
-          <div className="h-4 w-px shrink-0 bg-[var(--border-strong)]" />
+                {pendingLayer && (
+                  <button
+                    type="button"
+                    onClick={clearPendingLayer}
+                    aria-label="Descartar prévia"
+                    title="Descartar prévia"
+                    className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--pill-bg)] text-[var(--ink-2)] transition hover:text-[var(--ink-1)]"
+                  >
+                    <X className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+                  </button>
+                )}
 
-          {CATEGORIES.map((cat) => {
-            const active = activeCategory === cat.id;
-            return (
-              <button
-                key={cat.id}
-                type="button"
-                aria-pressed={active}
-                onClick={() => setActiveCategory(cat.id)}
-                className={`font-mono-num flex shrink-0 items-center gap-1 rounded-[2px] border px-2.5 py-1 text-[10px] font-semibold tracking-wider uppercase transition ${
-                  active
-                    ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-ink)]'
-                    : 'border-transparent text-[var(--ink-2)] hover:border-[var(--border-strong)] hover:text-[var(--ink-1)]'
-                }`}
-              >
-                {cat.id === 'film' && <Film className="h-3 w-3" aria-hidden="true" />}
-                <span>{cat.label}</span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
+                {!pendingLayer && (
+                  <button
+                    type="button"
+                    aria-pressed={!addLayerArmed}
+                    onClick={() => setAddLayerArmed(!addLayerArmed)}
+                    className={`h-8 rounded-full border px-2.5 text-[11px] font-semibold transition ${
+                      !addLayerArmed
+                        ? 'border-[var(--film-tone)] bg-[var(--film-soft)] text-[var(--film-tone)]'
+                        : 'border-[var(--border-subtle)] bg-[var(--pill-bg)] text-[var(--ink-3)] hover:text-[var(--ink-1)]'
+                    }`}
+                    title="Quando ativo, clicar em um efeito substitui a camada selecionada em vez de testar uma nova"
+                  >
+                    {addLayerArmed ? 'Trocar camada' : 'Trocando selecionada'}
+                  </button>
+                )}
+              </>
+            )}
 
-      {/* Film Family Sub-Filter Bar + Quick Search */}
-      {showFilmItems && (
-        <div className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--surface-0)] px-3 py-1">
-          <div
-            role="group"
-            aria-label="Famílias de película"
-            className="dock-scroll flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"
-          >
-            {FILM_FAMILIES.map((fam) => {
-              const isActive = !filmQuery.trim() && activeFilmFamily === fam.id;
-              const count =
-                fam.id === 'all'
-                  ? FILM_STOCKS.length - 1
-                  : fam.id === 'favorites'
-                    ? favoriteFilms.length
-                    : FILM_STOCKS.filter((s) => s.id !== 'none' && s.family === fam.id).length;
+            <span className="mx-1 h-4 w-px bg-[var(--border-subtle)]" aria-hidden="true" />
+
+            {/* Category Pills */}
+            {CATEGORIES.map((cat) => {
+              const sel = activeCategory === cat.id;
               return (
                 <button
-                  key={fam.id}
+                  key={cat.id}
                   type="button"
-                  aria-pressed={isActive}
-                  onClick={() => {
-                    setFilmQuery('');
-                    setActiveFilmFamily(fam.id);
-                  }}
-                  className={`font-mono-num flex shrink-0 items-center gap-1 rounded-[2px] border px-2 py-0.5 text-[9.5px] font-semibold tracking-wider uppercase transition ${
-                    isActive
-                      ? 'border-[var(--film-tone)] bg-[#38bdf8]/15 text-[var(--film-tone)]'
-                      : 'border-transparent text-[var(--ink-2)] hover:border-[var(--border-subtle)] hover:text-[var(--ink-1)]'
+                  aria-pressed={sel}
+                  onClick={() => setActiveCategory(cat.id)}
+                  className={`h-8 rounded-full border px-3 text-xs font-semibold transition ${
+                    sel
+                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                      : 'border-[var(--border-subtle)] bg-[var(--pill-bg)] text-[var(--ink-2)] hover:text-[var(--ink-1)]'
                   }`}
                 >
-                  <span>{fam.label}</span>
-                  <span className="text-[var(--ink-3)]">{count}</span>
+                  {cat.label}
                 </button>
               );
             })}
           </div>
-          <div className="relative flex w-40 shrink-0 items-center">
-            <Search
-              className="pointer-events-none absolute left-2 h-3 w-3 text-[var(--ink-3)]"
-              aria-hidden="true"
-            />
-            <input
-              type="search"
-              value={filmQuery}
-              onChange={(e) => setFilmQuery(e.target.value)}
-              placeholder="Buscar filme..."
-              aria-label="Buscar película por nome ou era"
-              className="font-mono-num h-6 w-full rounded-[2px] border border-[var(--border-strong)] bg-[var(--surface-1)] pr-6 pl-6 text-[10px] text-[var(--ink-1)] placeholder:text-[var(--ink-3)] focus:border-[var(--accent)] focus:outline-none"
-            />
-            {filmQuery && (
-              <button
-                type="button"
-                onClick={() => setFilmQuery('')}
-                aria-label="Limpar busca de película"
-                className="absolute right-1 flex h-4 w-4 items-center justify-center text-[var(--ink-3)] hover:text-[var(--ink-1)]"
-              >
-                <X className="h-3 w-3" aria-hidden="true" />
-              </button>
-            )}
-          </div>
-        </div>
-      )}
 
-      {/* Live Flat Thumbnail Strip */}
-      <div
-        role="toolbar"
-        aria-label={showFilmItems ? 'Perfis de filme analógico' : 'Efeitos digitais'}
-        className="dock-scroll flex items-end gap-2 overflow-x-auto bg-[var(--surface-0)] px-3 py-2.5"
-      >
-        {showFilmItems ? (
-          <>
-            {visibleFilmStocks.map((stock) => {
-              const selected = stock.id === 'none' ? isRaw : activeFilmIds.has(stock.id);
-              const isFav = favoriteFilmSet.has(stock.id);
-              const thumb = thumbnails[`film:${stock.id}`];
-              return (
-                <div
-                  key={stock.id}
-                  className="group relative flex shrink-0 flex-col items-stretch text-left"
-                >
+          {/* Search & 68-Film Grid Trigger */}
+          <div className="flex items-center gap-2">
+            {activeCategory === 'film' && (
+              <div className="relative flex items-center">
+                <Search
+                  className="pointer-events-none absolute left-3 h-3.5 w-3.5 text-[var(--ink-3)]"
+                  strokeWidth={1.5}
+                  aria-hidden="true"
+                />
+                <input
+                  type="search"
+                  value={filmSearch}
+                  onChange={(e) => setFilmSearch(e.target.value)}
+                  placeholder="Filtrar 68 filmes..."
+                  aria-label="Filtrar películas 35mm"
+                  className="h-8 w-44 rounded-full border border-[var(--border-strong)] bg-[var(--surface-2)] pr-7 pl-8 text-xs text-[var(--ink-1)] placeholder:text-[var(--ink-3)]"
+                />
+                {filmSearch && (
                   <button
                     type="button"
-                    aria-pressed={selected}
-                    onClick={() => handlePickFilm(stock.id)}
-                    title={`${stock.name} — ${stock.era}`}
-                    className="flex flex-col items-stretch text-left"
+                    onClick={() => setFilmSearch('')}
+                    aria-label="Limpar busca"
+                    className="absolute right-2 text-[var(--ink-3)] hover:text-[var(--ink-1)]"
                   >
-                    <div
-                      className={`relative h-[60px] w-[60px] overflow-hidden border transition ${
-                        selected
-                          ? 'border-[var(--accent)]'
-                          : 'border-[var(--border-strong)] bg-[var(--surface-1)] group-hover:border-[var(--ink-2)]'
-                      }`}
-                    >
-                      {thumb ? (
-                        <img
-                          src={thumb}
-                          alt={stock.name}
-                          className="h-full w-full object-cover"
-                          draggable={false}
-                        />
-                      ) : (
-                        <div
-                          className="h-full w-full"
-                          style={{
-                            background: `linear-gradient(135deg, ${stock.swatch[0]}, ${stock.swatch[1]}, ${stock.swatch[2]})`,
-                          }}
-                        />
-                      )}
-                      <div className="absolute inset-x-0 bottom-0 flex h-[3px]">
-                        <span className="flex-1" style={{ background: stock.swatch[0] }} />
-                        <span className="flex-1" style={{ background: stock.swatch[1] }} />
-                        <span className="flex-1" style={{ background: stock.swatch[2] }} />
-                      </div>
-                    </div>
-                    <span
-                      className={`font-mono-num mt-1 max-w-[60px] truncate text-[9.5px] font-semibold tracking-wide uppercase ${
-                        selected
-                          ? 'text-[var(--accent)]'
-                          : 'text-[var(--ink-2)] group-hover:text-[var(--ink-1)]'
-                      }`}
-                    >
-                      {stock.shortName}
-                    </span>
+                    <X className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
                   </button>
-                  {stock.id !== 'none' && (
+                )}
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setCatalogOpen(true)}
+              className="kino-pill flex h-8 items-center gap-1.5 px-3 text-xs font-semibold text-[var(--ink-1)]"
+            >
+              <Grid2x2 className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.5} aria-hidden="true" />
+              <span>Catálogo 68</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Film Family Sub-strip when in 35MM category */}
+        {activeCategory === 'film' && (
+          <div className="dock-scroll flex items-center gap-1.5 overflow-x-auto border-b border-[var(--border-subtle)] px-4 py-1.5">
+            {FILM_FAMILIES.map((f) => {
+              const sel = !filmSearch && activeFilmFamily === f.id;
+              return (
+                <button
+                  key={f.id}
+                  type="button"
+                  aria-pressed={sel}
+                  onClick={() => {
+                    setFilmSearch('');
+                    setActiveFilmFamily(f.id);
+                  }}
+                  className={`flex h-7 shrink-0 items-center gap-1 rounded-full border px-2.5 text-[11px] font-semibold transition ${
+                    sel
+                      ? 'border-[var(--film-tone)] bg-[var(--film-soft)] text-[var(--film-tone)]'
+                      : 'border-[var(--border-subtle)] bg-[var(--pill-bg)] text-[var(--ink-2)] hover:text-[var(--ink-1)]'
+                  }`}
+                >
+                  <span>{f.label}</span>
+                  <span className="font-mono-num opacity-65">{familyCounts[f.id] ?? 0}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Horizontal Kino Flux Lens Cards */}
+        <div
+          role="toolbar"
+          aria-label="Seleção de películas e efeitos"
+          className="dock-scroll flex items-stretch gap-2 overflow-x-auto px-4 py-2.5"
+        >
+          {layers.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                clearLayers();
+                onToast('Camadas limpas — exibindo foto original.');
+              }}
+              className="flex h-12 shrink-0 items-center gap-1.5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-2)] px-3 text-xs font-semibold text-[var(--ink-2)] hover:border-[var(--danger-tone)] hover:text-[var(--danger-tone)]"
+            >
+              <X className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+              <span>Limpo</span>
+            </button>
+          )}
+
+          {activeCategory === 'film'
+            ? visibleFilmStocks.map((stock) => {
+                const active = activeFilmIds.has(stock.id);
+                const isPending = pendingLayer?.kind === 'film' && pendingLayer.film?.stock === stock.id;
+                const fav = favoriteFilmSet.has(stock.id);
+                const thumb = thumbnails[`film:${stock.id}`];
+                return (
+                  <div
+                    key={stock.id}
+                    className={`group relative flex h-12 shrink-0 items-center rounded-2xl border pr-1 pl-1.5 transition ${
+                      isPending
+                        ? 'border-dashed border-[var(--accent)] bg-[var(--accent-soft)]'
+                        : active
+                          ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+                          : 'border-[var(--border-subtle)] bg-[var(--pill-bg)] hover:border-[var(--border-strong)]'
+                    }`}
+                  >
                     <button
                       type="button"
-                      aria-pressed={isFav}
-                      aria-label={
-                        isFav
-                          ? `Remover ${stock.name} dos favoritos`
-                          : `Favoritar ${stock.name}`
-                      }
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        toggleFavoriteFilm(stock.id);
-                      }}
-                      className={`absolute top-0.5 right-0.5 flex h-5 w-5 items-center justify-center bg-black/80 transition ${
-                        isFav
-                          ? 'text-[var(--accent)] opacity-100'
-                          : 'text-[var(--ink-2)] opacity-0 group-hover:opacity-100 hover:text-[var(--accent)] focus:opacity-100'
-                      }`}
+                      onClick={() => handlePickFilm(stock.id)}
+                      className="flex items-center gap-2 pr-2 text-left"
+                    >
+                      <span className="h-9 w-9 shrink-0 overflow-hidden rounded-xl bg-[var(--surface-0)]">
+                        {thumb ? (
+                          <img src={thumb} alt="" className="h-full w-full object-cover" />
+                        ) : (
+                          <span
+                            className="block h-full w-full"
+                            style={{
+                              background: `linear-gradient(135deg, ${stock.swatch[0]}, ${stock.swatch[1]} 65%, ${stock.swatch[2]})`,
+                            }}
+                          />
+                        )}
+                      </span>
+                      <div className="min-w-0">
+                        <div className="max-w-[104px] truncate text-xs font-semibold text-[var(--ink-1)]">
+                          {stock.shortName}
+                        </div>
+                        <div
+                          className={`font-mono-num text-[11px] ${
+                            isPending ? 'font-bold text-[var(--accent)]' : 'text-[var(--ink-3)]'
+                          }`}
+                        >
+                          {isPending ? 'PRÉVIA' : stock.era.split('·')[0]}
+                        </div>
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={fav}
+                      aria-label={fav ? `Remover ${stock.name} dos favoritos` : `Favoritar ${stock.name}`}
+                      onClick={() => toggleFavoriteFilm(stock.id)}
+                      className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--ink-3)] hover:text-[var(--accent)]"
                     >
                       <Star
-                        className="h-3 w-3"
-                        fill={isFav ? 'currentColor' : 'none'}
+                        className="h-3.5 w-3.5"
+                        strokeWidth={1.5}
+                        fill={fav ? 'var(--accent)' : 'none'}
+                        color={fav ? 'var(--accent)' : 'currentColor'}
                         aria-hidden="true"
                       />
                     </button>
-                  )}
-                </div>
-              );
-            })}
-            {filmQuery.trim() && visibleFilmStocks.length <= 1 && (
-              <div className="font-mono-num flex h-[60px] items-center px-3 text-[10.5px] text-[var(--ink-2)]">
-                Nenhuma película encontrada para "{filmQuery.trim()}".
-              </div>
-            )}
-            {!filmQuery.trim() && activeFilmFamily === 'favorites' && favoriteFilms.length === 0 && (
-              <div className="font-mono-num flex h-[60px] items-center px-3 text-[10.5px] text-[var(--ink-2)]">
-                Clique na ★ em qualquer película para fixar seus favoritos aqui.
-              </div>
-            )}
-          </>
-        ) : (
-          <>
-            <button
-              type="button"
-              aria-pressed={studioMode === 'single' ? isRaw : false}
-              onClick={() => {
-                if (studioMode === 'single') clearLayers();
-                else if (selectedLayer) removeLayer(selectedLayer.id);
-              }}
-              className="group flex shrink-0 flex-col items-stretch text-left"
-            >
-              <div
-                className={`relative flex h-[60px] w-[60px] items-center justify-center overflow-hidden border transition ${
-                  studioMode === 'single' && isRaw
-                    ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
-                    : 'border-[var(--border-strong)] bg-[var(--surface-1)] group-hover:border-[var(--ink-2)]'
-                }`}
-              >
-                {studioMode === 'layers' && selectedLayer ? (
-                  <Trash2 className="h-5 w-5 text-[var(--danger-tone)]" aria-hidden="true" />
-                ) : thumbnails['effect:none'] ? (
-                  <img
-                    src={thumbnails['effect:none']}
-                    alt="Limpo"
-                    className="h-full w-full object-cover opacity-85"
-                    draggable={false}
-                  />
-                ) : (
-                  <Sparkles className="h-5 w-5 text-[var(--ink-3)]" aria-hidden="true" />
-                )}
-                {studioMode === 'single' && (
-                  <span className="font-mono-num absolute top-0.5 right-0.5 bg-black/85 px-1 text-[8px] font-semibold text-[var(--ink-1)]">
-                    RAW
-                  </span>
-                )}
-              </div>
-              <span
-                className={`font-mono-num mt-1 max-w-[60px] truncate text-[9.5px] font-semibold uppercase ${
-                  studioMode === 'single' && isRaw ? 'text-[var(--accent)]' : 'text-[var(--ink-2)]'
-                }`}
-              >
-                {studioMode === 'layers'
-                  ? selectedLayer
-                    ? `REM #${selectedLayerIndex}`
-                    : 'LIMPO'
-                  : 'LIMPO'}
-              </span>
-            </button>
-
-            {activeCategory === 'all' &&
-              quickFilmStocks.map((stock) => {
-                const selected = activeFilmIds.has(stock.id);
-                const thumb = thumbnails[`film:${stock.id}`];
-                return (
-                  <button
-                    key={`quick-film-${stock.id}`}
-                    type="button"
-                    aria-pressed={selected}
-                    onClick={() => handlePickFilm(stock.id)}
-                    className="group flex shrink-0 flex-col items-stretch text-left"
-                  >
-                    <div
-                      className={`relative h-[60px] w-[60px] overflow-hidden border transition ${
-                        selected
-                          ? 'border-[var(--accent)]'
-                          : 'border-[var(--border-strong)] bg-[var(--surface-1)] group-hover:border-[var(--ink-2)]'
-                      }`}
-                    >
-                      {thumb ? (
-                        <img
-                          src={thumb}
-                          alt={stock.name}
-                          className="h-full w-full object-cover"
-                          draggable={false}
-                        />
-                      ) : (
-                        <div
-                          className="h-full w-full"
-                          style={{
-                            background: `linear-gradient(135deg, ${stock.swatch[0]}, ${stock.swatch[1]})`,
-                          }}
-                        />
-                      )}
-                      <span className="font-mono-num absolute top-0.5 left-0.5 bg-[var(--film-tone)] px-1 text-[7.5px] font-bold text-black">
-                        35MM
-                      </span>
-                    </div>
-                    <span
-                      className={`font-mono-num mt-1 max-w-[60px] truncate text-[9.5px] font-semibold uppercase ${
-                        selected
-                          ? 'text-[var(--accent)]'
-                          : 'text-[var(--ink-2)] group-hover:text-[var(--ink-1)]'
-                      }`}
-                    >
-                      {stock.shortName}
-                    </span>
-                  </button>
-                );
-              })}
-
-            {filteredEffects.map((fx) => {
-              const selected = activeEffectIds.has(fx.id);
-              const thumb = thumbnails[`effect:${fx.id}`];
-              return (
-                <button
-                  key={fx.id}
-                  type="button"
-                  aria-pressed={selected}
-                  onClick={() => handlePickEffect(fx.id)}
-                  className="group flex shrink-0 flex-col items-stretch text-left"
-                >
-                  <div
-                    className={`relative h-[60px] w-[60px] overflow-hidden border transition ${
-                      selected
-                        ? 'border-[var(--accent)]'
-                        : 'border-[var(--border-strong)] bg-[var(--surface-1)] group-hover:border-[var(--ink-2)]'
-                    }`}
-                  >
-                    {thumb ? (
-                      <img
-                        src={thumb}
-                        alt={fx.name}
-                        className="h-full w-full object-cover"
-                        draggable={false}
-                      />
-                    ) : (
-                      <div className="font-mono-num flex h-full w-full items-center justify-center bg-[var(--surface-2)] text-[10px] font-semibold text-[var(--ink-3)]">
-                        {fx.shortName.slice(0, 3)}
-                      </div>
-                    )}
-                    {fx.badge && (
-                      <span className="font-mono-num absolute top-0.5 right-0.5 bg-black/85 px-1 text-[7.5px] font-semibold text-[var(--accent)]">
-                        {fx.badge}
-                      </span>
-                    )}
                   </div>
-                  <span
-                    className={`font-mono-num mt-1 max-w-[60px] truncate text-[9.5px] font-semibold uppercase ${
-                      selected
-                        ? 'text-[var(--accent)]'
-                        : 'text-[var(--ink-2)] group-hover:text-[var(--ink-1)]'
-                    }`}
-                  >
-                    {fx.shortName}
-                  </span>
-                </button>
-              );
-            })}
-          </>
-        )}
-      </div>
-    </section>
+                );
+              })
+            : (
+                <>
+                  {activeCategory === 'all' &&
+                    quickFilmStocks.map((stock) => {
+                      const active = activeFilmIds.has(stock.id);
+                      const isPending = pendingLayer?.kind === 'film' && pendingLayer.film?.stock === stock.id;
+                      const thumb = thumbnails[`film:${stock.id}`];
+                      return (
+                        <button
+                          key={stock.id}
+                          type="button"
+                          onClick={() => handlePickFilm(stock.id)}
+                          className={`flex h-12 shrink-0 items-center gap-2 rounded-2xl border pr-3 pl-1.5 text-left transition ${
+                            isPending
+                              ? 'border-dashed border-[var(--accent)] bg-[var(--accent-soft)]'
+                              : active
+                                ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+                                : 'border-[var(--border-subtle)] bg-[var(--pill-bg)] hover:border-[var(--border-strong)]'
+                          }`}
+                        >
+                          <span className="h-9 w-9 shrink-0 overflow-hidden rounded-xl bg-[var(--surface-0)]">
+                            {thumb ? (
+                              <img src={thumb} alt="" className="h-full w-full object-cover" />
+                            ) : (
+                              <span
+                                className="block h-full w-full"
+                                style={{
+                                  background: `linear-gradient(135deg, ${stock.swatch[0]}, ${stock.swatch[1]} 65%, ${stock.swatch[2]})`,
+                                }}
+                              />
+                            )}
+                          </span>
+                          <div className="min-w-0">
+                            <div className="max-w-[96px] truncate text-xs font-semibold text-[var(--ink-1)]">
+                              {stock.shortName}
+                            </div>
+                            <div
+                              className={`font-mono-num text-[11px] ${
+                                isPending ? 'font-bold text-[var(--accent)]' : 'text-[var(--film-tone)]'
+                              }`}
+                            >
+                              {isPending ? 'PRÉVIA' : '35MM'}
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
+
+                  {filteredEffects.map((fx) => {
+                    const active = activeEffectIds.has(fx.id);
+                    const isPending = pendingLayer?.kind === 'effect' && pendingLayer.effectId === fx.id;
+                    const thumb = thumbnails[`effect:${fx.id}`];
+                    return (
+                      <button
+                        key={fx.id}
+                        type="button"
+                        onClick={() => handlePickEffect(fx.id)}
+                        className={`flex h-12 shrink-0 items-center gap-2 rounded-2xl border pr-3 pl-1.5 text-left transition ${
+                          isPending
+                            ? 'border-dashed border-[var(--accent)] bg-[var(--accent-soft)]'
+                            : active
+                              ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+                              : 'border-[var(--border-subtle)] bg-[var(--pill-bg)] hover:border-[var(--border-strong)]'
+                        }`}
+                      >
+                        <span className="h-9 w-9 shrink-0 overflow-hidden rounded-xl bg-[var(--surface-2)]">
+                          {thumb ? (
+                            <img src={thumb} alt="" className="h-full w-full object-cover" />
+                          ) : (
+                            <span className="flex h-full w-full items-center justify-center text-xs text-[var(--ink-3)]">
+                              FX
+                            </span>
+                          )}
+                        </span>
+                        <div className="min-w-0">
+                          <div className="max-w-[100px] truncate text-xs font-semibold text-[var(--ink-1)]">
+                            {fx.shortName}
+                          </div>
+                          <div
+                            className={`font-mono-num text-[11px] ${
+                              isPending ? 'font-bold text-[var(--accent)]' : 'text-[var(--ink-3)]'
+                            }`}
+                          >
+                            {isPending ? 'PRÉVIA' : fx.badge === 'CPU' ? 'CPU' : 'FX'}
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </>
+              )}
+        </div>
+      </section>
+
+      <FilmCatalogModal
+        open={catalogOpen}
+        onClose={() => setCatalogOpen(false)}
+        activeStockId={pendingLayer?.kind === 'film' && pendingLayer.film ? pendingLayer.film.stock : null}
+        thumbnails={thumbnails}
+        onSelectStock={handlePickFilm}
+      />
+    </>
   );
-}
+});
+
+export default EffectDock;

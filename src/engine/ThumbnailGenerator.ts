@@ -5,8 +5,6 @@ import {
   createFilmLayer,
   EFFECTS,
 } from '../effects/registry';
-import { runPixelSort, toPixelSortParams } from './cpuEffects';
-import { computeResolutionScale } from './cropMath';
 import { WebGLRenderer, type WorkerLayerOutput } from './WebGLRenderer';
 
 export type ThumbnailMap = Record<string, string>;
@@ -23,9 +21,53 @@ function getThumbMime(canvas: HTMLCanvasElement): 'image/webp' | 'image/jpeg' {
   return cachedThumbMime;
 }
 
+/** Lightweight vertical column sort strictly for 112px pixel-sort preview thumbnail (keeps cpuEffects out of main bundle). */
+function microPixelSortThumb(input: Uint8ClampedArray, w: number, h: number): Uint8ClampedArray {
+  const out = new Uint8ClampedArray(input);
+  const col = new Int32Array(h);
+  const lum = new Float32Array(h);
+  const rBuf = new Uint8Array(h);
+  const gBuf = new Uint8Array(h);
+  const bBuf = new Uint8Array(h);
+
+  for (let x = 0; x < w; x++) {
+    for (let y = 0; y < h; y++) {
+      const off = (y * w + x) * 4;
+      lum[y] = (0.2126 * out[off] + 0.7152 * out[off + 1] + 0.0722 * out[off + 2]) / 255;
+      rBuf[y] = out[off];
+      gBuf[y] = out[off + 1];
+      bBuf[y] = out[off + 2];
+    }
+    let y = 0;
+    while (y < h) {
+      if (lum[y] < 0.28 || lum[y] > 0.88) {
+        y++;
+        continue;
+      }
+      const start = y;
+      const limit = Math.min(h, start + 34);
+      while (y < limit && lum[y] >= 0.28 && lum[y] <= 0.88) y++;
+      const span = y - start;
+      if (span > 1) {
+        const sub = col.subarray(0, span);
+        for (let k = 0; k < span; k++) sub[k] = start + k;
+        sub.sort((a, b) => lum[a] - lum[b]);
+        for (let k = 0; k < span; k++) {
+          const srcY = sub[k];
+          const off = ((start + k) * w + x) * 4;
+          out[off] = rBuf[srcY];
+          out[off + 1] = gBuf[srcY];
+          out[off + 2] = bBuf[srcY];
+        }
+      }
+    }
+  }
+  return out;
+}
+
 /**
  * Reuses a single offscreen WebGL2 renderer across photo loads so ~32 GLSL shaders
- * are compiled once per session instead of every time a photo or sample changes.
+ * are compiled once per session, with automatic recovery if mobile OS discards the context.
  */
 export class ThumbnailGenerator {
   private abortController: AbortController | null = null;
@@ -43,10 +85,23 @@ export class ThumbnailGenerator {
       this.renderer.dispose(true);
       this.renderer = null;
     }
-    this.canvas = null;
+    if (this.canvas) {
+      this.canvas.width = 0;
+      this.canvas.height = 0;
+      this.canvas = null;
+    }
   }
 
   private ensureRenderer(tw: number, th: number): WebGLRenderer | null {
+    if (this.renderer && this.renderer.isContextLost()) {
+      this.renderer.dispose(false);
+      this.renderer = null;
+      if (this.canvas) {
+        this.canvas.width = 0;
+        this.canvas.height = 0;
+        this.canvas = null;
+      }
+    }
     if (!this.canvas) {
       this.canvas = document.createElement('canvas');
     }
@@ -95,7 +150,7 @@ export class ThumbnailGenerator {
       },
     });
 
-    // Prioritize featured films first so initial "TODOS" and "FILME 35MM" view fills instantly
+    // Prioritize featured films first so initial views fill instantly
     const prioritizedStocks = [
       ...FILM_STOCKS.filter((s) => s.id === 'none' || s.featured),
       ...FILM_STOCKS.filter((s) => s.id !== 'none' && !s.featured),
@@ -129,13 +184,7 @@ export class ThumbnailGenerator {
           if (fx.id === 'pixel-sort') {
             const upstream = renderer.readUpstreamPixelsForLayer(r, layer.id, tw, th);
             if (upstream) {
-              const sorted = runPixelSort(
-                upstream.data,
-                tw,
-                th,
-                toPixelSortParams(layer.effectParams),
-                computeResolutionScale(tw, th)
-              );
+              const sorted = microPixelSortThumb(upstream.data, tw, th);
               const outputs = new Map<string, WorkerLayerOutput>([
                 [layer.id, { data: sorted, width: tw, height: th }],
               ]);
@@ -159,9 +208,9 @@ export class ThumbnailGenerator {
       });
     }
 
-    const batchSize = 6;
+    const batchSize = 12;
     for (let i = 0; i < tasks.length; i += batchSize) {
-      if (ac.signal.aborted) break;
+      if (ac.signal.aborted || renderer.isContextLost()) break;
       const partial: ThumbnailMap = {};
       for (let j = i; j < Math.min(tasks.length, i + batchSize); j++) {
         if (ac.signal.aborted) break;

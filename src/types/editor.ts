@@ -142,6 +142,7 @@ export type ControlType = 'slider' | 'select' | 'toggle' | 'color';
 export interface ParamDefinition {
   key: string;
   label: string;
+  shortLabel?: string;
   type: ControlType;
   min?: number;
   max?: number;

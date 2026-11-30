@@ -165,14 +165,26 @@ describe('OpenPics Studio Core Engine (Code Compliance Verified)', () => {
     expect(withLut.layers[0].lutId).toBe('lut-1');
   });
 
-  it('protects Layer 1 across all Camadas workflows (from empty, after inspecting Layer 1, stacking 3+, replacing explicitly, undo, solo)', () => {
+  it('protects Layer 1 and stages live previews in Camadas until confirmed via "+" (swap, confirm, toggle-off, replace, undo, solo)', () => {
     const store = useEditorStore.getState();
     store.resetAll();
 
-    // Case 1: Starting from empty in Camadas mode -> Layer 1 MUST survive when picking Layer 2!
+    // Case 1: Starting from empty in Camadas mode -> tapping looks stages pendingLayer without adding!
     store.setStudioMode('layers');
     expect(useEditorStore.getState().addLayerArmed).toBe(true);
-    expect(useEditorStore.getState().selectFilmFromDock('gold-200')).toBe('added');
+    expect(useEditorStore.getState().selectFilmFromDock('portra-400')).toBe('preview');
+    expect(useEditorStore.getState().recipe.layers.length).toBe(0);
+    expect(useEditorStore.getState().pendingLayer?.film?.stock).toBe('portra-400');
+
+    // Trying another look swaps ONLY the live preview (still 0 committed layers!)
+    expect(useEditorStore.getState().selectFilmFromDock('gold-200')).toBe('preview');
+    expect(useEditorStore.getState().recipe.layers.length).toBe(0);
+    expect(useEditorStore.getState().pendingLayer?.film?.stock).toBe('gold-200');
+
+    // Confirming via "+" commits Layer 1 and clears pendingLayer
+    expect(useEditorStore.getState().confirmPendingLayer()).toBe('added');
+    expect(useEditorStore.getState().recipe.layers.length).toBe(1);
+    expect(useEditorStore.getState().pendingLayer).toBeNull();
     const layer1Id = useEditorStore.getState().recipe.layers[0].id;
     expect(useEditorStore.getState().addLayerArmed).toBe(true);
 
@@ -180,15 +192,20 @@ describe('OpenPics Studio Core Engine (Code Compliance Verified)', () => {
     useEditorStore.getState().selectLayer(layer1Id);
     expect(useEditorStore.getState().addLayerArmed).toBe(true);
 
-    // Picking Layer 2 (film) and Layer 3 (effect) stacks cleanly without losing Layer 1 or Layer 2!
-    expect(useEditorStore.getState().selectFilmFromDock('cinestill-800t')).toBe('added');
-    expect(useEditorStore.getState().selectEffectFromDock('vhs')).toBe('added');
+    // Previewing Layer 2 (film), toggling off by re-tapping, then previewing & confirming Layer 2 + Layer 3
+    expect(useEditorStore.getState().selectFilmFromDock('cinestill-800t')).toBe('preview');
+    expect(useEditorStore.getState().selectFilmFromDock('cinestill-800t')).toBe('cleared');
+    expect(useEditorStore.getState().pendingLayer).toBeNull();
+    expect(useEditorStore.getState().selectFilmFromDock('cinestill-800t')).toBe('preview');
+    expect(useEditorStore.getState().confirmPendingLayer()).toBe('added');
+    expect(useEditorStore.getState().selectEffectFromDock('vhs')).toBe('preview');
+    expect(useEditorStore.getState().confirmPendingLayer()).toBe('added');
     expect(useEditorStore.getState().recipe.layers.length).toBe(3);
     expect(useEditorStore.getState().recipe.layers[0].id).toBe(layer1Id);
     expect(useEditorStore.getState().recipe.layers[1].film?.stock).toBe('cinestill-800t');
     expect(useEditorStore.getState().recipe.layers[2].effectId).toBe('vhs');
 
-    // Explicit "TROCAR #3" mode (addLayerArmed = false) replaces ONLY the selected layer!
+    // Explicit "Trocar camada" mode (addLayerArmed = false) replaces ONLY the selected layer!
     useEditorStore.getState().setAddLayerArmed(false);
     expect(useEditorStore.getState().selectEffectFromDock('halftone')).toBe('replaced');
     expect(useEditorStore.getState().recipe.layers.length).toBe(3);

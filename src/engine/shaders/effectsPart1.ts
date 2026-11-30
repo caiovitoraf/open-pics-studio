@@ -38,7 +38,7 @@ int bayer2Int(ivec2 p) {
 int bayer4Int(ivec2 p) {
   int x = p.x & 3;
   int y = p.y & 3;
-  int m[16] = int[16](
+  const int m[16] = int[16](
     0,  8,  2, 10,
     12, 4, 14,  6,
     3, 11,  1,  9,
@@ -56,8 +56,8 @@ float bayer4(ivec2 p) {
 }
 
 float bayer8(ivec2 p) {
-  // Exact unbiased 8x8 Bayer threshold (mean = 0.5)
-  int v = bayer4Int(p >> 1) * 4 + bayer2Int(p);
+  // Exact unbiased 8x8 Bayer threshold (mean = 0.5): M_8(x,y) = 4 * M_4(x mod 4, y mod 4) + M_2(x>>2, y>>2)
+  int v = bayer4Int(p) * 4 + bayer2Int(p >> 2);
   return (float(v) + 0.5) / 64.0;
 }
 
@@ -1070,7 +1070,7 @@ float sdSeg(vec2 p, vec2 a, vec2 b) {
 
 // 7-segment digit SDF (bits: 0=top, 1=tr, 2=br, 3=bot, 4=bl, 5=tl, 6=mid)
 float digitSdf(int d, vec2 p) {
-  int masks[10] = int[10](63, 6, 91, 79, 102, 109, 125, 7, 127, 111);
+  const int masks[10] = int[10](63, 6, 91, 79, 102, 109, 125, 7, 127, 111);
   int m = masks[clamp(d, 0, 9)];
   float dist = 10.0;
   if ((m & 1) != 0) dist = min(dist, sdSeg(p, vec2(0.18, 0.90), vec2(0.82, 0.90)));

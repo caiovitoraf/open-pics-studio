@@ -149,6 +149,9 @@ export class WebGLRenderer {
 
   private vao: WebGLVertexArrayObject | null = null;
   private programs = new Map<string, WebGLProgram>();
+  private uniformCache = new Map<WebGLProgram, Map<string, WebGLUniformLocation | null>>();
+  private paletteScratch = new Float32Array(16 * 3);
+  private mat3Scratch = new Float32Array(9);
   private sourceTex: WebGLTexture | null = null;
   private sourceWidth = 0;
   private sourceHeight = 0;
@@ -208,6 +211,7 @@ export class WebGLRenderer {
       this.contextLost = false;
       this.supportsFloatFbo = this.enableFloatExtensions();
       this.programs.clear();
+      this.uniformCache.clear();
       this.clearFbos();
       this.lutTextures.clear();
       this.workerTex = null;
@@ -274,9 +278,42 @@ export class WebGLRenderer {
     this.sourceHeight = source.height;
   }
 
+  isContextLost(): boolean {
+    return this.contextLost || this.gl.isContextLost();
+  }
+
+  private uLoc(prog: WebGLProgram, name: string): WebGLUniformLocation | null {
+    let table = this.uniformCache.get(prog);
+    if (!table) {
+      table = new Map<string, WebGLUniformLocation | null>();
+      this.uniformCache.set(prog, table);
+    }
+    let loc = table.get(name);
+    if (loc === undefined) {
+      loc = this.gl.getUniformLocation(prog, name);
+      table.set(name, loc);
+    }
+    return loc;
+  }
+
+  private bindTex3D(unit: number, tex: WebGLTexture | null): void {
+    const gl = this.gl;
+    gl.activeTexture(gl.TEXTURE0 + unit);
+    gl.bindTexture(gl.TEXTURE_3D, tex);
+  }
+
+  private releaseFbo(fbo: FBO | null): null {
+    if (fbo) {
+      this.gl.deleteFramebuffer(fbo.framebuffer);
+      this.gl.deleteTexture(fbo.texture);
+    }
+    return null;
+  }
+
   syncLuts(luts: StoredLutRecord[]): void {
     const gl = this.gl;
     if (this.contextLost) return;
+    const max3D = (gl.getParameter(gl.MAX_3D_TEXTURE_SIZE) as number) || 256;
     const keepIds = new Set(luts.map((l) => l.id));
     for (const [id, entry] of this.lutTextures.entries()) {
       if (!keepIds.has(id)) {
@@ -286,25 +323,53 @@ export class WebGLRenderer {
     }
     for (const lut of luts) {
       if (this.lutTextures.has(lut.id)) continue;
-      if (lut.width > this.maxTextureSize || lut.height > this.maxTextureSize) continue;
+      if (lut.size < 2 || lut.size > max3D) continue;
+
+      let data3d = lut.data;
+      // Backward compatibility for legacy IndexedDB 2D strip LUTs
+      if (lut.layout !== '3d') {
+        const s = lut.size;
+        const expectedLen = s * s * s * 4;
+        if (lut.data.length === expectedLen) {
+          const converted = new Uint8Array(expectedLen);
+          const stripW = s * s;
+          let dst = 0;
+          for (let b = 0; b < s; b++) {
+            for (let g = 0; g < s; g++) {
+              for (let r = 0; r < s; r++) {
+                const srcOff = (g * stripW + (b * s + r)) * 4;
+                converted[dst++] = lut.data[srcOff];
+                converted[dst++] = lut.data[srcOff + 1];
+                converted[dst++] = lut.data[srcOff + 2];
+                converted[dst++] = lut.data[srcOff + 3];
+              }
+            }
+          }
+          data3d = converted;
+        }
+      }
+
       const tex = gl.createTexture()!;
-      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.bindTexture(gl.TEXTURE_3D, tex);
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 0);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-      gl.texImage2D(
-        gl.TEXTURE_2D,
+      gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_R, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texImage3D(
+        gl.TEXTURE_3D,
         0,
-        gl.RGBA,
-        lut.width,
-        lut.height,
+        gl.RGBA8,
+        lut.size,
+        lut.size,
+        lut.size,
         0,
         gl.RGBA,
         gl.UNSIGNED_BYTE,
-        lut.data
+        data3d
       );
+      gl.bindTexture(gl.TEXTURE_3D, null);
       this.lutTextures.set(lut.id, {
         texture: tex,
         size: lut.size,
@@ -418,7 +483,13 @@ export class WebGLRenderer {
       wantFloat = false;
       allocTex(false);
     }
+    const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    if (status !== gl.FRAMEBUFFER_COMPLETE) {
+      gl.deleteFramebuffer(framebuffer);
+      gl.deleteTexture(texture);
+      throw new Error(`Framebuffer WebGL incompleto (status 0x${status.toString(16)}).`);
+    }
 
     return { framebuffer, texture, width, height };
   }
@@ -473,22 +544,22 @@ export class WebGLRenderer {
     const gl = this.gl;
     const geom = computeCropGeometry(this.sourceWidth, this.sourceHeight, recipe.crop);
     this.bindTex(0, this.sourceTex);
-    gl.uniform1i(gl.getUniformLocation(prog, 'u_tex'), 0);
-    gl.uniform2f(gl.getUniformLocation(prog, 'u_texRes'), this.sourceWidth, this.sourceHeight);
-    gl.uniform2f(gl.getUniformLocation(prog, 'u_outRes'), fullW, fullH);
-    gl.uniform2f(gl.getUniformLocation(prog, 'u_tileOffset'), tileOffset[0], tileOffset[1]);
-    gl.uniform2f(gl.getUniformLocation(prog, 'u_tileScale'), tileScale[0], tileScale[1]);
-    gl.uniform2f(gl.getUniformLocation(prog, 'u_cropScale'), geom.cropScaleX, geom.cropScaleY);
-    gl.uniform1f(gl.getUniformLocation(prog, 'u_rotationRad'), geom.rotationRad);
-    gl.uniform1f(gl.getUniformLocation(prog, 'u_autoZoom'), geom.autoZoom);
-    gl.uniform2f(gl.getUniformLocation(prog, 'u_flip'), geom.flipX, geom.flipY);
-    gl.uniform2f(gl.getUniformLocation(prog, 'u_panOffset'), geom.panOffsetX, geom.panOffsetY);
+    gl.uniform1i(this.uLoc(prog, 'u_tex'), 0);
+    gl.uniform2f(this.uLoc(prog, 'u_texRes'), this.sourceWidth, this.sourceHeight);
+    gl.uniform2f(this.uLoc(prog, 'u_outRes'), fullW, fullH);
+    gl.uniform2f(this.uLoc(prog, 'u_tileOffset'), tileOffset[0], tileOffset[1]);
+    gl.uniform2f(this.uLoc(prog, 'u_tileScale'), tileScale[0], tileScale[1]);
+    gl.uniform2f(this.uLoc(prog, 'u_cropScale'), geom.cropScaleX, geom.cropScaleY);
+    gl.uniform1f(this.uLoc(prog, 'u_rotationRad'), geom.rotationRad);
+    gl.uniform1f(this.uLoc(prog, 'u_autoZoom'), geom.autoZoom);
+    gl.uniform2f(this.uLoc(prog, 'u_flip'), geom.flipX, geom.flipY);
+    gl.uniform2f(this.uLoc(prog, 'u_panOffset'), geom.panOffsetX, geom.panOffsetY);
   }
 
   private setLayerCompositeUniforms(prog: WebGLProgram, layer: EffectLayer): void {
     const gl = this.gl;
-    gl.uniform1f(gl.getUniformLocation(prog, 'u_effectMix'), layer.opacity);
-    gl.uniform1i(gl.getUniformLocation(prog, 'u_blendMode'), BLEND_INDEX[layer.blendMode] ?? 0);
+    gl.uniform1f(this.uLoc(prog, 'u_effectMix'), layer.opacity);
+    gl.uniform1i(this.uLoc(prog, 'u_blendMode'), BLEND_INDEX[layer.blendMode] ?? 0);
     const maskMode =
       layer.mask.mode === 'radial'
         ? 1
@@ -497,14 +568,14 @@ export class WebGLRenderer {
           : layer.mask.mode === 'luma'
             ? 3
             : 0;
-    gl.uniform1i(gl.getUniformLocation(prog, 'u_maskMode'), maskMode);
-    gl.uniform1i(gl.getUniformLocation(prog, 'u_maskInvert'), layer.mask.invert ? 1 : 0);
-    gl.uniform2f(gl.getUniformLocation(prog, 'u_maskCenter'), layer.mask.centerX, layer.mask.centerY);
-    gl.uniform1f(gl.getUniformLocation(prog, 'u_maskRadius'), layer.mask.radius);
-    gl.uniform1f(gl.getUniformLocation(prog, 'u_maskAngle'), layer.mask.angle);
-    gl.uniform1f(gl.getUniformLocation(prog, 'u_maskFeather'), layer.mask.feather);
-    gl.uniform1f(gl.getUniformLocation(prog, 'u_maskLumaMin'), layer.mask.lumaMin ?? 0.5);
-    gl.uniform1f(gl.getUniformLocation(prog, 'u_maskLumaMax'), layer.mask.lumaMax ?? 1.0);
+    gl.uniform1i(this.uLoc(prog, 'u_maskMode'), maskMode);
+    gl.uniform1i(this.uLoc(prog, 'u_maskInvert'), layer.mask.invert ? 1 : 0);
+    gl.uniform2f(this.uLoc(prog, 'u_maskCenter'), layer.mask.centerX, layer.mask.centerY);
+    gl.uniform1f(this.uLoc(prog, 'u_maskRadius'), layer.mask.radius);
+    gl.uniform1f(this.uLoc(prog, 'u_maskAngle'), layer.mask.angle);
+    gl.uniform1f(this.uLoc(prog, 'u_maskFeather'), layer.mask.feather);
+    gl.uniform1f(this.uLoc(prog, 'u_maskLumaMin'), layer.mask.lumaMin ?? 0.5);
+    gl.uniform1f(this.uLoc(prog, 'u_maskLumaMax'), layer.mask.lumaMax ?? 1.0);
   }
 
   private setEffectUniforms(
@@ -517,243 +588,245 @@ export class WebGLRenderer {
     const str = (k: string, d = '') => (typeof p[k] === 'string' ? (p[k] as string) : d);
     const bool = (k: string) => (p[k] ? 1 : 0);
     const setColor = (uName: string, key: string, fallback: string) => {
-      gl.uniform3fv(gl.getUniformLocation(prog, uName), hexToRgbNorm(str(key, fallback)));
+      gl.uniform3fv(this.uLoc(prog, uName), hexToRgbNorm(str(key, fallback)));
     };
     const setPalette = (paletteId: string) => {
       const pal = getPaletteById(paletteId);
-      const flat = new Float32Array(16 * 3);
-      pal.colors.slice(0, 16).forEach((hex, idx) => {
-        const rgb = hexToRgbNorm(hex);
+      const flat = this.paletteScratch;
+      flat.fill(0);
+      const count = Math.min(16, pal.colors.length);
+      for (let idx = 0; idx < count; idx++) {
+        const rgb = hexToRgbNorm(pal.colors[idx]);
         flat[idx * 3] = rgb[0];
         flat[idx * 3 + 1] = rgb[1];
         flat[idx * 3 + 2] = rgb[2];
-      });
-      gl.uniform1i(gl.getUniformLocation(prog, 'u_paletteLen'), Math.min(16, pal.colors.length));
-      gl.uniform3fv(gl.getUniformLocation(prog, 'u_palette'), flat);
+      }
+      gl.uniform1i(this.uLoc(prog, 'u_paletteLen'), count);
+      gl.uniform3fv(this.uLoc(prog, 'u_palette'), flat);
     };
 
     switch (effectId) {
       case 'dithering': {
         const algoMap: Record<string, number> = { bayer2: 0, bayer4: 1, bayer8: 2, bluenoise: 3, crosshatch: 4 };
         const cmMap: Record<string, number> = { palette: 0, original: 1, mono: 2 };
-        gl.uniform1i(gl.getUniformLocation(prog, 'u_algorithm'), algoMap[str('algorithm', 'bayer4')] ?? 1);
-        gl.uniform1i(gl.getUniformLocation(prog, 'u_colorMode'), cmMap[str('colorMode', 'palette')] ?? 0);
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_scale'), num('scale', 2));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_intensity'), num('intensity', 1));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_levels'), num('levels', 4));
+        gl.uniform1i(this.uLoc(prog, 'u_algorithm'), algoMap[str('algorithm', 'bayer4')] ?? 1);
+        gl.uniform1i(this.uLoc(prog, 'u_colorMode'), cmMap[str('colorMode', 'palette')] ?? 0);
+        gl.uniform1f(this.uLoc(prog, 'u_scale'), num('scale', 2));
+        gl.uniform1f(this.uLoc(prog, 'u_intensity'), num('intensity', 1));
+        gl.uniform1f(this.uLoc(prog, 'u_levels'), num('levels', 4));
         setColor('u_fgColor', 'fgColor', '#f4f4ec');
         setColor('u_bgColor', 'bgColor', '#0d0d12');
         setPalette(str('palette', 'gameboy'));
         break;
       }
       case 'vhs':
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_distortion'), num('distortion', 0.5));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_colorBleed'), num('colorBleed', 0.65));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_tracking'), num('tracking', 0.35));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_noise'), num('noise', 0.32));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_scanlines'), num('scanlines', 0.35));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_seed'), num('seed', 17));
+        gl.uniform1f(this.uLoc(prog, 'u_distortion'), num('distortion', 0.5));
+        gl.uniform1f(this.uLoc(prog, 'u_colorBleed'), num('colorBleed', 0.65));
+        gl.uniform1f(this.uLoc(prog, 'u_tracking'), num('tracking', 0.35));
+        gl.uniform1f(this.uLoc(prog, 'u_noise'), num('noise', 0.32));
+        gl.uniform1f(this.uLoc(prog, 'u_scanlines'), num('scanlines', 0.35));
+        gl.uniform1f(this.uLoc(prog, 'u_seed'), num('seed', 17));
         break;
       case 'rutt-etra': {
         const cmMap: Record<string, number> = { original: 0, phosphor: 1, cyber: 2 };
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_lines'), num('lines', 78));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_displacement'), num('displacement', 0.085));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_thickness'), num('thickness', 0.42));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_glow'), num('glow', 1.25));
-        gl.uniform1i(gl.getUniformLocation(prog, 'u_colorMode'), cmMap[str('colorMode', 'original')] ?? 0);
+        gl.uniform1f(this.uLoc(prog, 'u_lines'), num('lines', 78));
+        gl.uniform1f(this.uLoc(prog, 'u_displacement'), num('displacement', 0.085));
+        gl.uniform1f(this.uLoc(prog, 'u_thickness'), num('thickness', 0.42));
+        gl.uniform1f(this.uLoc(prog, 'u_glow'), num('glow', 1.25));
+        gl.uniform1i(this.uLoc(prog, 'u_colorMode'), cmMap[str('colorMode', 'original')] ?? 0);
         setColor('u_lineColor', 'lineColor', '#38bdf8');
         break;
       }
       case 'motion-trail':
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_strength'), num('strength', 0.06));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_angle'), num('angle', 15));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_highlightBias'), num('highlightBias', 0.65));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_chromaEcho'), num('chromaEcho', 0.45));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_ghostSteps'), num('ghostSteps', 7));
+        gl.uniform1f(this.uLoc(prog, 'u_strength'), num('strength', 0.06));
+        gl.uniform1f(this.uLoc(prog, 'u_angle'), num('angle', 15));
+        gl.uniform1f(this.uLoc(prog, 'u_highlightBias'), num('highlightBias', 0.65));
+        gl.uniform1f(this.uLoc(prog, 'u_chromaEcho'), num('chromaEcho', 0.45));
+        gl.uniform1f(this.uLoc(prog, 'u_ghostSteps'), num('ghostSteps', 7));
         break;
       case 'datamosh':
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_intensity'), num('intensity', 0.55));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_blockSize'), num('blockSize', 28));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_rgbShift'), num('rgbShift', 0.55));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_smear'), num('smear', 0.45));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_seed'), num('seed', 42));
+        gl.uniform1f(this.uLoc(prog, 'u_intensity'), num('intensity', 0.55));
+        gl.uniform1f(this.uLoc(prog, 'u_blockSize'), num('blockSize', 28));
+        gl.uniform1f(this.uLoc(prog, 'u_rgbShift'), num('rgbShift', 0.55));
+        gl.uniform1f(this.uLoc(prog, 'u_smear'), num('smear', 0.45));
+        gl.uniform1f(this.uLoc(prog, 'u_seed'), num('seed', 42));
         break;
       case 'prism-split': {
         const modeMap: Record<string, number> = { radial: 0, linear: 1, spectral: 2 };
-        gl.uniform1i(gl.getUniformLocation(prog, 'u_mode'), modeMap[str('mode', 'radial')] ?? 0);
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_amount'), num('amount', 22));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_angle'), num('angle', 25));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_warp'), num('warp', 0.12));
+        gl.uniform1i(this.uLoc(prog, 'u_mode'), modeMap[str('mode', 'radial')] ?? 0);
+        gl.uniform1f(this.uLoc(prog, 'u_amount'), num('amount', 22));
+        gl.uniform1f(this.uLoc(prog, 'u_angle'), num('angle', 25));
+        gl.uniform1f(this.uLoc(prog, 'u_warp'), num('warp', 0.12));
         break;
       }
       case 'wave-warp': {
         const dirMap: Record<string, number> = { horizontal: 0, vertical: 1, both: 2 };
-        gl.uniform1i(gl.getUniformLocation(prog, 'u_direction'), dirMap[str('direction', 'horizontal')] ?? 0);
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_amplitude'), num('amplitude', 0.032));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_frequency'), num('frequency', 28));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_chaos'), num('chaos', 0.35));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_chroma'), num('chroma', 0.4));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_seed'), num('seed', 4));
+        gl.uniform1i(this.uLoc(prog, 'u_direction'), dirMap[str('direction', 'horizontal')] ?? 0);
+        gl.uniform1f(this.uLoc(prog, 'u_amplitude'), num('amplitude', 0.032));
+        gl.uniform1f(this.uLoc(prog, 'u_frequency'), num('frequency', 28));
+        gl.uniform1f(this.uLoc(prog, 'u_chaos'), num('chaos', 0.35));
+        gl.uniform1f(this.uLoc(prog, 'u_chroma'), num('chroma', 0.4));
+        gl.uniform1f(this.uLoc(prog, 'u_seed'), num('seed', 4));
         break;
       }
       case 'slit-scan': {
         const dirMap: Record<string, number> = { horizontal: 0, vertical: 1, radial: 2 };
-        gl.uniform1i(gl.getUniformLocation(prog, 'u_direction'), dirMap[str('direction', 'horizontal')] ?? 0);
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_splitPos'), num('splitPos', 0.52));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_stretch'), num('stretch', 0.65));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_wave'), num('wave', 0.2));
-        gl.uniform1i(gl.getUniformLocation(prog, 'u_mirror'), bool('mirror'));
+        gl.uniform1i(this.uLoc(prog, 'u_direction'), dirMap[str('direction', 'horizontal')] ?? 0);
+        gl.uniform1f(this.uLoc(prog, 'u_splitPos'), num('splitPos', 0.52));
+        gl.uniform1f(this.uLoc(prog, 'u_stretch'), num('stretch', 0.65));
+        gl.uniform1f(this.uLoc(prog, 'u_wave'), num('wave', 0.2));
+        gl.uniform1i(this.uLoc(prog, 'u_mirror'), bool('mirror'));
         break;
       }
       case 'glass-refraction': {
         const patMap: Record<string, number> = { fluted: 0, blocks: 1, ripple: 2 };
-        gl.uniform1i(gl.getUniformLocation(prog, 'u_pattern'), patMap[str('pattern', 'fluted')] ?? 0);
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_density'), num('density', 26));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_refraction'), num('refraction', 0.55));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_dispersion'), num('dispersion', 0.45));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_frost'), num('frost', 0.18));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_angle'), num('angle', 0));
+        gl.uniform1i(this.uLoc(prog, 'u_pattern'), patMap[str('pattern', 'fluted')] ?? 0);
+        gl.uniform1f(this.uLoc(prog, 'u_density'), num('density', 26));
+        gl.uniform1f(this.uLoc(prog, 'u_refraction'), num('refraction', 0.55));
+        gl.uniform1f(this.uLoc(prog, 'u_dispersion'), num('dispersion', 0.45));
+        gl.uniform1f(this.uLoc(prog, 'u_frost'), num('frost', 0.18));
+        gl.uniform1f(this.uLoc(prog, 'u_angle'), num('angle', 0));
         break;
       }
       case 'ascii': {
         const csMap: Record<string, number> = { standard: 0, blocks: 1, binary: 2, braille: 3, minimal: 4 };
         const cmMap: Record<string, number> = { original: 0, mono: 1, tinted: 2 };
-        gl.uniform1i(gl.getUniformLocation(prog, 'u_charset'), csMap[str('charset', 'standard')] ?? 0);
-        gl.uniform1i(gl.getUniformLocation(prog, 'u_colorMode'), cmMap[str('colorMode', 'original')] ?? 0);
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_cellSize'), num('cellSize', 10));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_contrast'), num('contrast', 1.15));
+        gl.uniform1i(this.uLoc(prog, 'u_charset'), csMap[str('charset', 'standard')] ?? 0);
+        gl.uniform1i(this.uLoc(prog, 'u_colorMode'), cmMap[str('colorMode', 'original')] ?? 0);
+        gl.uniform1f(this.uLoc(prog, 'u_cellSize'), num('cellSize', 10));
+        gl.uniform1f(this.uLoc(prog, 'u_contrast'), num('contrast', 1.15));
         setColor('u_fgColor', 'fgColor', '#39ff88');
         setColor('u_bgColor', 'bgColor', '#07090b');
         break;
       }
       case 'crt-phosphor': {
         const mtMap: Record<string, number> = { aperture: 0, shadow: 1, slot: 2 };
-        gl.uniform1i(gl.getUniformLocation(prog, 'u_maskType'), mtMap[str('maskType', 'aperture')] ?? 0);
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_scale'), num('scale', 3.5));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_maskStrength'), num('maskStrength', 0.65));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_scanlines'), num('scanlines', 0.45));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_glow'), num('glow', 0.55));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_curve'), num('curve', 0.12));
+        gl.uniform1i(this.uLoc(prog, 'u_maskType'), mtMap[str('maskType', 'aperture')] ?? 0);
+        gl.uniform1f(this.uLoc(prog, 'u_scale'), num('scale', 3.5));
+        gl.uniform1f(this.uLoc(prog, 'u_maskStrength'), num('maskStrength', 0.65));
+        gl.uniform1f(this.uLoc(prog, 'u_scanlines'), num('scanlines', 0.45));
+        gl.uniform1f(this.uLoc(prog, 'u_glow'), num('glow', 0.55));
+        gl.uniform1f(this.uLoc(prog, 'u_curve'), num('curve', 0.12));
         break;
       }
       case 'lcd-matrix': {
         const tMap: Record<string, number> = { dmg: 0, pocket: 1, amber: 2, color: 3 };
-        gl.uniform1i(gl.getUniformLocation(prog, 'u_tone'), tMap[str('tone', 'dmg')] ?? 0);
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_pixelSize'), num('pixelSize', 5));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_gridGap'), num('gridGap', 0.2));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_levels'), num('levels', 4));
+        gl.uniform1i(this.uLoc(prog, 'u_tone'), tMap[str('tone', 'dmg')] ?? 0);
+        gl.uniform1f(this.uLoc(prog, 'u_pixelSize'), num('pixelSize', 5));
+        gl.uniform1f(this.uLoc(prog, 'u_gridGap'), num('gridGap', 0.2));
+        gl.uniform1f(this.uLoc(prog, 'u_levels'), num('levels', 4));
         break;
       }
       case 'halftone': {
         const mMap: Record<string, number> = { cmyk: 0, original: 1, mono: 2 };
         const sMap: Record<string, number> = { circle: 0, diamond: 1, line: 2 };
-        gl.uniform1i(gl.getUniformLocation(prog, 'u_mode'), mMap[str('mode', 'cmyk')] ?? 0);
-        gl.uniform1i(gl.getUniformLocation(prog, 'u_shape'), sMap[str('shape', 'circle')] ?? 0);
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_dotSize'), num('dotSize', 8));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_angle'), num('angle', 45));
+        gl.uniform1i(this.uLoc(prog, 'u_mode'), mMap[str('mode', 'cmyk')] ?? 0);
+        gl.uniform1i(this.uLoc(prog, 'u_shape'), sMap[str('shape', 'circle')] ?? 0);
+        gl.uniform1f(this.uLoc(prog, 'u_dotSize'), num('dotSize', 8));
+        gl.uniform1f(this.uLoc(prog, 'u_angle'), num('angle', 45));
         setColor('u_fgColor', 'fgColor', '#141418');
         setColor('u_bgColor', 'bgColor', '#f0ece1');
         break;
       }
       case 'bitcrush': {
         const stMap: Record<string, number> = { solid: 0, bevel: 1, outline: 2 };
-        gl.uniform1i(gl.getUniformLocation(prog, 'u_style'), stMap[str('style', 'solid')] ?? 0);
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_blockSize'), num('blockSize', 10));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_colorDepth'), num('colorDepth', 6));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_border'), num('border', 0.1));
+        gl.uniform1i(this.uLoc(prog, 'u_style'), stMap[str('style', 'solid')] ?? 0);
+        gl.uniform1f(this.uLoc(prog, 'u_blockSize'), num('blockSize', 10));
+        gl.uniform1f(this.uLoc(prog, 'u_colorDepth'), num('colorDepth', 6));
+        gl.uniform1f(this.uLoc(prog, 'u_border'), num('border', 0.1));
         break;
       }
       case 'quartz-date':
-        gl.uniform1i(gl.getUniformLocation(prog, 'u_year'), Math.round(num('year', 98)));
-        gl.uniform1i(gl.getUniformLocation(prog, 'u_month'), Math.round(num('month', 11)));
-        gl.uniform1i(gl.getUniformLocation(prog, 'u_day'), Math.round(num('day', 27)));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_size'), num('size', 1.0));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_glow'), num('glow', 0.85));
+        gl.uniform1i(this.uLoc(prog, 'u_year'), Math.round(num('year', 98)));
+        gl.uniform1i(this.uLoc(prog, 'u_month'), Math.round(num('month', 11)));
+        gl.uniform1i(this.uLoc(prog, 'u_day'), Math.round(num('day', 27)));
+        gl.uniform1f(this.uLoc(prog, 'u_size'), num('size', 1.0));
+        gl.uniform1f(this.uLoc(prog, 'u_glow'), num('glow', 0.85));
         break;
       case 'thermal':
         setPalette(str('palette', 'thermal'));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_shift'), num('shift', 0));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_solarize'), num('solarize', 0.15));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_bands'), num('bands', 0));
-        gl.uniform1i(gl.getUniformLocation(prog, 'u_invert'), bool('invert'));
+        gl.uniform1f(this.uLoc(prog, 'u_shift'), num('shift', 0));
+        gl.uniform1f(this.uLoc(prog, 'u_solarize'), num('solarize', 0.15));
+        gl.uniform1f(this.uLoc(prog, 'u_bands'), num('bands', 0));
+        gl.uniform1i(this.uLoc(prog, 'u_invert'), bool('invert'));
         break;
       case 'liquid-chrome': {
         const fMap: Record<string, number> = { holographic: 0, mercury: 1, gold: 2 };
-        gl.uniform1i(gl.getUniformLocation(prog, 'u_finish'), fMap[str('finish', 'holographic')] ?? 0);
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_relief'), num('relief', 2.2));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_iridescence'), num('iridescence', 0.85));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_smooth'), num('smooth', 1.4));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_phase'), num('phase', 1.2));
+        gl.uniform1i(this.uLoc(prog, 'u_finish'), fMap[str('finish', 'holographic')] ?? 0);
+        gl.uniform1f(this.uLoc(prog, 'u_relief'), num('relief', 2.2));
+        gl.uniform1f(this.uLoc(prog, 'u_iridescence'), num('iridescence', 0.85));
+        gl.uniform1f(this.uLoc(prog, 'u_smooth'), num('smooth', 1.4));
+        gl.uniform1f(this.uLoc(prog, 'u_phase'), num('phase', 1.2));
         break;
       }
       case 'contour': {
         const fmMap: Record<string, number> = { lines: 0, bands: 1, overlay: 2 };
-        gl.uniform1i(gl.getUniformLocation(prog, 'u_fillMode'), fmMap[str('fillMode', 'lines')] ?? 0);
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_levels'), num('levels', 10));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_thickness'), num('thickness', 1.5));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_smooth'), num('smooth', 1));
+        gl.uniform1i(this.uLoc(prog, 'u_fillMode'), fmMap[str('fillMode', 'lines')] ?? 0);
+        gl.uniform1f(this.uLoc(prog, 'u_levels'), num('levels', 10));
+        gl.uniform1f(this.uLoc(prog, 'u_thickness'), num('thickness', 1.5));
+        gl.uniform1f(this.uLoc(prog, 'u_smooth'), num('smooth', 1));
         setColor('u_lineColor', 'lineColor', '#f59e0b');
         setColor('u_bgColor', 'bgColor', '#0a0a0f');
         break;
       }
       case 'edge-neon': {
         const cmMap: Record<string, number> = { original: 0, mono: 1, blueprint: 2 };
-        gl.uniform1i(gl.getUniformLocation(prog, 'u_colorMode'), cmMap[str('colorMode', 'original')] ?? 0);
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_threshold'), num('threshold', 0.12));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_gain'), num('gain', 2.0));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_width'), num('width', 1.25));
+        gl.uniform1i(this.uLoc(prog, 'u_colorMode'), cmMap[str('colorMode', 'original')] ?? 0);
+        gl.uniform1f(this.uLoc(prog, 'u_threshold'), num('threshold', 0.12));
+        gl.uniform1f(this.uLoc(prog, 'u_gain'), num('gain', 2.0));
+        gl.uniform1f(this.uLoc(prog, 'u_width'), num('width', 1.25));
         setColor('u_edgeColor', 'edgeColor', '#00f0ff');
         setColor('u_bgColor', 'bgColor', '#07070c');
         break;
       }
       case 'voronoi':
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_cellSize'), num('cellSize', 26));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_jitter'), num('jitter', 0.85));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_edgeWidth'), num('edgeWidth', 0.06));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_edgeDarkness'), num('edgeDarkness', 0.65));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_seed'), num('seed', 12));
+        gl.uniform1f(this.uLoc(prog, 'u_cellSize'), num('cellSize', 26));
+        gl.uniform1f(this.uLoc(prog, 'u_jitter'), num('jitter', 0.85));
+        gl.uniform1f(this.uLoc(prog, 'u_edgeWidth'), num('edgeWidth', 0.06));
+        gl.uniform1f(this.uLoc(prog, 'u_edgeDarkness'), num('edgeDarkness', 0.65));
+        gl.uniform1f(this.uLoc(prog, 'u_seed'), num('seed', 12));
         break;
       case 'noise-warp':
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_scale'), num('scale', 6));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_strength'), num('strength', 0.055));
-        gl.uniform1i(gl.getUniformLocation(prog, 'u_octaves'), Math.round(num('octaves', 3)));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_chroma'), num('chroma', 0.35));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_seed'), num('seed', 9));
+        gl.uniform1f(this.uLoc(prog, 'u_scale'), num('scale', 6));
+        gl.uniform1f(this.uLoc(prog, 'u_strength'), num('strength', 0.055));
+        gl.uniform1i(this.uLoc(prog, 'u_octaves'), Math.round(num('octaves', 3)));
+        gl.uniform1f(this.uLoc(prog, 'u_chroma'), num('chroma', 0.35));
+        gl.uniform1f(this.uLoc(prog, 'u_seed'), num('seed', 9));
         break;
       case 'kuwahara':
-        gl.uniform1i(gl.getUniformLocation(prog, 'u_radius'), Math.round(num('radius', 4)));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_sharpness'), num('sharpness', 0.45));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_posterize'), num('posterize', 0));
+        gl.uniform1i(this.uLoc(prog, 'u_radius'), Math.round(num('radius', 4)));
+        gl.uniform1f(this.uLoc(prog, 'u_sharpness'), num('sharpness', 0.45));
+        gl.uniform1f(this.uLoc(prog, 'u_posterize'), num('posterize', 0));
         break;
       case 'risograph': {
         const dMap: Record<string, number> = { 'blue-pink': 0, 'teal-orange': 1, 'black-red': 2, 'indigo-gold': 3 };
-        gl.uniform1i(gl.getUniformLocation(prog, 'u_duotone'), dMap[str('duotone', 'blue-pink')] ?? 0);
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_misalign'), num('misalign', 5.5));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_grain'), num('grain', 0.55));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_paperTone'), num('paperTone', 0.45));
+        gl.uniform1i(this.uLoc(prog, 'u_duotone'), dMap[str('duotone', 'blue-pink')] ?? 0);
+        gl.uniform1f(this.uLoc(prog, 'u_misalign'), num('misalign', 5.5));
+        gl.uniform1f(this.uLoc(prog, 'u_grain'), num('grain', 0.55));
+        gl.uniform1f(this.uLoc(prog, 'u_paperTone'), num('paperTone', 0.45));
         break;
       }
       case 'cobalt-grain': {
         const tMap: Record<string, number> = { cobalt: 0, denim: 1, meadow: 2, charcoal: 3 };
-        gl.uniform1i(gl.getUniformLocation(prog, 'u_tint'), tMap[str('tint', 'cobalt')] ?? 0);
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_grainAmount'), num('grainAmount', 0.6));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_grainScale'), num('grainScale', 1.6));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_contrast'), num('contrast', 1.25));
+        gl.uniform1i(this.uLoc(prog, 'u_tint'), tMap[str('tint', 'cobalt')] ?? 0);
+        gl.uniform1f(this.uLoc(prog, 'u_grainAmount'), num('grainAmount', 0.6));
+        gl.uniform1f(this.uLoc(prog, 'u_grainScale'), num('grainScale', 1.6));
+        gl.uniform1f(this.uLoc(prog, 'u_contrast'), num('contrast', 1.25));
         break;
       }
       case 'cyanotype': {
         const mMap: Record<string, number> = { cyanotype: 0, ink: 1, 'sepia-print': 2 };
-        gl.uniform1i(gl.getUniformLocation(prog, 'u_medium'), mMap[str('medium', 'cyanotype')] ?? 0);
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_exposure'), num('exposure', 0.05));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_paperFiber'), num('paperFiber', 0.55));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_bleed'), num('bleed', 0.25));
+        gl.uniform1i(this.uLoc(prog, 'u_medium'), mMap[str('medium', 'cyanotype')] ?? 0);
+        gl.uniform1f(this.uLoc(prog, 'u_exposure'), num('exposure', 0.05));
+        gl.uniform1f(this.uLoc(prog, 'u_paperFiber'), num('paperFiber', 0.55));
+        gl.uniform1f(this.uLoc(prog, 'u_bleed'), num('bleed', 0.25));
         break;
       }
       case 'crosshatch':
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_density'), num('density', 8));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_lineWidth'), num('lineWidth', 1.2));
-        gl.uniform1f(gl.getUniformLocation(prog, 'u_jitter'), num('jitter', 0.3));
-        gl.uniform1i(gl.getUniformLocation(prog, 'u_preserveColor'), bool('preserveColor'));
+        gl.uniform1f(this.uLoc(prog, 'u_density'), num('density', 8));
+        gl.uniform1f(this.uLoc(prog, 'u_lineWidth'), num('lineWidth', 1.2));
+        gl.uniform1f(this.uLoc(prog, 'u_jitter'), num('jitter', 0.3));
+        gl.uniform1i(this.uLoc(prog, 'u_preserveColor'), bool('preserveColor'));
         setColor('u_inkColor', 'inkColor', '#16161b');
         setColor('u_paperColor', 'paperColor', '#ede8dc');
         break;
@@ -783,9 +856,9 @@ export class WebGLRenderer {
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.fboGlowA.framebuffer);
     gl.viewport(0, 0, gw, gh);
     this.bindTex(0, inputTex);
-    gl.uniform1i(gl.getUniformLocation(extProg, 'u_tex'), 0);
-    gl.uniform1i(gl.getUniformLocation(extProg, 'u_mode'), mode);
-    gl.uniform1f(gl.getUniformLocation(extProg, 'u_threshold'), threshold);
+    gl.uniform1i(this.uLoc(extProg, 'u_tex'), 0);
+    gl.uniform1i(this.uLoc(extProg, 'u_mode'), mode);
+    gl.uniform1f(this.uLoc(extProg, 'u_threshold'), threshold);
     this.drawQuad();
 
     const blurProg = this.getProgram('blur', BLUR_FRAG);
@@ -799,16 +872,16 @@ export class WebGLRenderer {
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.fboGlowB.framebuffer);
       gl.viewport(0, 0, gw, gh);
       this.bindTex(0, this.fboGlowA.texture);
-      gl.uniform1i(gl.getUniformLocation(blurProg, 'u_tex'), 0);
-      gl.uniform2f(gl.getUniformLocation(blurProg, 'u_dir'), stepX * mult, 0);
+      gl.uniform1i(this.uLoc(blurProg, 'u_tex'), 0);
+      gl.uniform2f(this.uLoc(blurProg, 'u_dir'), stepX * mult, 0);
       this.drawQuad();
 
       const target = iter === 1 ? dest : this.fboGlowA;
       gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer);
       gl.viewport(0, 0, target.width, target.height);
       this.bindTex(0, this.fboGlowB.texture);
-      gl.uniform1i(gl.getUniformLocation(blurProg, 'u_tex'), 0);
-      gl.uniform2f(gl.getUniformLocation(blurProg, 'u_dir'), 0, stepY * mult);
+      gl.uniform1i(this.uLoc(blurProg, 'u_tex'), 0);
+      gl.uniform2f(this.uLoc(blurProg, 'u_dir'), 0, stepY * mult);
       this.drawQuad();
     }
   }
@@ -828,19 +901,19 @@ export class WebGLRenderer {
     gl.viewport(0, 0, target.width, target.height);
     this.setCropUniforms(preProg, recipe, fullW, fullH, tileOffset, tileScale);
 
-    gl.uniform1f(gl.getUniformLocation(preProg, 'u_exposure'), recipe.pre.exposure);
-    gl.uniform1f(gl.getUniformLocation(preProg, 'u_contrast'), recipe.pre.contrast);
-    gl.uniform1f(gl.getUniformLocation(preProg, 'u_highlights'), recipe.pre.highlights);
-    gl.uniform1f(gl.getUniformLocation(preProg, 'u_shadows'), recipe.pre.shadows);
-    gl.uniform1f(gl.getUniformLocation(preProg, 'u_gamma'), recipe.pre.gamma);
-    gl.uniform1f(gl.getUniformLocation(preProg, 'u_vibrance'), recipe.pre.vibrance);
-    gl.uniform1f(gl.getUniformLocation(preProg, 'u_saturation'), recipe.pre.saturation);
-    gl.uniform1f(gl.getUniformLocation(preProg, 'u_hue'), recipe.pre.hue);
-    gl.uniform1f(gl.getUniformLocation(preProg, 'u_temperature'), recipe.pre.temperature);
-    gl.uniform1f(gl.getUniformLocation(preProg, 'u_tint'), recipe.pre.tint);
-    gl.uniform1f(gl.getUniformLocation(preProg, 'u_sharpen'), recipe.pre.sharpen);
-    gl.uniform1f(gl.getUniformLocation(preProg, 'u_blur'), recipe.pre.blur);
-    gl.uniform1i(gl.getUniformLocation(preProg, 'u_invert'), recipe.pre.invert ? 1 : 0);
+    gl.uniform1f(this.uLoc(preProg, 'u_exposure'), recipe.pre.exposure);
+    gl.uniform1f(this.uLoc(preProg, 'u_contrast'), recipe.pre.contrast);
+    gl.uniform1f(this.uLoc(preProg, 'u_highlights'), recipe.pre.highlights);
+    gl.uniform1f(this.uLoc(preProg, 'u_shadows'), recipe.pre.shadows);
+    gl.uniform1f(this.uLoc(preProg, 'u_gamma'), recipe.pre.gamma);
+    gl.uniform1f(this.uLoc(preProg, 'u_vibrance'), recipe.pre.vibrance);
+    gl.uniform1f(this.uLoc(preProg, 'u_saturation'), recipe.pre.saturation);
+    gl.uniform1f(this.uLoc(preProg, 'u_hue'), recipe.pre.hue);
+    gl.uniform1f(this.uLoc(preProg, 'u_temperature'), recipe.pre.temperature);
+    gl.uniform1f(this.uLoc(preProg, 'u_tint'), recipe.pre.tint);
+    gl.uniform1f(this.uLoc(preProg, 'u_sharpen'), recipe.pre.sharpen);
+    gl.uniform1f(this.uLoc(preProg, 'u_blur'), recipe.pre.blur);
+    gl.uniform1i(this.uLoc(preProg, 'u_invert'), recipe.pre.invert ? 1 : 0);
     this.drawQuad();
   }
 
@@ -878,59 +951,59 @@ export class WebGLRenderer {
       gl.viewport(0, 0, w, h);
       this.bindTex(0, inputFbo.texture);
       this.bindTex(1, halTex);
-      gl.uniform1i(gl.getUniformLocation(filmProg, 'u_tex'), 0);
-      gl.uniform1i(gl.getUniformLocation(filmProg, 'u_halationTex'), 1);
-      gl.uniform2f(gl.getUniformLocation(filmProg, 'u_res'), w, h);
-      gl.uniform2f(gl.getUniformLocation(filmProg, 'u_fullRes'), fullW, fullH);
-      gl.uniform2f(gl.getUniformLocation(filmProg, 'u_tileOffset'), tileOffset[0], tileOffset[1]);
-      gl.uniform2f(gl.getUniformLocation(filmProg, 'u_tileScale'), tileScale[0], tileScale[1]);
-      gl.uniform1f(gl.getUniformLocation(filmProg, 'u_resScale'), resScale);
+      gl.uniform1i(this.uLoc(filmProg, 'u_tex'), 0);
+      gl.uniform1i(this.uLoc(filmProg, 'u_halationTex'), 1);
+      gl.uniform2f(this.uLoc(filmProg, 'u_res'), w, h);
+      gl.uniform2f(this.uLoc(filmProg, 'u_fullRes'), fullW, fullH);
+      gl.uniform2f(this.uLoc(filmProg, 'u_tileOffset'), tileOffset[0], tileOffset[1]);
+      gl.uniform2f(this.uLoc(filmProg, 'u_tileScale'), tileScale[0], tileScale[1]);
+      gl.uniform1f(this.uLoc(filmProg, 'u_resScale'), resScale);
 
       const m = stock.colorMatrix;
-      gl.uniformMatrix3fv(gl.getUniformLocation(filmProg, 'u_colorMatrix'), false, [
-        m[0], m[3], m[6],
-        m[1], m[4], m[7],
-        m[2], m[5], m[8],
-      ]);
+      const mat = this.mat3Scratch;
+      mat[0] = m[0]; mat[1] = m[3]; mat[2] = m[6];
+      mat[3] = m[1]; mat[4] = m[4]; mat[5] = m[7];
+      mat[6] = m[2]; mat[7] = m[5]; mat[8] = m[8];
+      gl.uniformMatrix3fv(this.uLoc(filmProg, 'u_colorMatrix'), false, mat);
       gl.uniform3fv(
-        gl.getUniformLocation(filmProg, 'u_channelGamma'),
+        this.uLoc(filmProg, 'u_channelGamma'),
         stock.channelGamma ?? [1, 1, 1]
       );
-      gl.uniform3fv(gl.getUniformLocation(filmProg, 'u_shadowTint'), stock.shadowTint);
-      gl.uniform3fv(gl.getUniformLocation(filmProg, 'u_midtoneTint'), stock.midtoneTint);
-      gl.uniform3fv(gl.getUniformLocation(filmProg, 'u_highlightTint'), stock.highlightTint);
+      gl.uniform3fv(this.uLoc(filmProg, 'u_shadowTint'), stock.shadowTint);
+      gl.uniform3fv(this.uLoc(filmProg, 'u_midtoneTint'), stock.midtoneTint);
+      gl.uniform3fv(this.uLoc(filmProg, 'u_highlightTint'), stock.highlightTint);
       gl.uniform3fv(
-        gl.getUniformLocation(filmProg, 'u_fadeColor'),
+        this.uLoc(filmProg, 'u_fadeColor'),
         stock.fadeColor ?? [0.85, 0.88, 0.92]
       );
-      gl.uniform1f(gl.getUniformLocation(filmProg, 'u_colorDepth'), stock.colorDepth ?? 0);
-      gl.uniform1f(gl.getUniformLocation(filmProg, 'u_bleachBypass'), stock.bleachBypass ?? 0);
+      gl.uniform1f(this.uLoc(filmProg, 'u_colorDepth'), stock.colorDepth ?? 0);
+      gl.uniform1f(this.uLoc(filmProg, 'u_bleachBypass'), stock.bleachBypass ?? 0);
       const hasHsl = Boolean(stock.hueShift || stock.hueSat || stock.hueLuma);
-      gl.uniform1i(gl.getUniformLocation(filmProg, 'u_hasHslAdjust'), hasHsl ? 1 : 0);
-      gl.uniform3fv(gl.getUniformLocation(filmProg, 'u_hueShift'), stock.hueShift ?? [0, 0, 0]);
-      gl.uniform3fv(gl.getUniformLocation(filmProg, 'u_hueSat'), stock.hueSat ?? [0, 0, 0]);
-      gl.uniform3fv(gl.getUniformLocation(filmProg, 'u_hueLuma'), stock.hueLuma ?? [0, 0, 0]);
-      gl.uniform1i(gl.getUniformLocation(filmProg, 'u_isMono'), stock.monochromeWeights ? 1 : 0);
+      gl.uniform1i(this.uLoc(filmProg, 'u_hasHslAdjust'), hasHsl ? 1 : 0);
+      gl.uniform3fv(this.uLoc(filmProg, 'u_hueShift'), stock.hueShift ?? [0, 0, 0]);
+      gl.uniform3fv(this.uLoc(filmProg, 'u_hueSat'), stock.hueSat ?? [0, 0, 0]);
+      gl.uniform3fv(this.uLoc(filmProg, 'u_hueLuma'), stock.hueLuma ?? [0, 0, 0]);
+      gl.uniform1i(this.uLoc(filmProg, 'u_isMono'), stock.monochromeWeights ? 1 : 0);
       gl.uniform3fv(
-        gl.getUniformLocation(filmProg, 'u_monoWeights'),
+        this.uLoc(filmProg, 'u_monoWeights'),
         stock.monochromeWeights ?? [0.2126, 0.7152, 0.0722]
       );
-      gl.uniform1f(gl.getUniformLocation(filmProg, 'u_fade'), film.fade);
-      gl.uniform1f(gl.getUniformLocation(filmProg, 'u_highlightRolloff'), film.highlightRolloff);
-      gl.uniform1f(gl.getUniformLocation(filmProg, 'u_filmContrast'), film.contrast);
-      gl.uniform1f(gl.getUniformLocation(filmProg, 'u_warmth'), film.warmth);
-      gl.uniform1f(gl.getUniformLocation(filmProg, 'u_filmSaturation'), film.saturation);
-      gl.uniform1f(gl.getUniformLocation(filmProg, 'u_filmHalation'), film.halation);
+      gl.uniform1f(this.uLoc(filmProg, 'u_fade'), film.fade);
+      gl.uniform1f(this.uLoc(filmProg, 'u_highlightRolloff'), film.highlightRolloff);
+      gl.uniform1f(this.uLoc(filmProg, 'u_filmContrast'), film.contrast);
+      gl.uniform1f(this.uLoc(filmProg, 'u_warmth'), film.warmth);
+      gl.uniform1f(this.uLoc(filmProg, 'u_filmSaturation'), film.saturation);
+      gl.uniform1f(this.uLoc(filmProg, 'u_filmHalation'), film.halation);
 
-      gl.uniform1i(gl.getUniformLocation(filmProg, 'u_splitEnabled'), film.stock === 'split-tone' ? 1 : 0);
-      gl.uniform1f(gl.getUniformLocation(filmProg, 'u_shadowHue'), film.shadowHue);
-      gl.uniform1f(gl.getUniformLocation(filmProg, 'u_shadowStrength'), film.shadowStrength);
-      gl.uniform1f(gl.getUniformLocation(filmProg, 'u_highlightHue'), film.highlightHue);
-      gl.uniform1f(gl.getUniformLocation(filmProg, 'u_highlightStrength'), film.highlightStrength);
+      gl.uniform1i(this.uLoc(filmProg, 'u_splitEnabled'), film.stock === 'split-tone' ? 1 : 0);
+      gl.uniform1f(this.uLoc(filmProg, 'u_shadowHue'), film.shadowHue);
+      gl.uniform1f(this.uLoc(filmProg, 'u_shadowStrength'), film.shadowStrength);
+      gl.uniform1f(this.uLoc(filmProg, 'u_highlightHue'), film.highlightHue);
+      gl.uniform1f(this.uLoc(filmProg, 'u_highlightStrength'), film.highlightStrength);
 
-      gl.uniform1i(gl.getUniformLocation(filmProg, 'u_isDigicam'), stock.isDigicam ? 1 : 0);
-      gl.uniform1f(gl.getUniformLocation(filmProg, 'u_ccdSharpness'), film.ccdSharpness);
-      gl.uniform1f(gl.getUniformLocation(filmProg, 'u_ccdBloom'), film.ccdBloom);
+      gl.uniform1i(this.uLoc(filmProg, 'u_isDigicam'), stock.isDigicam ? 1 : 0);
+      gl.uniform1f(this.uLoc(filmProg, 'u_ccdSharpness'), film.ccdSharpness);
+      gl.uniform1f(this.uLoc(filmProg, 'u_ccdBloom'), film.ccdBloom);
 
       this.setLayerCompositeUniforms(filmProg, layer);
       this.drawQuad();
@@ -945,15 +1018,15 @@ export class WebGLRenderer {
       gl.bindFramebuffer(gl.FRAMEBUFFER, outputFbo.framebuffer);
       gl.viewport(0, 0, w, h);
       this.bindTex(0, inputFbo.texture);
-      this.bindTex(1, lutEntry.texture);
-      gl.uniform1i(gl.getUniformLocation(lutProg, 'u_tex'), 0);
-      gl.uniform1i(gl.getUniformLocation(lutProg, 'u_lutTex'), 1);
-      gl.uniform1f(gl.getUniformLocation(lutProg, 'u_lutSize'), lutEntry.size);
-      gl.uniform3fv(gl.getUniformLocation(lutProg, 'u_domainMin'), lutEntry.domainMin);
-      gl.uniform3fv(gl.getUniformLocation(lutProg, 'u_domainMax'), lutEntry.domainMax);
-      gl.uniform2f(gl.getUniformLocation(lutProg, 'u_fullRes'), fullW, fullH);
-      gl.uniform2f(gl.getUniformLocation(lutProg, 'u_tileOffset'), tileOffset[0], tileOffset[1]);
-      gl.uniform2f(gl.getUniformLocation(lutProg, 'u_tileScale'), tileScale[0], tileScale[1]);
+      this.bindTex3D(1, lutEntry.texture);
+      gl.uniform1i(this.uLoc(lutProg, 'u_tex'), 0);
+      gl.uniform1i(this.uLoc(lutProg, 'u_lutTex'), 1);
+      gl.uniform1f(this.uLoc(lutProg, 'u_lutSize'), lutEntry.size);
+      gl.uniform3fv(this.uLoc(lutProg, 'u_domainMin'), lutEntry.domainMin);
+      gl.uniform3fv(this.uLoc(lutProg, 'u_domainMax'), lutEntry.domainMax);
+      gl.uniform2f(this.uLoc(lutProg, 'u_fullRes'), fullW, fullH);
+      gl.uniform2f(this.uLoc(lutProg, 'u_tileOffset'), tileOffset[0], tileOffset[1]);
+      gl.uniform2f(this.uLoc(lutProg, 'u_tileScale'), tileScale[0], tileScale[1]);
       this.setLayerCompositeUniforms(lutProg, layer);
       this.drawQuad();
       return true;
@@ -969,11 +1042,11 @@ export class WebGLRenderer {
         gl.viewport(0, 0, w, h);
         this.bindTex(0, inputFbo.texture);
         this.bindTex(1, this.workerTex);
-        gl.uniform1i(gl.getUniformLocation(wbProg, 'u_tex'), 0);
-        gl.uniform1i(gl.getUniformLocation(wbProg, 'u_workerTex'), 1);
-        gl.uniform2f(gl.getUniformLocation(wbProg, 'u_fullRes'), fullW, fullH);
-        gl.uniform2f(gl.getUniformLocation(wbProg, 'u_tileOffset'), tileOffset[0], tileOffset[1]);
-        gl.uniform2f(gl.getUniformLocation(wbProg, 'u_tileScale'), tileScale[0], tileScale[1]);
+        gl.uniform1i(this.uLoc(wbProg, 'u_tex'), 0);
+        gl.uniform1i(this.uLoc(wbProg, 'u_workerTex'), 1);
+        gl.uniform2f(this.uLoc(wbProg, 'u_fullRes'), fullW, fullH);
+        gl.uniform2f(this.uLoc(wbProg, 'u_tileOffset'), tileOffset[0], tileOffset[1]);
+        gl.uniform2f(this.uLoc(wbProg, 'u_tileScale'), tileScale[0], tileScale[1]);
         this.setLayerCompositeUniforms(wbProg, layer);
         this.drawQuad();
         return true;
@@ -986,12 +1059,12 @@ export class WebGLRenderer {
       gl.bindFramebuffer(gl.FRAMEBUFFER, outputFbo.framebuffer);
       gl.viewport(0, 0, w, h);
       this.bindTex(0, inputFbo.texture);
-      gl.uniform1i(gl.getUniformLocation(fxProg, 'u_tex'), 0);
-      gl.uniform2f(gl.getUniformLocation(fxProg, 'u_res'), w, h);
-      gl.uniform2f(gl.getUniformLocation(fxProg, 'u_fullRes'), fullW, fullH);
-      gl.uniform2f(gl.getUniformLocation(fxProg, 'u_tileOffset'), tileOffset[0], tileOffset[1]);
-      gl.uniform2f(gl.getUniformLocation(fxProg, 'u_tileScale'), tileScale[0], tileScale[1]);
-      gl.uniform1f(gl.getUniformLocation(fxProg, 'u_resScale'), resScale);
+      gl.uniform1i(this.uLoc(fxProg, 'u_tex'), 0);
+      gl.uniform2f(this.uLoc(fxProg, 'u_res'), w, h);
+      gl.uniform2f(this.uLoc(fxProg, 'u_fullRes'), fullW, fullH);
+      gl.uniform2f(this.uLoc(fxProg, 'u_tileOffset'), tileOffset[0], tileOffset[1]);
+      gl.uniform2f(this.uLoc(fxProg, 'u_tileScale'), tileScale[0], tileScale[1]);
+      gl.uniform1f(this.uLoc(fxProg, 'u_resScale'), resScale);
       this.setLayerCompositeUniforms(fxProg, layer);
       this.setEffectUniforms(fxProg, layer.effectId, layer.effectParams ?? {});
       this.drawQuad();
@@ -1127,6 +1200,8 @@ export class WebGLRenderer {
       gl.viewport(0, 0, w, h);
       this.setCropUniforms(cropProg, recipe, fullW, fullH, tileOffset, tileScale);
       this.drawQuad();
+    } else if (this.fboOriginal) {
+      this.fboOriginal = this.releaseFbo(this.fboOriginal);
     }
 
     // PASS 1: Darkroom Pre-Adjustments into fboPing (RGBA16F HDR)
@@ -1163,7 +1238,9 @@ export class WebGLRenderer {
     // PASS FINAL-A: Global Post-Processing Glow Buffers (Bloom & Halation)
     const gw = Math.max(16, Math.round(w * 0.5));
     const gh = Math.max(16, Math.round(h * 0.5));
-    if (recipe.post.bloomEnabled && recipe.post.bloomIntensity > 0.005) {
+    const needBloom = recipe.post.bloomEnabled && recipe.post.bloomIntensity > 0.005;
+    const needHalation = recipe.post.halationEnabled && recipe.post.halationIntensity > 0.005;
+    if (needBloom) {
       this.fboBloom = this.ensureFbo(this.fboBloom, gw, gh, true);
       this.runGlowPass(
         readFbo.texture,
@@ -1175,8 +1252,10 @@ export class WebGLRenderer {
         resScale,
         this.fboBloom
       );
+    } else if (this.fboBloom) {
+      this.fboBloom = this.releaseFbo(this.fboBloom);
     }
-    if (recipe.post.halationEnabled && recipe.post.halationIntensity > 0.005) {
+    if (needHalation) {
       this.fboHalation = this.ensureFbo(this.fboHalation, gw, gh, true);
       this.runGlowPass(
         readFbo.texture,
@@ -1188,6 +1267,12 @@ export class WebGLRenderer {
         resScale,
         this.fboHalation
       );
+    } else if (this.fboHalation && !activeLayers.some((l) => l.kind === 'film' && (l.film?.halation ?? 0) > 0.005)) {
+      this.fboHalation = this.releaseFbo(this.fboHalation);
+    }
+    if (!needBloom && !needHalation && !this.fboHalation) {
+      if (this.fboGlowA) this.fboGlowA = this.releaseFbo(this.fboGlowA);
+      if (this.fboGlowB) this.fboGlowB = this.releaseFbo(this.fboGlowB);
     }
 
     // PASS FINAL-B: Composite to Screen Canvas
@@ -1200,38 +1285,38 @@ export class WebGLRenderer {
     this.bindTex(2, this.fboBloom?.texture ?? null);
     this.bindTex(3, this.fboHalation?.texture ?? null);
 
-    gl.uniform1i(gl.getUniformLocation(postProg, 'u_tex'), 0);
-    gl.uniform1i(gl.getUniformLocation(postProg, 'u_originalTex'), 1);
-    gl.uniform1i(gl.getUniformLocation(postProg, 'u_bloomTex'), 2);
-    gl.uniform1i(gl.getUniformLocation(postProg, 'u_halationTex'), 3);
+    gl.uniform1i(this.uLoc(postProg, 'u_tex'), 0);
+    gl.uniform1i(this.uLoc(postProg, 'u_originalTex'), 1);
+    gl.uniform1i(this.uLoc(postProg, 'u_bloomTex'), 2);
+    gl.uniform1i(this.uLoc(postProg, 'u_halationTex'), 3);
 
-    gl.uniform2f(gl.getUniformLocation(postProg, 'u_res'), w, h);
-    gl.uniform2f(gl.getUniformLocation(postProg, 'u_fullRes'), fullW, fullH);
-    gl.uniform2f(gl.getUniformLocation(postProg, 'u_tileOffset'), tileOffset[0], tileOffset[1]);
-    gl.uniform2f(gl.getUniformLocation(postProg, 'u_tileScale'), tileScale[0], tileScale[1]);
-    gl.uniform1f(gl.getUniformLocation(postProg, 'u_resScale'), resScale);
+    gl.uniform2f(this.uLoc(postProg, 'u_res'), w, h);
+    gl.uniform2f(this.uLoc(postProg, 'u_fullRes'), fullW, fullH);
+    gl.uniform2f(this.uLoc(postProg, 'u_tileOffset'), tileOffset[0], tileOffset[1]);
+    gl.uniform2f(this.uLoc(postProg, 'u_tileScale'), tileScale[0], tileScale[1]);
+    gl.uniform1f(this.uLoc(postProg, 'u_resScale'), resScale);
 
-    gl.uniform1i(gl.getUniformLocation(postProg, 'u_halationEnabled'), recipe.post.halationEnabled ? 1 : 0);
-    gl.uniform1f(gl.getUniformLocation(postProg, 'u_halationIntensity'), recipe.post.halationIntensity);
-    gl.uniform1i(gl.getUniformLocation(postProg, 'u_bloomEnabled'), recipe.post.bloomEnabled ? 1 : 0);
-    gl.uniform1f(gl.getUniformLocation(postProg, 'u_bloomIntensity'), recipe.post.bloomIntensity);
-    gl.uniform1i(gl.getUniformLocation(postProg, 'u_chromaticEnabled'), recipe.post.chromaticEnabled ? 1 : 0);
-    gl.uniform1f(gl.getUniformLocation(postProg, 'u_chromaticOffset'), recipe.post.chromaticOffset);
-    gl.uniform1i(gl.getUniformLocation(postProg, 'u_chromaticRadial'), recipe.post.chromaticRadial ? 1 : 0);
-    gl.uniform1i(gl.getUniformLocation(postProg, 'u_grainEnabled'), recipe.post.grainEnabled ? 1 : 0);
-    gl.uniform1f(gl.getUniformLocation(postProg, 'u_grainIntensity'), recipe.post.grainIntensity);
-    gl.uniform1f(gl.getUniformLocation(postProg, 'u_grainSize'), recipe.post.grainSize);
-    gl.uniform1i(gl.getUniformLocation(postProg, 'u_grainColor'), recipe.post.grainColor ? 1 : 0);
-    gl.uniform1f(gl.getUniformLocation(postProg, 'u_grainSeed'), recipe.post.grainSeed);
-    gl.uniform1i(gl.getUniformLocation(postProg, 'u_scanlinesEnabled'), recipe.post.scanlinesEnabled ? 1 : 0);
-    gl.uniform1f(gl.getUniformLocation(postProg, 'u_scanlinesOpacity'), recipe.post.scanlinesOpacity);
-    gl.uniform1f(gl.getUniformLocation(postProg, 'u_scanlinesSpacing'), recipe.post.scanlinesSpacing);
-    gl.uniform1f(gl.getUniformLocation(postProg, 'u_crtCurve'), recipe.post.crtCurve);
-    gl.uniform1i(gl.getUniformLocation(postProg, 'u_vignetteEnabled'), recipe.post.vignetteEnabled ? 1 : 0);
-    gl.uniform1f(gl.getUniformLocation(postProg, 'u_vignetteIntensity'), recipe.post.vignetteIntensity);
-    gl.uniform1f(gl.getUniformLocation(postProg, 'u_vignetteRadius'), recipe.post.vignetteRadius);
-    gl.uniform1f(gl.getUniformLocation(postProg, 'u_splitCompare'), splitCompare);
-    gl.uniform1i(gl.getUniformLocation(postProg, 'u_splitAxis'), options.splitAxis ?? 0);
+    gl.uniform1i(this.uLoc(postProg, 'u_halationEnabled'), recipe.post.halationEnabled ? 1 : 0);
+    gl.uniform1f(this.uLoc(postProg, 'u_halationIntensity'), recipe.post.halationIntensity);
+    gl.uniform1i(this.uLoc(postProg, 'u_bloomEnabled'), recipe.post.bloomEnabled ? 1 : 0);
+    gl.uniform1f(this.uLoc(postProg, 'u_bloomIntensity'), recipe.post.bloomIntensity);
+    gl.uniform1i(this.uLoc(postProg, 'u_chromaticEnabled'), recipe.post.chromaticEnabled ? 1 : 0);
+    gl.uniform1f(this.uLoc(postProg, 'u_chromaticOffset'), recipe.post.chromaticOffset);
+    gl.uniform1i(this.uLoc(postProg, 'u_chromaticRadial'), recipe.post.chromaticRadial ? 1 : 0);
+    gl.uniform1i(this.uLoc(postProg, 'u_grainEnabled'), recipe.post.grainEnabled ? 1 : 0);
+    gl.uniform1f(this.uLoc(postProg, 'u_grainIntensity'), recipe.post.grainIntensity);
+    gl.uniform1f(this.uLoc(postProg, 'u_grainSize'), recipe.post.grainSize);
+    gl.uniform1i(this.uLoc(postProg, 'u_grainColor'), recipe.post.grainColor ? 1 : 0);
+    gl.uniform1f(this.uLoc(postProg, 'u_grainSeed'), recipe.post.grainSeed);
+    gl.uniform1i(this.uLoc(postProg, 'u_scanlinesEnabled'), recipe.post.scanlinesEnabled ? 1 : 0);
+    gl.uniform1f(this.uLoc(postProg, 'u_scanlinesOpacity'), recipe.post.scanlinesOpacity);
+    gl.uniform1f(this.uLoc(postProg, 'u_scanlinesSpacing'), recipe.post.scanlinesSpacing);
+    gl.uniform1f(this.uLoc(postProg, 'u_crtCurve'), recipe.post.crtCurve);
+    gl.uniform1i(this.uLoc(postProg, 'u_vignetteEnabled'), recipe.post.vignetteEnabled ? 1 : 0);
+    gl.uniform1f(this.uLoc(postProg, 'u_vignetteIntensity'), recipe.post.vignetteIntensity);
+    gl.uniform1f(this.uLoc(postProg, 'u_vignetteRadius'), recipe.post.vignetteRadius);
+    gl.uniform1f(this.uLoc(postProg, 'u_splitCompare'), splitCompare);
+    gl.uniform1i(this.uLoc(postProg, 'u_splitAxis'), options.splitAxis ?? 0);
 
     this.drawQuad();
   }
@@ -1302,6 +1387,12 @@ export class WebGLRenderer {
       gl.deleteProgram(p);
     }
     this.programs.clear();
+    this.uniformCache.clear();
+    if (this.histCanvas) {
+      this.histCanvas.width = 0;
+      this.histCanvas.height = 0;
+      this.histCanvas = null;
+    }
     if (releaseContext) {
       gl.getExtension('WEBGL_lose_context')?.loseContext();
     }
