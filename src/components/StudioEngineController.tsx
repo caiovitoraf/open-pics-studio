@@ -1,5 +1,4 @@
 import { useEffect, useRef, type MutableRefObject, type RefObject } from 'react';
-import { applyAtmosphereToRoot, resolveAtmosphere } from '../effects/atmosphere';
 import { toErrorDiffusionParams, toPixelSortParams } from '../engine/cpuParams';
 import { clampProportional, computeCropGeometry } from '../engine/cropMath';
 import type { WorkerRequest, WorkerResponse } from '../engine/effectWorker';
@@ -11,7 +10,7 @@ import {
   type HistogramData,
   type WorkerLayerOutput,
 } from '../engine/WebGLRenderer';
-import { getSelectedLayer, useEditorStore } from '../store/useEditorStore';
+import { useEditorStore } from '../store/useEditorStore';
 
 interface CachedCpuLayer {
   cacheKey: string;
@@ -72,27 +71,6 @@ export function StudioEngineController({
   // Keep refs updated
   imageSourceRef.current = imageSource;
   lutsRef.current = luts;
-
-  // Apply dynamic Kino Flux atmosphere immediately & whenever uiAccent / active layer / pending preview changes
-  useEffect(() => {
-    const syncAtmosphere = () => {
-      const s = useEditorStore.getState();
-      const activeLayer = s.pendingLayer ?? getSelectedLayer(s.recipe.layers, s.selectedLayerId);
-      const tokens = resolveAtmosphere(s.uiAccent, activeLayer);
-      applyAtmosphereToRoot(tokens, s.uiAccent);
-    };
-    syncAtmosphere();
-    return useEditorStore.subscribe((state, prev) => {
-      if (
-        state.uiAccent !== prev.uiAccent ||
-        state.selectedLayerId !== prev.selectedLayerId ||
-        state.pendingLayer !== prev.pendingLayer ||
-        state.recipe.layers !== prev.recipe.layers
-      ) {
-        syncAtmosphere();
-      }
-    });
-  }, []);
 
   // Initialize WebGL2 (preserveDrawingBuffer: false for fast mobile TBDR) + CPU Worker
   useEffect(() => {

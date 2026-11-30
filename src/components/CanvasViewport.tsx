@@ -656,11 +656,11 @@ export const CanvasViewport = memo(function CanvasViewport({
               >
                 <canvas
                   ref={canvasRef}
-                  className="block h-full w-full rounded-2xl object-contain shadow-[0_18px_54px_rgba(0,0,0,0.68)] ring-1 ring-white/10"
+                  className="block h-full w-full object-contain"
                 />
 
                 {showCropOverlay && (
-                  <div className="pointer-events-none absolute inset-0 overflow-hidden rounded-2xl border-2 border-[var(--accent)]">
+                  <div className="pointer-events-none absolute inset-0 overflow-hidden border-2 border-[var(--accent)]">
                     <div className="absolute inset-y-0 left-1/3 w-px bg-white/35" />
                     <div className="absolute inset-y-0 left-2/3 w-px bg-white/35" />
                     <div className="absolute inset-x-0 top-1/3 h-px bg-white/35" />
@@ -736,7 +736,7 @@ export const CanvasViewport = memo(function CanvasViewport({
                           aria-hidden="true"
                           viewBox={`0 0 ${vbW} 100`}
                           preserveAspectRatio="none"
-                          className="pointer-events-none absolute inset-0 z-10 h-full w-full overflow-hidden rounded-2xl"
+                          className="pointer-events-none absolute inset-0 z-10 h-full w-full overflow-hidden"
                         >
                           {shapes}
                         </svg>

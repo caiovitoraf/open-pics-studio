@@ -55,43 +55,49 @@
   unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
-/* ─── Kino Flux Design Tokens ───────────────────────────────────────────── */
+/* ─── Design tokens ──────────────────────────────────────────────────────
+   Neutral (untinted) greys so the UI never biases colour judgement of the photo.
+   ONE fixed accent: primary action, selection, ruler needle. It never changes with the look. */
 :root {
   color-scheme: dark;
-  --surface-0: #07080b;
-  --surface-1: #111218;
-  --surface-2: #181a22;
-  --surface-3: #222531;
+  --surface-0: #0b0b0c; /* app + photo stage */
+  --surface-1: #141415; /* bars, tool panel */
+  --surface-2: #1c1c1e; /* sheets, cards */
+  --surface-3: #262628; /* pressed / selected */
 
-  --pill-bg: rgba(255, 255, 255, 0.075);
-  --pill-hover: rgba(255, 255, 255, 0.13);
-  --overlay-scrim: rgba(4, 5, 8, 0.78);
+  --pill-bg: rgba(255, 255, 255, 0.06);
+  --pill-hover: rgba(255, 255, 255, 0.1);
+  --overlay-scrim: rgba(0, 0, 0, 0.72);
 
-  --border-subtle: rgba(255, 255, 255, 0.085);
-  --border-strong: rgba(255, 255, 255, 0.22);
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.16);
 
-  --ink-1: #f5f6fa;
-  --ink-2: #a9aebc;
-  --ink-3: #8c91a1;
+  --ink-1: #f4f4f5;
+  --ink-2: #a1a1aa;
+  --ink-3: #8b8b94;
 
-  /* Dynamic Chameleon / Default Kino Flux accent (updated live via atmosphere.ts) */
-  --accent: #f5c438;
-  --accent-ink: #09090c;
-  --accent-soft: rgba(245, 196, 56, 0.16);
-  --accent-border: rgba(245, 196, 56, 0.58);
-  --aura-glow: rgba(245, 196, 56, 0.22);
+  --accent: #f2b53a;
+  --accent-ink: #111111;
+  --accent-soft: rgba(242, 181, 58, 0.14);
+  --accent-border: rgba(242, 181, 58, 0.55);
 
-  /* Semantic tokens */
-  --film-tone: #38bdf8;
-  --film-soft: rgba(56, 189, 248, 0.15);
-  --lut-tone: #34d399;
-  --lut-soft: rgba(52, 211, 153, 0.14);
-  --status-success: #34d399;
+  /* Semantic */
+  --film-tone: #f2b53a;
+  --film-soft: rgba(242, 181, 58, 0.14);
+  --lut-tone: #4ade80;
+  --lut-soft: rgba(74, 222, 128, 0.14);
+  --status-success: #4ade80;
+  --warning-tone: #fbbf24;
+  --warning-soft: rgba(251, 191, 36, 0.12);
   --danger-tone: #f87171;
   --danger-soft: rgba(248, 113, 113, 0.14);
 
-  --scrollbar-thumb: rgba(255, 255, 255, 0.24);
+  --scrollbar-thumb: rgba(255, 255, 255, 0.22);
   --scrollbar-track: transparent;
+
+  --radius-card: 10px;
+  --radius-control: 12px;
+  --radius-sheet: 20px;
 }
 
 @layer base {
@@ -143,14 +149,9 @@
   }
 }
 
-/* ─── Kino Flux Chameleon Stage Aura ────────────────────────────────────── */
+/* Photo stage: flat neutral background (no coloured halo around the photo) */
 .kino-stage-aura {
-  background: radial-gradient(
-    circle at 50% 38%,
-    var(--aura-glow) 0%,
-    var(--surface-0) 68%
-  );
-  transition: background 320ms cubic-bezier(0.22, 1, 0.36, 1);
+  background: var(--surface-0);
 }
 
 .kino-pill {
@@ -205,16 +206,16 @@
 /* ─── Kino Flux Native <dialog> Sheet ───────────────────────────────────── */
 dialog.studio-dialog {
   padding: 0;
-  border: 1px solid var(--border-strong);
-  border-radius: 24px;
-  background: var(--surface-1);
+  border: none;
+  border-radius: var(--radius-sheet);
+  background: var(--surface-2);
   color: var(--ink-1);
   max-width: min(94vw, 560px);
   width: 100%;
   max-height: min(88dvh, 780px);
   margin: auto;
   overflow: hidden;
-  box-shadow: 0 28px 70px rgba(0, 0, 0, 0.68);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
   opacity: 1;
   transform: translateY(0) scale(1);
   transition:
