@@ -49,4 +49,27 @@ Schibsted Grotesk for UI, IBM Plex Mono for numbers (`.font-mono-num`). Minimum 
 
 ## Motion
 
-Short colour/opacity transitions only (≤150 ms). No scale bounces. Respect `prefers-reduced-motion`.
+The interface should feel alive but never slow: motion explains what changed and where it went. Backlog items `MO-01…08` in `docs/STATUS.md`.
+
+**Tokens** (to add in `src/index.css`, MO-01):
+
+| Token | Value | Use |
+|---|---|---|
+| `--dur-press` | 100 ms | press feedback |
+| `--dur-fast` | 160 ms | selection, toggles, toast out |
+| `--dur-base` | 220 ms | tab content, toast in, panel resize |
+| `--dur-sheet` | 280 ms | sheets / dialogs in |
+| `--ease-out` | `cubic-bezier(0.22, 1, 0.36, 1)` | things entering, responding to touch |
+| `--ease-in-out` | `cubic-bezier(0.65, 0, 0.35, 1)` | things moving between two places (tab indicator) |
+| `--ease-in` | `cubic-bezier(0.4, 0, 1, 1)` | things leaving (use shorter durations) |
+
+**Vocabulary**
+
+- Press: `scale(0.96)` on pointer down, back on release (buttons, tool buttons, look cards, chips).
+- Select: ring/indicator fades and scales in (0.9 → 1); the tab indicator slides between tabs.
+- Enter: opacity 0 → 1 plus 8 px translate from the direction of travel (tab content follows tab order; toasts and sheets rise from below).
+- Exit: faster than enter, opacity only.
+- Stagger: at most 30 ms per item, at most 6 items (catalog cards).
+- Photo: a new photo or a big change (Limpar tudo, Explorar) may crossfade ≤150 ms. **Never animate the photo while the ruler is being dragged** — it must follow the finger instantly.
+
+**Rules**: animate only `transform` and `opacity`; nothing loops; nothing blocks input; no bounce/overshoot larger than 2 %. With `prefers-reduced-motion: reduce` every motion becomes an instant change or a ≤100 ms fade. Prefer CSS transitions and the Web Animations API; add a library (e.g. Motion) only if spring/layout animation is really needed, and keep it out of the engine bundle.

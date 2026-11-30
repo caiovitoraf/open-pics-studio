@@ -283,7 +283,8 @@ function CropPanel({ variant, imageMeta }: { variant: PanelVariant; imageMeta: L
   }
 
   return (
-    <div className="flex h-full flex-col justify-between pt-2 pb-1">
+    // 2 + 36 (chips) + 100 (ruler) + 44 (actions) = 182, inside the 184 px panel; nothing may shrink.
+    <div className="flex h-full flex-col pt-0.5 [&>*]:shrink-0">
       <ChoiceChips label="Proporção" value={crop.aspect} options={options} onChange={(v) => change({ aspect: v as CropSettings['aspect'] })} />
       {ruler}
       {actions}

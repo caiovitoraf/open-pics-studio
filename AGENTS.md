@@ -1,0 +1,73 @@
+# AGENTS.md — OpenPics Studio
+
+Instruções para agentes (Antigravity, Claude Code, Codex, etc.). Este arquivo é carregado em toda conversa: mantenha-o curto. Detalhes ficam em `PRODUCT.md`, `DESIGN.md`, `docs/STATUS.md` e `docs/AUDITORIA-OPENPICS-2026-11-29.md`.
+
+## O que é
+
+Editor de fotos com looks de filme (68 filmes, efeitos, LUTs `.cube`, camadas com máscara) que roda 100% no navegador e funciona como PWA. A foto nunca sai do aparelho. **Mobile first**: o uso principal é no celular, com uma mão.
+
+## Comandos
+
+| Ação | Comando |
+|---|---|
+| Rodar | `npm run dev` (Vite; a config de preview usa a porta 5199) |
+| Tipos | `npx tsc --noEmit -p .` |
+| Testes | `npm test` (vitest) |
+| Build | `npm run build` |
+
+Uma tarefa só está pronta quando **tipos, testes e build passam** e a mudança foi vista no navegador em **375×812** e em **1280×800** (veja a skill `verificar`).
+
+## Mapa do código
+
+```
+src/
+  App.tsx                 layout (barra de cima, palco, painel/lateral), arquivos, LUTs, sessão, atalhos
+  editor/                 a interface do editor
+    TopBar.tsx            Abrir · Desfazer · Refazer · Comparar · Explorar · Limpar tudo · ⋯ · Exportar; AppMenu; ToastHost
+    EditorPanels.tsx      abas (EditorTabBar) + painéis Ajustar, Textura, Cortar, Camadas
+    LooksPanel.tsx        Looks (filmes, efeitos, receitas, LUTs, favoritos) e ajustes do look
+    FilmCatalogPanel.tsx  catálogo dos 68 filmes, embutido no painel (nunca por cima da foto)
+    ToolPanel.tsx         renderiza uma lista de ToolItem (mobile: régua + uma faixa; desktop: lista)
+  tools/tools.ts          FONTE ÚNICA das ferramentas (rótulo, ícone, faixa, valor, apply)
+  ui/                     primitivos (Button, IconButton, SegmentedControl, ChoiceChips, ToolButton) e toast
+  store/useEditorStore.ts estado (Zustand): recipe, histórico, aba atual, ações de look/camada
+  store/sessionPersistence.ts  salva foto + edição no IndexedDB (sobrevive a reload/atualização)
+  components/             CanvasViewport (palco, gestos, overlays), SliderControl (régua TickDial + SliderRow),
+                          StudioEngineController (liga store → WebGL fora do React), ExportModal, PresetModal, StudioDialog
+  engine/                 WebGL2, shaders, worker de CPU, export em blocos, LUTs, miniaturas
+  effects/                catálogo de filmes, efeitos (registry), presets, limites dos controles
+```
+
+## Modelo do editor (não quebrar)
+
+- **Abas:** `editorTab` = `looks | adjust | texture | crop | layers`. Trocar de aba nunca muda o tamanho da foto.
+- **Looks:** tocar num look **substitui** o look da camada selecionada (`applyFilmLook`, `applyEffectLook`, `applyLutLook`; retornam `applied | added | same | removed | limit`). Empilhar só acontece com `setAddingLayer(true)` ("Adicionar camada"). Não existe mais modo "1×/Pilha", prévia pendente nem botão "+".
+- **Histórico:** chame `commitSnapshot()` **uma vez por gesto** (início do arrasto da régua, troca discreta). Ações como `resetPre`, `resetAll`, `removeLayer`, `applyFilmLook` já registram sozinhas.
+- **Ferramentas:** para criar ou mudar um controle, edite `src/tools/tools.ts`. Mobile e desktop usam a mesma definição; não crie controles soltos em componentes (skill `nova-ferramenta`).
+- **Ação destrutiva = toast com "Desfazer"** (`toast(msg, { label: 'Desfazer', run: undo })`).
+- **Sem foto:** o app começa vazio, sem foto de exemplo. Painéis e Exportar só aparecem com uma foto aberta.
+- **Motor:** `StudioEngineController` assina a store fora do React; não mova a renderização para dentro de componentes. Não mexa em shaders/pipeline sem necessidade clara (regra `motor-webgl`).
+
+## Design (resumo de `DESIGN.md`)
+
+- Fundo neutro escuro; **a foto é a única coisa colorida**. Um acento fixo âmbar `#f2b53a` (`--accent`) para seleção e ação principal. Nada de cor que muda com o look, halos, glow ou blur decorativo.
+- Use os tokens de `src/index.css` (`--surface-0..3`, `--ink-1..3`, `--radius-card/control/sheet`) e os primitivos de `src/ui/`. Não invente classes de pílula novas.
+- Foto sem cantos arredondados e sem sombra.
+- Layout celular: barra 56 px → foto → painel fixo 184 px → abas 56 px. Desktop (≥1024 px) e celular deitado: lateral de 340–360 px com os mesmos painéis.
+
+## Texto e acessibilidade
+
+- Português do Brasil, linguagem simples, **frases em caixa normal** (nada de CAIXA ALTA, nada de badge em inglês). Palavras inteiras nos rótulos ("Altas luzes", não "LUZES").
+- Texto mínimo 12 px; alvos de toque ≥ 44×44 px; inputs com 16 px no celular (sem zoom do iOS).
+- Todo botão só de ícone tem `aria-label`; abas usam `role="tablist"/"tab"` + `aria-selected`; estado "alterado" também vai no nome acessível.
+- Animações respeitam `prefers-reduced-motion`.
+
+## Git
+
+- Uma branch por tarefa, commits pequenos com mensagem no formato `tipo(escopo): resumo` (ex.: `fix(crop): ...`, `feat(motion): ...`).
+- Não fazer push nem abrir PR sem o dono pedir.
+- Não commitar `.env`, `dist/`, dados de teste.
+
+## Onde continuar
+
+`docs/STATUS.md` tem o que já foi feito e o **backlog priorizado** (incluindo o plano de animações). Comece por lá e atualize o arquivo ao terminar cada item.

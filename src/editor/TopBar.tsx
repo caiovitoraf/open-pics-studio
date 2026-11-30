@@ -2,6 +2,7 @@ import {
   BarChart3,
   Bookmark,
   Dices,
+  Download,
   Eraser,
   Eye,
   FileUp,
@@ -102,8 +103,16 @@ export function TopBar({ onOpenPhoto, onOpenMenu, onExport, hasImage }: TopBarPr
           }}
         />
         <IconButton icon={MoreHorizontal} label="Mais opções" onClick={onOpenMenu} />
-        <Button variant="primary" size="sm" className="ml-1 h-10 px-3 sm:px-4" disabled={!hasImage} onClick={onExport}>
-          Exportar
+        <Button
+          variant="primary"
+          size="sm"
+          className="ml-1 h-10 px-3 max-[359px]:w-10 max-[359px]:px-0 sm:px-4"
+          disabled={!hasImage}
+          onClick={onExport}
+        >
+          {/* Very narrow phones: icon only, label kept for screen readers. */}
+          <Download className="hidden h-[18px] w-[18px] max-[359px]:block" strokeWidth={1.75} aria-hidden="true" />
+          <span className="max-[359px]:sr-only">Exportar</span>
         </Button>
       </div>
     </header>
