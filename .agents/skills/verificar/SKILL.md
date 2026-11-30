@@ -15,7 +15,8 @@ description: Checklist para dar uma tarefa do OpenPics como pronta — tipos, te
    - Aplicar look, mexer na régua, desfazer/refazer, exportar (o arquivo bate com a tela).
    - Console sem erros novos (avisos de WebSocket do HMR podem ser ignorados).
 5. **Texto e acessibilidade:** pt-BR em caixa normal, nada menor que 12 px, botões de ícone com `aria-label`.
-6. **Animação** (se houver): ok com `prefers-reduced-motion: reduce` (some ou vira fade curto).
-7. Atualize `docs/STATUS.md` (marque o item como feito) e faça commit pequeno `tipo(escopo): resumo`.
+6. **iPhone** (se mexeu em motor, carregamento, export, PWA ou CSS global): siga a regra `compat-ios`. Diga qual o pico de memória esperado com foto de 24 MP e 48 MP e o que precisa ser conferido em aparelho real. Se o Playwright com WebKit estiver instalado (item IOS-12), rode o smoke test.
+7. **Animação** (se houver): ok com `prefers-reduced-motion: reduce` (some ou vira fade curto).
+8. Atualize `docs/STATUS.md` (marque o item como feito) e faça commit pequeno `tipo(escopo): resumo`.
 
 Relate o que foi verificado e o que **não** deu para verificar (ex.: compartilhamento só funciona em celular real).

@@ -8,7 +8,7 @@ Quero uma **auditoria de evolução** do OpenPics Studio. É **só leitura**: n�
 
 ## 1. Contexto: o que já foi feito
 
-Leia `AGENTS.md`, `PRODUCT.md`, `DESIGN.md`, `docs/STATUS.md` e `docs/AUDITORIA-OPENPICS-2026-11-29.md`. Resumo do caminho até aqui (branch `fase-0-bugs`, commits locais):
+Leia `AGENTS.md`, `PRODUCT.md`, `DESIGN.md`, `docs/STATUS.md`, `docs/AUDITORIA-OPENPICS-2026-11-29.md` e `docs/AUDITORIA-FINAL-2026-11-30.md` (iPhone e efeitos — itens `IOS-*` e `FX-*`, já no backlog). Resumo do caminho até aqui (branch `fase-0-bugs`, commits locais):
 
 - **Fase 0 — bugs críticos:** régua 1:1 com o dedo; o que aparece na tela é o que é exportado; overlay da máscara e prévia da moldura; sessão salva no IndexedDB (sobrevive a recarregar); export não cancela com toque fora; "Tentar novamente" recria o motor WebGL.
 - **Fase 1 — visual neutro:** saiu o "Camaleão" (cor da interface mudando com o look), halos e auras; tokens neutros `--surface-*`/`--ink-*`; um acento âmbar fixo `#f2b53a`; foto sem cantos arredondados.
@@ -53,7 +53,7 @@ Diga no relatório o que ainda ficou sem testar com essas duas (ex.: folhagem vi
 3. **Filtros (prioridade alta nesta auditoria).** Leia `src/effects/filmStocks.ts`, `src/effects/registry.ts`, `src/effects/presets.ts` e `src/engine/shaders/preprocessAndFilm.ts`. Aplique nas duas fotos de teste pelo menos: Gold 200, Portra 400, Ektar 100, CineStill 800T, Vision3 500T, Velvia 50, Kodachrome 64, Tri-X 400, Delta 3200, Polaroid 600, Instax, Aerochrome, Digicam CCD. Avalie:
    - Os filmes se distinguem de verdade ou parecem variações do mesmo filtro? Hoje todos usam o mesmo modelo (matriz de cor, gama por canal, tom em sombras/meios/luzes, fade, uma curva S comum; só ~25 têm ajuste por faixa de cor). Falta curva de tons própria por filme? Falta grão próprio por filme (ISO 50 vs 3200)? O halation sugerido (`halationHint`) é usado?
    - O catálogo de 68 é demais para escolher com uma mão? Aponte quase duplicatas (ex.: CineStill 50D × Vision3 50D, Portra 160/400/800, Acros × Acros + filtro vermelho, Polaroid 600 × vencida) e proponha um conjunto de ~12 essenciais para abrir a aba.
-   - Os 28 efeitos combinam com um app de looks de filme? Muitos são glitch/geometria (Voronoi, ASCII, Edge neon, Rutt-Etra). Proponha o que separar numa seção "Criativos", o que cortar e quais efeitos analógicos faltam (vazamento de luz, poeira e riscos, difusão tipo Pro-Mist, aberração cromática sutil, bordas de negativo/Polaroid, dupla exposição).
+   - Os 28 efeitos digitais: **o dono gosta de misturar filme com efeitos digitais disruptivos** — não proponha cortar os glitches. Avalie como organizar o catálogo (Filme × Digital), como tornar a mistura fácil (camadas, modos de mistura e máscaras radial/linear/por luz já existem) e revise as propostas `FX-*` da auditoria final: concorde, discorde, acrescente. Inclua os analógicos que faltam (vazamento de luz, poeira e riscos, difusão tipo Pro-Mist, aberração cromática sutil, bordas de negativo/Polaroid, dupla exposição).
    - Receitas: faz sentido cada filme essencial vir com uma receita completa (cor + grão + vinheta + halation) e a opção "só a cor"?
    - Textos dos nomes ("Original (Sem Filme)", "Bleach Bypass (ENR)", "Toy Cam / Holga Lo-Fi") seguem a regra de pt-BR simples? As `description`/`era` de cada filme já existem no código — vale mostrar uma "ficha do filme" de uma linha?
    - Nomes de marca (Kodak, Fujifilm, Polaroid…) num produto público: só aponte o risco, sem parecer jurídico.
@@ -65,7 +65,8 @@ Diga no relatório o que ainda ficou sem testar com essas duas (ex.: folhagem vi
    - Copiar/colar edição entre fotos; aplicar receita em várias fotos.
    - Abrir HEIC (padrão do iPhone).
    - Export com escolha de metadados (manter data/câmera, remover localização por padrão — combina com "a foto não sai do aparelho").
-   - Receitas como produto (salvar com nome e miniatura, compartilhar por link/QR — o codec já existe), versões A/B da edição, intensidade do look com gesto rápido, máscaras linear/radial com alças na foto.
+   - Receitas como produto (salvar com nome e miniatura, compartilhar por link/QR — o codec já existe), versões A/B da edição, intensidade do look com gesto rápido. (Máscaras radial, linear e por luz com alça no palco já existem — avalie só se são fáceis de achar e usar.)
+   - iPhone: os riscos `IOS-*` da auditoria final estão na ordem certa? Falta algum? (No iPhone todo navegador é WebKit; o app tem travado lá.)
    - Estado vazio mais convidativo; Exportar e Receitas ainda no visual antigo (SC-09/SC-10); app silencioso demais ao aplicar um look.
 
 ## 4. Entrega

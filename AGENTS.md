@@ -76,4 +76,4 @@ src/
 
 ## Onde continuar
 
-`docs/STATUS.md` tem o que já foi feito e o **backlog priorizado** (incluindo o plano de animações). Comece por lá e atualize o arquivo ao terminar cada item.
+`docs/STATUS.md` tem o que já foi feito e o **backlog priorizado** (incluindo o plano de animações). Comece por lá e atualize o arquivo ao terminar cada item. Problemas no iPhone: regra `compat-ios` e `docs/AUDITORIA-FINAL-2026-11-30.md`.
