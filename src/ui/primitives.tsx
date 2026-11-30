@@ -152,18 +152,19 @@ interface ToolButtonProps {
   selected?: boolean;
   dirty?: boolean;
   danger?: boolean;
+  hasChildren?: boolean;
   onClick: () => void;
 }
 
 /** Icon-in-circle + full word below. Ring = selected; dot = value differs from default. */
-export function ToolButton({ icon: Icon, label, selected, dirty, danger, onClick }: ToolButtonProps) {
+export function ToolButton({ icon: Icon, label, selected, dirty, danger, hasChildren, onClick }: ToolButtonProps) {
   return (
     <button
       type="button"
       onClick={onClick}
       aria-pressed={selected}
-      aria-label={dirty ? `${label}, alterado` : label}
-      className="flex w-[72px] shrink-0 snap-start select-none touch-manipulation flex-col items-center gap-1 pt-1"
+      aria-label={dirty ? `${label}, alterado` : hasChildren ? `${label}, tem opções` : label}
+      className="flex w-[72px] shrink-0 snap-start select-none touch-manipulation flex-col items-center gap-1 pt-1 transition-transform duration-[var(--dur-fast,100ms)] active:scale-[0.96]"
     >
       <span
         className={`relative flex h-11 w-11 items-center justify-center rounded-full transition-colors ${
@@ -177,6 +178,14 @@ export function ToolButton({ icon: Icon, label, selected, dirty, danger, onClick
         <Icon className="h-[22px] w-[22px]" strokeWidth={1.75} aria-hidden="true" />
         {dirty && (
           <span aria-hidden="true" className="absolute -top-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-[var(--surface-1)] bg-[var(--accent)]" />
+        )}
+        {hasChildren && (
+          <span
+            aria-hidden="true"
+            className="absolute -right-0.5 -bottom-0.5 flex h-4 w-4 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--surface-1)] text-[10px] font-bold leading-none text-[var(--ink-2)]"
+          >
+            ›
+          </span>
         )}
       </span>
       <span

@@ -1,5 +1,5 @@
 import { X } from 'lucide-react';
-import { useEffect, useId, useRef, type ReactNode } from 'react';
+import { useEffect, useId, useRef, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 
 interface StudioDialogProps {
   open: boolean;
@@ -15,10 +15,19 @@ interface StudioDialogProps {
   dismissible?: boolean;
 }
 
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  );
+}
+
 /**
  * Accessible Kino Flux native <dialog> sheet/modal:
  * - showModal() top-layer + inert background + Esc/back dismissal
  * - closedby="any" with feature-detected pointer-bounds fallback
+ * - Interactive mobile top grab handle with 1:1 drag-to-dismiss + velocity threshold
  * - Optional sticky footer with safe-area padding so primary mobile CTAs never scroll out of view
  */
 export function StudioDialog({
@@ -35,16 +44,69 @@ export function StudioDialog({
   const dialogRef = useRef<HTMLDialogElement>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const closeTimerRef = useRef<number | null>(null);
+  const dragRef = useRef<{
+    startY: number;
+    lastY: number;
+    startTime: number;
+    samples: { y: number; t: number }[];
+  } | null>(null);
   const titleId = useId();
+
+  const clearInlineMotion = (dialog: HTMLDialogElement) => {
+    dialog.style.transform = '';
+    dialog.style.opacity = '';
+    dialog.style.transition = '';
+    dialog.style.animation = '';
+  };
+
+  const clearCloseTimer = () => {
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+  };
+
+  const finishClose = (dialog: HTMLDialogElement) => {
+    clearCloseTimer();
+    dialog.removeAttribute('data-closing');
+    clearInlineMotion(dialog);
+    if (dialog.open) {
+      dialog.close();
+    }
+  };
+
+  const requestClose = () => {
+    const dialog = dialogRef.current;
+    if (!dialog || !dialog.open || closeTimerRef.current !== null) return;
+    if (prefersReducedMotion()) {
+      finishClose(dialog);
+      return;
+    }
+    dialog.setAttribute('data-closing', 'true');
+    const onEnd = (ev: TransitionEvent) => {
+      if (ev.target !== dialog) return;
+      dialog.removeEventListener('transitionend', onEnd);
+      finishClose(dialog);
+    };
+    dialog.addEventListener('transitionend', onEnd);
+    closeTimerRef.current = window.setTimeout(() => {
+      dialog.removeEventListener('transitionend', onEnd);
+      finishClose(dialog);
+    }, 180);
+  };
 
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
 
     if (open && !dialog.open) {
+      clearCloseTimer();
+      dialog.removeAttribute('data-closing');
+      clearInlineMotion(dialog);
       dialog.showModal();
     } else if (!open && dialog.open) {
-      dialog.close();
+      finishClose(dialog);
     }
   }, [open]);
 
@@ -53,6 +115,9 @@ export function StudioDialog({
     if (!dialog) return;
 
     const handleClose = () => {
+      clearCloseTimer();
+      dialog.removeAttribute('data-closing');
+      clearInlineMotion(dialog);
       dialog.returnValue = '';
       onCloseRef.current();
     };
@@ -76,7 +141,7 @@ export function StudioDialog({
       };
       const onUp = (e: PointerEvent) => {
         if (pressedOutside && isOutside(e) && dismissibleRef.current) {
-          dialog.close();
+          requestClose();
         }
         pressedOutside = false;
       };
@@ -89,11 +154,93 @@ export function StudioDialog({
     }
 
     return () => {
+      clearCloseTimer();
       dialog.removeEventListener('close', handleClose);
       dialog.removeEventListener('cancel', handleCancel);
       cleanupFallback?.();
     };
   }, []);
+
+  const handleGrabDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const dialog = dialogRef.current;
+    if (!dialog || e.button !== 0 || closeTimerRef.current !== null) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const now = performance.now();
+    dialog.style.animation = 'none';
+    dialog.style.transition = 'none';
+    dragRef.current = {
+      startY: e.clientY,
+      lastY: e.clientY,
+      startTime: now,
+      samples: [{ y: e.clientY, t: now }],
+    };
+  };
+
+  const handleGrabMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    const dialog = dialogRef.current;
+    if (!drag || !dialog) return;
+    const now = performance.now();
+    drag.lastY = e.clientY;
+    drag.samples.push({ y: e.clientY, t: now });
+    while (drag.samples.length > 2 && now - drag.samples[0].t > 120) {
+      drag.samples.shift();
+    }
+    const rawDy = e.clientY - drag.startY;
+    const dy = rawDy < 0 ? rawDy * 0.25 : dismissibleRef.current ? rawDy : rawDy * 0.25;
+    dialog.style.transform = `translate3d(0, ${dy.toFixed(1)}px, 0)`;
+  };
+
+  const handleGrabEnd = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    const dialog = dialogRef.current;
+    if (!drag || !dialog) return;
+    dragRef.current = null;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+
+    const now = performance.now();
+    const dy = drag.lastY - drag.startY;
+    const refSample = drag.samples[0] ?? { y: drag.startY, t: drag.startTime };
+    const dt = Math.max(1, now - refSample.t);
+    const vy = (drag.lastY - refSample.y) / dt;
+    const reduced = prefersReducedMotion();
+
+    if (dismissibleRef.current && (dy > 96 || vy > 0.11)) {
+      if (reduced) {
+        finishClose(dialog);
+        return;
+      }
+      dialog.style.transition = 'transform var(--dur-base) var(--ease-out), opacity var(--dur-base) var(--ease-out)';
+      dialog.style.transform = 'translate3d(0, 100%, 0)';
+      dialog.style.opacity = '0.92';
+      const onEnd = (ev: TransitionEvent) => {
+        if (ev.target !== dialog || ev.propertyName !== 'transform') return;
+        dialog.removeEventListener('transitionend', onEnd);
+        finishClose(dialog);
+      };
+      dialog.addEventListener('transitionend', onEnd);
+      closeTimerRef.current = window.setTimeout(() => {
+        dialog.removeEventListener('transitionend', onEnd);
+        finishClose(dialog);
+      }, 180);
+      return;
+    }
+
+    dialog.style.transition = reduced ? 'none' : 'transform var(--dur-base) var(--ease-out)';
+    dialog.style.transform = 'translate3d(0, 0, 0)';
+    if (!reduced) {
+      const onReset = (ev: TransitionEvent) => {
+        if (ev.target !== dialog || ev.propertyName !== 'transform') return;
+        dialog.removeEventListener('transitionend', onReset);
+        dialog.style.transition = '';
+      };
+      dialog.addEventListener('transitionend', onReset);
+    } else {
+      dialog.style.transition = '';
+    }
+  };
 
   return (
     <dialog
@@ -102,8 +249,15 @@ export function StudioDialog({
       aria-labelledby={titleId}
       className="studio-dialog"
     >
-      {/* Mobile sheet handle indicator */}
-      <div className="flex shrink-0 justify-center pt-2.5 sm:hidden" aria-hidden="true">
+      {/* Mobile sheet interactive drag-to-dismiss handle */}
+      <div
+        onPointerDown={handleGrabDown}
+        onPointerMove={handleGrabMove}
+        onPointerUp={handleGrabEnd}
+        onPointerCancel={handleGrabEnd}
+        className="flex shrink-0 cursor-grab touch-none justify-center pt-3 pb-1.5 select-none active:cursor-grabbing sm:hidden"
+        aria-hidden="true"
+      >
         <span className="h-1 w-10 rounded-full bg-white/20" />
       </div>
 
@@ -116,7 +270,7 @@ export function StudioDialog({
         </div>
         <button
           type="button"
-          onClick={() => dialogRef.current?.close()}
+          onClick={requestClose}
           aria-label="Fechar janela"
           disabled={!dismissible}
           className={`kino-pill flex h-11 w-11 shrink-0 items-center justify-center text-[var(--ink-2)] hover:text-[var(--ink-1)] lg:h-9 lg:w-9 ${

@@ -27,6 +27,10 @@ interface ToolPanelProps {
  */
 export function ToolPanel({ tools, variant, exit, trailing = [], emptyHint, scopeKey }: ToolPanelProps) {
   const commitSnapshot = useEditorStore((s) => s.commitSnapshot);
+  const beginGesture = useEditorStore((s) => s.beginGesture);
+  const endGesture = useEditorStore((s) => s.endGesture);
+  const setMaskEditingActive = useEditorStore((s) => s.setMaskEditingActive);
+  const editorTab = useEditorStore((s) => s.editorTab);
   const [parentId, setParentId] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
@@ -63,14 +67,47 @@ export function ToolPanel({ tools, variant, exit, trailing = [], emptyHint, scop
     }
   }, [scopeKey, maskChildrenCount, variant, parentId, selected?.id]);
 
+  // Sync mask guide visibility: show mask overlay only when actively editing mask (UX-17).
+  useEffect(() => {
+    if (variant !== 'mobile') return;
+    const isMaskTool =
+      selected?.id === 'layer.mask' ||
+      parentId === 'layer.mask' ||
+      (selected?.id?.startsWith('layer.mask.') ?? false);
+    setMaskEditingActive(editorTab === 'layers' && isMaskTool && maskChildrenCount > 0);
+  }, [variant, editorTab, selected?.id, parentId, maskChildrenCount, setMaskEditingActive]);
+
+  useEffect(() => () => setMaskEditingActive(false), [setMaskEditingActive]);
+
   // Actions record their own history; value changes get one snapshot each.
   const discrete = (tool: ToolItem, v?: ToolValue) => {
     if (tool.kind !== 'action') commitSnapshot();
+    if (editorTab === 'layers') {
+      if (tool.id.startsWith('layer.mask')) {
+        setMaskEditingActive(v !== 'none');
+      } else {
+        setMaskEditingActive(false);
+      }
+    }
     tool.apply(v);
   };
 
   if (variant === 'desktop') {
-    return <DesktopToolList tools={tools} trailing={trailing} emptyHint={emptyHint} onDiscrete={discrete} onStart={commitSnapshot} />;
+    return (
+      <DesktopToolList
+        tools={tools}
+        trailing={trailing}
+        emptyHint={emptyHint}
+        onDiscrete={discrete}
+        onStart={beginGesture}
+        onEnd={endGesture}
+        onInteractTool={(toolId) => {
+          if (editorTab === 'layers') {
+            setMaskEditingActive(toolId.startsWith('layer.mask') && maskChildrenCount > 0);
+          }
+        }}
+      />
+    );
   }
 
   const onTool = (tool: ToolItem) => {
@@ -78,8 +115,14 @@ export function ToolPanel({ tools, variant, exit, trailing = [], emptyHint, scop
       discrete(tool);
       return;
     }
-    if (!parent && tool.children && tool.children.length > 0) {
-      setParentId(tool.id);
+    const hasKids = Boolean(tool.children && tool.children.length > 0);
+    if (!parent && hasKids) {
+      // UX-10: mask opens sub-controls immediately; UX-15: 1st tap selects, 2nd tap opens sub-controls
+      if (tool.id === 'layer.mask' || selected?.id === tool.id) {
+        setParentId(tool.id);
+        setSelectedId(tool.id);
+        return;
+      }
       setSelectedId(tool.id);
       return;
     }
@@ -94,7 +137,15 @@ export function ToolPanel({ tools, variant, exit, trailing = [], emptyHint, scop
     <div className="flex h-full flex-col">
       <div className="flex h-[100px] shrink-0 items-center">
         {selected ? (
-          <ActiveControl key={selected.id} tool={selected} onDiscrete={discrete} onStart={commitSnapshot} />
+          <ActiveControl
+            key={selected.id}
+            tool={selected}
+            inSub={Boolean(parent)}
+            onOpenSub={() => selected.children?.length && (setParentId(selected.id), setSelectedId(selected.id))}
+            onDiscrete={discrete}
+            onStart={beginGesture}
+            onEnd={endGesture}
+          />
         ) : (
           <p className="w-full px-4 text-center text-[13px] text-[var(--ink-3)]">{emptyHint}</p>
         )}
@@ -113,6 +164,7 @@ export function ToolPanel({ tools, variant, exit, trailing = [], emptyHint, scop
             selected={t.kind !== 'action' && selected?.id === t.id}
             dirty={t.dirty}
             danger={t.danger}
+            hasChildren={!parent && Boolean(t.children && t.children.length > 0)}
             onClick={() => onTool(t)}
           />
         ))}
@@ -123,27 +175,46 @@ export function ToolPanel({ tools, variant, exit, trailing = [], emptyHint, scop
 
 function ActiveControl({
   tool,
+  inSub,
+  onOpenSub,
   onDiscrete,
   onStart,
+  onEnd,
 }: {
   tool: ToolItem;
+  inSub: boolean;
+  onOpenSub: () => void;
   onDiscrete: (t: ToolItem, v?: ToolValue) => void;
   onStart: () => void;
+  onEnd: () => void;
 }) {
+  const showOptionsBtn = !inSub && Boolean(tool.children && tool.children.length > 0);
   if (tool.kind === 'range') {
     return (
-      <TickDial
-        label={tool.label}
-        value={tool.value ?? 0}
-        min={tool.min ?? 0}
-        max={tool.max ?? 1}
-        step={tool.step ?? 0.01}
-        unit={tool.unit ?? ''}
-        defaultValue={tool.defaultValue}
-        dragWidthPx={tool.rulerLength}
-        onStartDrag={onStart}
-        onChange={(v) => tool.apply(v)}
-      />
+      <div className="relative w-full">
+        <TickDial
+          label={tool.label}
+          value={tool.value ?? 0}
+          min={tool.min ?? 0}
+          max={tool.max ?? 1}
+          step={tool.step ?? 0.01}
+          unit={tool.unit ?? ''}
+          defaultValue={tool.defaultValue}
+          dragWidthPx={tool.rulerLength}
+          onStartDrag={onStart}
+          onEndDrag={onEnd}
+          onChange={(v) => tool.apply(v)}
+        />
+        {showOptionsBtn && (
+          <button
+            type="button"
+            onClick={onOpenSub}
+            className="absolute top-1.5 right-3 rounded-full bg-[var(--surface-2)] px-2.5 py-1 text-[11px] font-medium text-[var(--ink-2)] active:scale-[0.96] active:bg-[var(--surface-3)]"
+          >
+            Opções ›
+          </button>
+        )}
+      </div>
     );
   }
   if (tool.kind === 'toggle') {
@@ -182,12 +253,16 @@ function DesktopToolList({
   emptyHint,
   onDiscrete,
   onStart,
+  onEnd,
+  onInteractTool,
 }: {
   tools: ToolItem[];
   trailing: ToolItem[];
   emptyHint?: string;
   onDiscrete: (t: ToolItem, v?: ToolValue) => void;
   onStart: () => void;
+  onEnd: () => void;
+  onInteractTool: (toolId: string) => void;
 }) {
   const all = [...tools, ...trailing];
   const actions = all.filter((t) => t.kind === 'action');
@@ -206,7 +281,11 @@ function DesktopToolList({
           step={t.step}
           unit={t.unit}
           defaultValue={t.defaultValue}
-          onStartDrag={onStart}
+          onStartDrag={() => {
+            onInteractTool(t.id);
+            onStart();
+          }}
+          onEndDrag={onEnd}
           onChange={(v) => t.apply(v)}
         />
       );

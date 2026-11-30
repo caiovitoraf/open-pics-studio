@@ -59,16 +59,35 @@ export function TopBar({ onOpenPhoto, onOpenMenu, onExport, hasImage }: TopBarPr
           <BrandMark size={22} />
           <span className="text-sm font-semibold text-[var(--ink-1)]">OpenPics</span>
         </div>
-        <IconButton icon={ImagePlus} label="Abrir foto" onClick={onOpenPhoto} />
-        <IconButton icon={Undo2} label="Desfazer (Ctrl+Z)" disabled={!canUndo} onClick={undo} />
-        <IconButton icon={Redo2} label="Refazer (Ctrl+Shift+Z)" disabled={!canRedo} onClick={redo} />
+        <IconButton
+          icon={ImagePlus}
+          label="Abrir foto"
+          onClick={onOpenPhoto}
+          className="transition-[background-color,color,transform] duration-[var(--dur-fast,160ms)] [transition-timing-function:var(--ease-out,cubic-bezier(0.22,1,0.36,1))] active:duration-[var(--dur-press,100ms)] active:scale-[0.96] motion-reduce:transition-none motion-reduce:active:scale-100"
+        />
+        <IconButton
+          icon={Undo2}
+          label="Desfazer (Ctrl+Z)"
+          disabled={!canUndo}
+          onClick={undo}
+          className="transition-[background-color,color,transform] duration-[var(--dur-fast,160ms)] [transition-timing-function:var(--ease-out,cubic-bezier(0.22,1,0.36,1))] active:duration-[var(--dur-press,100ms)] active:scale-[0.96] motion-reduce:transition-none motion-reduce:active:scale-100"
+        />
+        <IconButton
+          icon={Redo2}
+          label="Refazer (Ctrl+Shift+Z)"
+          disabled={!canRedo}
+          onClick={redo}
+          className="transition-[background-color,color,transform] duration-[var(--dur-fast,160ms)] [transition-timing-function:var(--ease-out,cubic-bezier(0.22,1,0.36,1))] active:duration-[var(--dur-press,100ms)] active:scale-[0.96] motion-reduce:transition-none motion-reduce:active:scale-100"
+        />
         <IconButton
           icon={Eye}
           label="Segure para ver o original"
           active={comparing}
           aria-pressed={comparing}
-          className="touch-none select-none max-sm:hidden"
+          disabled={!hasImage}
+          className="touch-none select-none transition-[background-color,color,transform] duration-[var(--dur-fast,160ms)] [transition-timing-function:var(--ease-out,cubic-bezier(0.22,1,0.36,1))] active:duration-[var(--dur-press,100ms)] active:scale-[0.96] motion-reduce:transition-none motion-reduce:active:scale-100"
           onPointerDown={(e) => {
+            if (!hasImage) return;
             e.currentTarget.setPointerCapture(e.pointerId);
             setComparingHold(true);
           }}
@@ -77,6 +96,7 @@ export function TopBar({ onOpenPhoto, onOpenMenu, onExport, hasImage }: TopBarPr
           onLostPointerCapture={() => setComparingHold(false)}
           onContextMenu={(e) => e.preventDefault()}
           onKeyDown={(e) => {
+            if (!hasImage) return;
             if (e.key === ' ' || e.key === 'Enter') {
               e.preventDefault();
               setComparingHold(true);
@@ -90,6 +110,7 @@ export function TopBar({ onOpenPhoto, onOpenMenu, onExport, hasImage }: TopBarPr
           icon={Dices}
           label="Explorar: combinação aleatória"
           disabled={!hasImage}
+          className="transition-[background-color,color,transform] duration-[var(--dur-fast,160ms)] [transition-timing-function:var(--ease-out,cubic-bezier(0.22,1,0.36,1))] active:duration-[var(--dur-press,100ms)] active:scale-[0.96] motion-reduce:transition-none motion-reduce:active:scale-100"
           onClick={() => {
             randomizeCreative();
             toast('Combinação aleatória aplicada.', { label: 'Desfazer', run: undo });
@@ -99,16 +120,22 @@ export function TopBar({ onOpenPhoto, onOpenMenu, onExport, hasImage }: TopBarPr
           icon={Eraser}
           label="Limpar tudo"
           disabled={!hasEdits}
+          className="max-sm:hidden transition-[background-color,color,transform] duration-[var(--dur-fast,160ms)] [transition-timing-function:var(--ease-out,cubic-bezier(0.22,1,0.36,1))] active:duration-[var(--dur-press,100ms)] active:scale-[0.96] motion-reduce:transition-none motion-reduce:active:scale-100"
           onClick={() => {
             resetAll();
             toast('Todas as edições foram tiradas.', { label: 'Desfazer', run: undo });
           }}
         />
-        <IconButton icon={MoreHorizontal} label="Mais opções" onClick={onOpenMenu} />
+        <IconButton
+          icon={MoreHorizontal}
+          label="Mais opções"
+          onClick={onOpenMenu}
+          className="transition-[background-color,color,transform] duration-[var(--dur-fast,160ms)] [transition-timing-function:var(--ease-out,cubic-bezier(0.22,1,0.36,1))] active:duration-[var(--dur-press,100ms)] active:scale-[0.96] motion-reduce:transition-none motion-reduce:active:scale-100"
+        />
         <Button
           variant="primary"
           size="sm"
-          className="ml-1 h-10 px-3 max-[359px]:w-10 max-[359px]:px-0 sm:px-4"
+          className="ml-1 h-10 px-3 transition-[filter,background-color,transform] duration-[var(--dur-fast,160ms)] [transition-timing-function:var(--ease-out,cubic-bezier(0.22,1,0.36,1))] active:duration-[var(--dur-press,100ms)] active:scale-[0.96] motion-reduce:transition-none motion-reduce:active:scale-100 max-[359px]:w-10 max-[359px]:px-0 sm:px-4"
           disabled={!hasImage}
           onClick={onExport}
         >
@@ -284,7 +311,7 @@ function MenuSwitch({
         className={`relative h-6 w-10 shrink-0 rounded-full transition-colors ${checked ? 'bg-[var(--accent)]' : 'bg-[var(--surface-3)]'}`}
       >
         <span
-          className={`absolute top-0.5 h-5 w-5 rounded-full bg-[#f4f4f5] shadow transition-transform ${checked ? 'translate-x-[18px]' : 'translate-x-0.5'}`}
+          className={`absolute top-0.5 h-5 w-5 rounded-full bg-[var(--ink-1)] shadow transition-transform motion-reduce:transition-none ${checked ? 'translate-x-[18px]' : 'translate-x-0.5'}`}
         />
       </span>
     </button>

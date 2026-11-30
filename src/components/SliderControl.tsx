@@ -1,5 +1,6 @@
 import { RotateCcw } from 'lucide-react';
 import {
+  useEffect,
   useId,
   useLayoutEffect,
   useMemo,
@@ -15,8 +16,17 @@ import {
   rawValueFromDrag,
   rulerOffsetPx,
   snapAndClamp,
+  stepDecimals,
   visibleTicks,
 } from './rulerMath';
+
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  );
+}
 
 interface SliderRowProps {
   label: string;
@@ -28,6 +38,7 @@ interface SliderRowProps {
   defaultValue?: number;
   bipolar?: boolean;
   onStartDrag?: () => void;
+  onEndDrag?: () => void;
   onChange: (value: number) => void;
 }
 
@@ -48,6 +59,7 @@ export function SliderRow({
   defaultValue,
   bipolar,
   onStartDrag,
+  onEndDrag,
   onChange,
 }: SliderRowProps) {
   const isBipolar = bipolar ?? (min < 0 && max > 0);
@@ -63,6 +75,18 @@ export function SliderRow({
   const committedThisInteraction = useRef(false);
   const trackRef = useRef<HTMLDivElement>(null);
   const draggingRef = useRef(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const cancelledEditRef = useRef(false);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState('');
+
+  useEffect(() => {
+    if (!editing) return;
+    const el = inputRef.current;
+    if (!el) return;
+    el.focus({ preventScroll: true });
+    el.select();
+  }, [editing]);
 
   const emit = (raw: number) => {
     const next = snapAndClamp(raw, min, max, step);
@@ -82,8 +106,35 @@ export function SliderRow({
   };
 
   const endInteraction = () => {
+    const wasActive = draggingRef.current || committedThisInteraction.current;
     draggingRef.current = false;
     committedThisInteraction.current = false;
+    if (wasActive) {
+      onEndDrag?.();
+    }
+  };
+
+  const startEditing = () => {
+    cancelledEditRef.current = false;
+    setDraft(Number(value.toFixed(stepDecimals(step))).toString());
+    setEditing(true);
+  };
+
+  const commitDraft = () => {
+    if (cancelledEditRef.current) {
+      cancelledEditRef.current = false;
+      setEditing(false);
+      return;
+    }
+    const parsed = Number(draft.trim().replace(',', '.'));
+    setEditing(false);
+    if (!Number.isFinite(parsed)) return;
+    const clamped = Math.min(max, Math.max(min, Number(parsed.toFixed(stepDecimals(step)))));
+    if (clamped !== value) {
+      onStartDrag?.();
+      onChange(clamped);
+      onEndDrag?.();
+    }
   };
 
   // Pointer capture keeps every move routed here even when a fast drag leaves the track,
@@ -126,21 +177,54 @@ export function SliderRow({
               onClick={() => {
                 onStartDrag?.();
                 onChange(defaultValue);
+                onEndDrag?.();
               }}
-              title={`Resetar ${label}`}
-              aria-label={`Resetar ${label}`}
+              title={`Zerar ${label}`}
+              aria-label={`Zerar ${label}`}
               className="kino-pill flex h-8 w-8 items-center justify-center text-[var(--ink-2)] hover:text-[var(--ink-1)] lg:h-6 lg:w-6"
             >
               <RotateCcw className="h-3 w-3" strokeWidth={1.5} aria-hidden="true" />
             </button>
           )}
-          <span
-            className={`font-mono-num min-w-[4rem] text-right text-xs ${
-              isDirty ? 'font-bold text-[var(--accent)]' : 'text-[var(--ink-2)]'
-            }`}
-          >
-            {formatted}
-          </span>
+          <div className="flex h-6 w-[4.25rem] items-center justify-end">
+            {editing ? (
+              <input
+                ref={inputRef}
+                type="number"
+                inputMode="decimal"
+                min={min}
+                max={max}
+                step={step}
+                value={draft}
+                aria-label={`Valor de ${label}`}
+                onChange={(e) => setDraft(e.target.value)}
+                onBlur={commitDraft}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    commitDraft();
+                  } else if (e.key === 'Escape') {
+                    e.preventDefault();
+                    cancelledEditRef.current = true;
+                    setEditing(false);
+                  }
+                }}
+                className="font-mono-num h-6 w-full [appearance:textfield] rounded bg-[var(--surface-2)] px-1 text-right text-[16px] text-[var(--ink-1)] ring-1 ring-[var(--accent)] outline-none sm:text-xs [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+              />
+            ) : (
+              <button
+                type="button"
+                onClick={startEditing}
+                title={`Editar valor de ${label}`}
+                aria-label={`Editar valor de ${label}: ${formatted}`}
+                className={`font-mono-num h-6 w-full cursor-text rounded px-1 text-right text-xs transition-colors hover:bg-[var(--surface-2)] ${
+                  isDirty ? 'font-bold text-[var(--accent)]' : 'text-[var(--ink-2)]'
+                }`}
+              >
+                {formatted}
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
@@ -159,9 +243,14 @@ export function SliderRow({
         onPointerCancel={endInteraction}
         onLostPointerCapture={endInteraction}
         onKeyDown={onKeyDown}
-        onKeyUp={() => (committedThisInteraction.current = false)}
+        onKeyUp={() => endInteraction()}
         onBlur={endInteraction}
-        onDoubleClick={() => defaultValue !== undefined && emit(defaultValue)}
+        onDoubleClick={() => {
+          if (defaultValue === undefined) return;
+          onStartDrag?.();
+          onChange(defaultValue);
+          onEndDrag?.();
+        }}
         className="group relative h-8 cursor-pointer touch-none outline-none select-none [@media(pointer:coarse)]:h-11"
       >
         <div
@@ -196,19 +285,22 @@ interface TickDialProps {
   /** Physical length in px of the whole min→max range (default depends on step count). */
   dragWidthPx?: number;
   onStartDrag?: () => void;
+  onEndDrag?: () => void;
   onChange: (value: number) => void;
 }
 
 /** Snap band around the default value, in px of finger travel. */
 const DETENT_BAND_PX = 6;
+/** Minimum release velocity (px/ms) to trigger inertia deceleration tail. */
+const INERTIA_VELOCITY_THRESHOLD = 0.15;
 
 /**
  * Ruler dial (régua de ajuste).
  * - Fixed centre needle; the ruler slides underneath and the value is always the tick under the needle.
  * - True 1:1 mapping: dragging N px moves the ruler exactly N px (drag left = increase).
- * - Ticks are generated from values (not array indices), so highlight and position never drift.
- * - Magnetic detent + haptic tick at the default, elastic resistance at the ends,
- *   double-tap to reset, keyboard and mouse-wheel support.
+ * - Sub-pixel DOM transform during drag (zero React re-renders for offset) + rAF-throttled commits.
+ * - Magnetic detent + visual ring/label flash + haptic tick at the default, elastic resistance at the ends,
+ *   short deceleration tail on flick, double-tap to reset, keyboard and mouse-wheel support.
  */
 export function TickDial({
   label,
@@ -220,6 +312,7 @@ export function TickDial({
   defaultValue,
   dragWidthPx,
   onStartDrag,
+  onEndDrag,
   onChange,
 }: TickDialProps) {
   const dragRef = useRef<{
@@ -228,13 +321,28 @@ export function TickDial({
     committed: boolean;
     moved: boolean;
     hitDetent: boolean;
+    samples: { x: number; t: number }[];
   } | null>(null);
   const lastTapRef = useRef<{ time: number; x: number }>({ time: 0, x: 0 });
   const keyCommittedRef = useRef(false);
   const rulerRef = useRef<HTMLDivElement>(null);
+  const trackRef = useRef<HTMLDivElement>(null);
+  const liveRawRef = useRef(value);
+  const lastCommittedRef = useRef(value);
+  const commitRafRef = useRef<number | null>(null);
+  const pendingCommitRef = useRef<number | null>(null);
+  const inertiaRafRef = useRef<number | null>(null);
+  const resetAnimateRef = useRef(false);
+  const detentTimerRef = useRef<number | null>(null);
+  const onStartDragRef = useRef(onStartDrag);
+  onStartDragRef.current = onStartDrag;
+  const onEndDragRef = useRef(onEndDrag);
+  onEndDragRef.current = onEndDrag;
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+
   const [halfWidth, setHalfWidth] = useState(200);
-  const [overscroll, setOverscroll] = useState(0);
-  const [dragging, setDragging] = useState(false);
+  const [detentFlash, setDetentFlash] = useState(false);
 
   const isBipolar = min < 0 && max > 0;
   const formatted = formatParamValue(value, step, unit, isBipolar);
@@ -246,14 +354,31 @@ export function TickDial({
   const scale = useMemo(() => computeRulerScale(min, max, lengthPx), [min, max, lengthPx]);
   const { pxPerUnit } = scale;
   const ticks = useMemo(
-    () => visibleTicks(value, min, max, scale, halfWidth + 24),
+    () => visibleTicks(value, min, max, scale, halfWidth + 48),
     [value, min, max, scale, halfWidth]
   );
-  const offset = rulerOffsetPx(value, min, pxPerUnit) + overscroll;
   const changedLo = Math.min(defVal, value);
   const changedHi = Math.max(defVal, value);
   const maxX = (max - min) * pxPerUnit;
   const defX = (defVal - min) * pxPerUnit;
+
+  const applyTrackTransform = (offsetPx: number, transitionValue: string) => {
+    const el = trackRef.current;
+    if (!el) return;
+    el.style.transition = transitionValue;
+    el.style.transform = `translate3d(${offsetPx.toFixed(2)}px, 0, 0)`;
+  };
+
+  const triggerDetentFeedback = () => {
+    setDetentFlash(true);
+    if (detentTimerRef.current !== null) {
+      window.clearTimeout(detentTimerRef.current);
+    }
+    detentTimerRef.current = window.setTimeout(() => {
+      detentTimerRef.current = null;
+      setDetentFlash(false);
+    }, 180);
+  };
 
   useLayoutEffect(() => {
     const el = rulerRef.current;
@@ -266,33 +391,107 @@ export function TickDial({
     return () => ro.disconnect();
   }, []);
 
-  const commitOnce = () => {
-    const drag = dragRef.current;
-    if (drag && !drag.committed) {
+  // Keep DOM transform synced with external value changes when not actively dragging or coasting.
+  useLayoutEffect(() => {
+    if (dragRef.current || inertiaRafRef.current !== null) return;
+    liveRawRef.current = value;
+    lastCommittedRef.current = value;
+    const shouldAnimate = resetAnimateRef.current && !prefersReducedMotion();
+    resetAnimateRef.current = false;
+    applyTrackTransform(
+      rulerOffsetPx(value, min, pxPerUnit),
+      shouldAnimate ? 'transform var(--dur-base) var(--ease-out)' : 'none'
+    );
+  }, [value, min, pxPerUnit]);
+
+  useEffect(() => {
+    return () => {
+      if (commitRafRef.current !== null) cancelAnimationFrame(commitRafRef.current);
+      if (inertiaRafRef.current !== null) cancelAnimationFrame(inertiaRafRef.current);
+      if (detentTimerRef.current !== null) window.clearTimeout(detentTimerRef.current);
+    };
+  }, []);
+
+  const commitOnce = (drag: NonNullable<typeof dragRef.current>) => {
+    if (!drag.committed) {
       drag.committed = true;
-      onStartDrag?.();
+      onStartDragRef.current?.();
+    }
+  };
+
+  const scheduleCommit = (snapped: number) => {
+    if (snapped === lastCommittedRef.current && pendingCommitRef.current === null) return;
+    pendingCommitRef.current = snapped;
+    if (commitRafRef.current !== null) return;
+    commitRafRef.current = requestAnimationFrame(() => {
+      commitRafRef.current = null;
+      const next = pendingCommitRef.current;
+      pendingCommitRef.current = null;
+      const drag = dragRef.current;
+      if (next === null || next === lastCommittedRef.current) return;
+      if (drag) commitOnce(drag);
+      lastCommittedRef.current = next;
+      onChangeRef.current(next);
+    });
+  };
+
+  const flushPendingCommit = (drag: NonNullable<typeof dragRef.current>) => {
+    if (commitRafRef.current !== null) {
+      cancelAnimationFrame(commitRafRef.current);
+      commitRafRef.current = null;
+    }
+    const next = pendingCommitRef.current;
+    pendingCommitRef.current = null;
+    if (next !== null && next !== lastCommittedRef.current) {
+      commitOnce(drag);
+      lastCommittedRef.current = next;
+      onChangeRef.current(next);
+    }
+  };
+
+  const cancelInertia = () => {
+    if (inertiaRafRef.current !== null) {
+      cancelAnimationFrame(inertiaRafRef.current);
+      inertiaRafRef.current = null;
+      onEndDragRef.current?.();
     }
   };
 
   const handlePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if ((e.target as HTMLElement).closest('button')) return;
+    cancelInertia();
+    if (commitRafRef.current !== null) {
+      cancelAnimationFrame(commitRafRef.current);
+      commitRafRef.current = null;
+    }
+    pendingCommitRef.current = null;
     e.currentTarget.setPointerCapture(e.pointerId);
+
+    const startVal = Math.min(max, Math.max(min, liveRawRef.current));
+    const now = performance.now();
     dragRef.current = {
       startX: e.clientX,
-      startVal: value,
+      startVal,
       committed: false,
       moved: false,
-      hitDetent: Math.abs(value - defVal) <= step * 0.5,
+      hitDetent: Math.abs(startVal - defVal) <= step * 0.5,
+      samples: [{ x: e.clientX, t: now }],
     };
-    setDragging(true);
+    applyTrackTransform(rulerOffsetPx(startVal, min, pxPerUnit), 'none');
   };
 
   const handlePointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
     const drag = dragRef.current;
     if (!drag) return;
+    const now = performance.now();
     const dx = e.clientX - drag.startX;
-    if (Math.abs(dx) > 4) drag.moved = true;
+    if (!drag.moved && Math.abs(dx) > 4) drag.moved = true;
     if (!drag.moved) return;
+
+    drag.samples.push({ x: e.clientX, t: now });
+    while (drag.samples.length > 2 && now - drag.samples[0].t > 85) {
+      drag.samples.shift();
+    }
 
     let raw = rawValueFromDrag(drag.startVal, dx, pxPerUnit);
     const detentBand = DETENT_BAND_PX / pxPerUnit;
@@ -301,6 +500,7 @@ export function TickDial({
       raw = defVal;
       if (!drag.hitDetent) {
         drag.hitDetent = true;
+        triggerDetentFeedback();
         if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
           navigator.vibrate(8);
         }
@@ -309,44 +509,152 @@ export function TickDial({
       drag.hitDetent = false;
     }
 
-    setOverscroll(overscrollPx(raw, min, max, pxPerUnit));
+    liveRawRef.current = raw;
+    const clampedRaw = Math.min(max, Math.max(min, raw));
+    const offsetPx = rulerOffsetPx(clampedRaw, min, pxPerUnit) + overscrollPx(raw, min, max, pxPerUnit);
+    applyTrackTransform(offsetPx, 'none');
+
     const next = snapAndClamp(raw, min, max, step);
-    if (next !== value) {
-      commitOnce();
-      onChange(next);
-    }
+    scheduleCommit(next);
   };
 
-  const endDrag = () => {
+  const handlePointerCancel = () => {
+    const drag = dragRef.current;
+    if (!drag) return;
     dragRef.current = null;
-    setDragging(false);
-    setOverscroll(0);
+    flushPendingCommit(drag);
+    liveRawRef.current = lastCommittedRef.current;
+    applyTrackTransform(rulerOffsetPx(lastCommittedRef.current, min, pxPerUnit), 'none');
+    if (drag.committed) {
+      onEndDragRef.current?.();
+    }
   };
 
   const handlePointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
     const drag = dragRef.current;
-    endDrag();
-    if (drag && !drag.moved && defaultValue !== undefined) {
-      const now = performance.now();
-      if (now - lastTapRef.current.time < 300 && Math.abs(e.clientX - lastTapRef.current.x) < 24) {
-        lastTapRef.current = { time: 0, x: 0 };
-        if (Math.abs(value - defaultValue) > step * 0.25) {
-          onStartDrag?.();
-          onChange(defaultValue);
+    if (!drag) return;
+    dragRef.current = null;
+    flushPendingCommit(drag);
+
+    if (!drag.moved) {
+      if (defaultValue !== undefined) {
+        const now = performance.now();
+        if (now - lastTapRef.current.time < 300 && Math.abs(e.clientX - lastTapRef.current.x) < 24) {
+          lastTapRef.current = { time: 0, x: 0 };
+          if (Math.abs(value - defaultValue) > step * 0.25) {
+            resetAnimateRef.current = true;
+            onStartDragRef.current?.();
+            onChangeRef.current(defaultValue);
+            onEndDragRef.current?.();
+          }
+          return;
         }
+        lastTapRef.current = { time: now, x: e.clientX };
+      }
+      if (drag.committed) onEndDragRef.current?.();
+      return;
+    }
+
+    const now = performance.now();
+    const samples = drag.samples;
+    let vx = 0;
+    if (samples.length >= 2 && now - samples[samples.length - 1].t < 60) {
+      const first = samples[0];
+      const last = samples[samples.length - 1];
+      const dt = last.t - first.t;
+      if (dt >= 8) vx = (last.x - first.x) / dt;
+    }
+
+    const startRaw = Math.min(max, Math.max(min, liveRawRef.current));
+    const canCoast =
+      !prefersReducedMotion() &&
+      Math.abs(vx) > INERTIA_VELOCITY_THRESHOLD &&
+      liveRawRef.current > min &&
+      liveRawRef.current < max;
+
+    if (canCoast) {
+      const duration = Math.min(220, Math.max(100, Math.abs(vx) * 140));
+      const totalDx = (vx * duration) / 3;
+      const targetRaw = Math.min(max, Math.max(min, startRaw - totalDx / pxPerUnit));
+      let targetVal = snapAndClamp(targetRaw, min, max, step);
+      const detentBand = (DETENT_BAND_PX * 1.2) / pxPerUnit;
+      if (defaultValue !== undefined && Math.abs(targetRaw - defVal) < detentBand) {
+        targetVal = defaultValue;
+      }
+
+      if (Math.abs(targetVal - startRaw) >= step * 0.05 || targetVal !== lastCommittedRef.current) {
+        let hadCommitted = drag.committed;
+        let hitDetentDuringCoast = drag.hitDetent;
+        const t0 = performance.now();
+
+        const stepInertia = (frameNow: number) => {
+          const p = Math.min(1, (frameNow - t0) / duration);
+          const eased = 1 - Math.pow(1 - p, 3);
+          const curRaw = startRaw + (targetVal - startRaw) * eased;
+          liveRawRef.current = curRaw;
+          applyTrackTransform(rulerOffsetPx(curRaw, min, pxPerUnit), 'none');
+
+          if (defaultValue !== undefined && !hitDetentDuringCoast && Math.abs(curRaw - defVal) < detentBand) {
+            hitDetentDuringCoast = true;
+            triggerDetentFeedback();
+          }
+
+          const snapped = snapAndClamp(curRaw, min, max, step);
+          if (snapped !== lastCommittedRef.current) {
+            if (!hadCommitted) {
+              hadCommitted = true;
+              onStartDragRef.current?.();
+            }
+            lastCommittedRef.current = snapped;
+            onChangeRef.current(snapped);
+          }
+
+          if (p < 1) {
+            inertiaRafRef.current = requestAnimationFrame(stepInertia);
+            return;
+          }
+
+          inertiaRafRef.current = null;
+          liveRawRef.current = targetVal;
+          applyTrackTransform(rulerOffsetPx(targetVal, min, pxPerUnit), 'none');
+          if (targetVal !== lastCommittedRef.current) {
+            if (!hadCommitted) {
+              hadCommitted = true;
+              onStartDragRef.current?.();
+            }
+            lastCommittedRef.current = targetVal;
+            onChangeRef.current(targetVal);
+          }
+          if (hadCommitted) {
+            onEndDragRef.current?.();
+          }
+        };
+
+        inertiaRafRef.current = requestAnimationFrame(stepInertia);
         return;
       }
-      lastTapRef.current = { time: now, x: e.clientX };
+    }
+
+    const hadOverscroll = liveRawRef.current < min || liveRawRef.current > max;
+    liveRawRef.current = lastCommittedRef.current;
+    applyTrackTransform(
+      rulerOffsetPx(lastCommittedRef.current, min, pxPerUnit),
+      hadOverscroll && !prefersReducedMotion() ? 'transform var(--dur-base) var(--ease-out)' : 'none'
+    );
+    if (drag.committed) {
+      onEndDragRef.current?.();
     }
   };
 
   const handleWheel = (e: ReactWheelEvent<HTMLDivElement>) => {
+    cancelInertia();
     const mult = e.shiftKey ? 5 : 1;
     const dir = e.deltaY < 0 || e.deltaX < 0 ? 1 : -1;
     const next = snapAndClamp(value + dir * step * mult, min, max, step);
     if (next !== value) {
-      onStartDrag?.();
-      onChange(next);
+      onStartDragRef.current?.();
+      onChangeRef.current(next);
+      onEndDragRef.current?.();
     }
   };
 
@@ -354,12 +662,18 @@ export function TickDial({
     <div className="flex h-[100px] w-full flex-col justify-between px-4 py-1 select-none">
       {/* Header: name · value · reset (reset slot always reserved, so nothing shifts) */}
       <div className="flex h-11 items-center justify-between gap-2">
-        <span className="truncate text-sm font-semibold text-[var(--ink-1)]">{label}</span>
+        <span
+          className={`truncate text-sm font-semibold transition-colors duration-[var(--dur-fast)] ${
+            detentFlash ? 'text-[var(--accent)]' : 'text-[var(--ink-1)]'
+          }`}
+        >
+          {label}
+        </span>
 
         <div className="flex shrink-0 items-center gap-1">
           <span
-            className={`font-mono-num text-lg font-bold tracking-tight ${
-              isDirty ? 'text-[var(--accent)]' : 'text-[var(--ink-1)]'
+            className={`font-mono-num text-lg font-bold tracking-tight transition-colors duration-[var(--dur-fast)] ${
+              isDirty || detentFlash ? 'text-[var(--accent)]' : 'text-[var(--ink-1)]'
             }`}
           >
             {formatted}
@@ -369,14 +683,17 @@ export function TickDial({
             disabled={!isDirty || defaultValue === undefined}
             onClick={() => {
               if (defaultValue === undefined) return;
-              onStartDrag?.();
-              onChange(defaultValue);
+              cancelInertia();
+              resetAnimateRef.current = true;
+              onStartDragRef.current?.();
+              onChangeRef.current(defaultValue);
+              onEndDragRef.current?.();
             }}
             aria-label={`Zerar ${label}`}
             title={`Zerar ${label}`}
-            className={`flex h-11 w-11 items-center justify-center rounded-full text-[var(--ink-2)] transition hover:text-[var(--ink-1)] lg:h-9 lg:w-9 ${
-              isDirty && defaultValue !== undefined ? 'opacity-100' : 'pointer-events-none opacity-0'
-            }`}
+            className={`flex h-11 w-11 items-center justify-center rounded-full transition duration-[var(--dur-fast)] hover:text-[var(--ink-1)] lg:h-9 lg:w-9 ${
+              detentFlash ? 'text-[var(--accent)]' : 'text-[var(--ink-2)]'
+            } ${isDirty && defaultValue !== undefined ? 'opacity-100' : 'pointer-events-none opacity-0'}`}
           >
             <RotateCcw className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
           </button>
@@ -396,14 +713,20 @@ export function TickDial({
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
-        onPointerCancel={endDrag}
-        onLostPointerCapture={endDrag}
+        onPointerCancel={handlePointerCancel}
+        onLostPointerCapture={handlePointerCancel}
         onWheel={handleWheel}
         onKeyUp={() => {
-          keyCommittedRef.current = false;
+          if (keyCommittedRef.current) {
+            keyCommittedRef.current = false;
+            onEndDragRef.current?.();
+          }
         }}
         onBlur={() => {
-          keyCommittedRef.current = false;
+          if (keyCommittedRef.current) {
+            keyCommittedRef.current = false;
+            onEndDragRef.current?.();
+          }
         }}
         onKeyDown={(e) => {
           const big = step * 5;
@@ -416,11 +739,12 @@ export function TickDial({
           else if (e.key === 'End') target = max;
           if (target !== null) {
             e.preventDefault();
+            cancelInertia();
             if (!keyCommittedRef.current) {
               keyCommittedRef.current = true;
-              onStartDrag?.();
+              onStartDragRef.current?.();
             }
-            onChange(snapAndClamp(target, min, max, step));
+            onChangeRef.current(snapAndClamp(target, min, max, step));
           }
         }}
         className="relative h-11 cursor-ew-resize touch-none overflow-hidden rounded-xl bg-[var(--pill-bg)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
@@ -434,13 +758,7 @@ export function TickDial({
             WebkitMaskImage: 'linear-gradient(to right, transparent, #000 22%, #000 78%, transparent)',
           }}
         >
-          <div
-            className="absolute inset-y-0 left-1/2 will-change-transform"
-            style={{
-              transform: `translate3d(${offset.toFixed(2)}px, 0, 0)`,
-              transition: dragging ? 'none' : 'transform 160ms ease-out',
-            }}
-          >
+          <div ref={trackRef} data-ruler-track className="absolute inset-y-0 left-1/2 will-change-transform">
             {ticks.map((t) => {
               const changed = t.value >= changedLo - 1e-9 && t.value <= changedHi + 1e-9 && isDirty;
               return (
@@ -475,10 +793,18 @@ export function TickDial({
           </div>
         </div>
 
-        {/* Fixed centre needle */}
+        {/* Fixed centre needle + glow-free magnetic detent ring highlight */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-y-1 left-1/2 w-[2.5px] -translate-x-1/2 rounded-full bg-[var(--accent)]"
+          className={`pointer-events-none absolute top-1/2 left-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-[var(--accent)] transition-opacity duration-[var(--dur-fast)] ${
+            detentFlash ? 'opacity-100' : 'opacity-0'
+          }`}
+        />
+        <div
+          aria-hidden="true"
+          className={`pointer-events-none absolute inset-y-1 left-1/2 w-[2.5px] -translate-x-1/2 rounded-full transition-colors duration-[var(--dur-fast)] ${
+            detentFlash ? 'bg-[var(--ink-1)]' : 'bg-[var(--accent)]'
+          }`}
         />
       </div>
     </div>

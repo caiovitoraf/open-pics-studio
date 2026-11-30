@@ -5,6 +5,7 @@ import { StudioEngineController } from './components/StudioEngineController';
 import { EditorPanels, EditorTabBar } from './editor/EditorPanels';
 import { AppMenu, ToastHost, TopBar } from './editor/TopBar';
 import { FILM_STOCKS } from './effects/filmStocks';
+import { BUILTIN_PRESETS } from './effects/presets';
 import { EFFECTS } from './effects/registry';
 import {
   disposeImageSource,
@@ -208,6 +209,61 @@ export function App() {
       setThumbnails((curr) => ({ ...curr, ...partial }));
     });
   }, [imageSource, catalogOpen, editorTab]);
+
+  // Generate real LUT and recipe previews once a photo is loaded without blocking boot.
+  const customPresets = useEditorStore((s) => s.customPresets);
+  useEffect(() => {
+    if (!imageSource) return;
+    const gen = thumbGenRef.current;
+    if (!gen) return;
+    const t = window.setTimeout(() => {
+      if (currentImageRef.current !== imageSource) return;
+      const patch: ThumbnailMap = {};
+      for (const lut of luts) {
+        const key = `lut:${lut.id}`;
+        if (!thumbnails[key]) {
+          const url = gen.generateLutThumb(imageSource.thumbBitmap, lut);
+          if (url) patch[key] = url;
+        }
+      }
+      if (!isIOSDevice() || editorTab === 'looks') {
+        const allPresets = [...BUILTIN_PRESETS, ...customPresets];
+        for (const p of allPresets) {
+          const key = `preset:${p.id}`;
+          if (!thumbnails[key]) {
+            const url = gen.generateRecipeThumb(imageSource.thumbBitmap, p.recipe, luts);
+            if (url) patch[key] = url;
+          }
+        }
+      }
+      if (Object.keys(patch).length > 0) {
+        setThumbnails((curr) => ({ ...curr, ...patch }));
+      }
+    }, 350);
+    return () => window.clearTimeout(t);
+  }, [imageSource, luts, customPresets, editorTab]);
+
+  const handleRequestThumbScope = useCallback(
+    (scope: 'effects' | 'all-films') => {
+      const src = currentImageRef.current;
+      if (!src) return;
+      if (!thumbGenRef.current) thumbGenRef.current = new ThumbnailGenerator();
+      if (scope === 'effects') {
+        void thumbGenRef.current.generateEffects(
+          src.thumbBitmap,
+          EFFECTS.map((e) => e.id),
+          (partial) => setThumbnails((curr) => ({ ...curr, ...partial }))
+        );
+      } else {
+        void thumbGenRef.current.generateFilmList(
+          src.thumbBitmap,
+          FILM_STOCKS.map((s) => s.id),
+          (partial) => setThumbnails((curr) => ({ ...curr, ...partial }))
+        );
+      }
+    },
+    []
+  );
 
   // Startup: restore the previous photo + edit if there is one (unless previous session crashed during open/export).
   const [sessionReady, setSessionReady] = useState(false);
@@ -459,7 +515,7 @@ export function App() {
         setShortcutsOpen(true);
       } else if (!e.ctrlKey && !e.metaKey && !e.altKey && /^[1-5]$/.test(e.key)) {
         const tabs = ['looks', 'adjust', 'texture', 'crop', 'layers'] as const;
-        useEditorStore.getState().setEditorTab(tabs[Number(e.key) - 1]);
+        useEditorStore.getState().setEditorTab(tabs[Number(e.key) - 1], true);
       }
     };
     const onPaste = (e: ClipboardEvent) => {
@@ -497,6 +553,7 @@ export function App() {
       onDeleteLut={handleDeleteLut}
       catalogOpen={catalogOpen}
       onCloseCatalog={() => setCatalogOpen(false)}
+      onRequestThumbScope={handleRequestThumbScope}
     />
   );
 

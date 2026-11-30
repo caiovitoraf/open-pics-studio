@@ -1,7 +1,7 @@
 import {
-  Download,
   Check,
   ClipboardCopy,
+  Download,
   FolderArchive,
   Image as ImageIcon,
   Loader2,
@@ -24,8 +24,8 @@ import {
 import type { LoadedImageSource } from '../engine/ImageLoader';
 import type { StoredLutRecord } from '../engine/lutStorage';
 import { useEditorStore } from '../store/useEditorStore';
-import type { ExportFormat } from '../types/editor';
-import { Button, IconButton } from '../ui/primitives';
+import type { ExportFormat, ExportOptions } from '../types/editor';
+import { Button, IconButton, SegmentedControl } from '../ui/primitives';
 import { SliderRow, ToggleRow } from './SliderControl';
 import { StudioDialog } from './StudioDialog';
 
@@ -75,7 +75,6 @@ function ExportModalInner({ imageSource, luts, previewThumbUrl, onToast }: Expor
 
   const webpSupported = useMemo(() => isWebpEncodingSupported(), []);
 
-  // Cancel any in-flight export if the modal closes/unmounts
   useEffect(() => {
     return () => {
       abortRef.current?.abort();
@@ -83,7 +82,6 @@ function ExportModalInner({ imageSource, luts, previewThumbUrl, onToast }: Expor
     };
   }, []);
 
-  // Automatically migrate away from WebP if browser doesn't support encoding WebP (Safari)
   useEffect(() => {
     if (!webpSupported && options.format === 'image/webp') {
       updateOptions({ format: 'image/jpeg' });
@@ -98,7 +96,6 @@ function ExportModalInner({ imageSource, luts, previewThumbUrl, onToast }: Expor
     ? willRecipeUseTiling(imageSource.meta.width, imageSource.meta.height, recipe)
     : false;
   const canWebShare = typeof navigator !== 'undefined' && Boolean(navigator.share);
-  // On phones the share sheet is how a photo reaches the gallery ("Salvar imagem").
   const preferShare =
     canWebShare && typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches;
   const canCopyClipboard =
@@ -153,7 +150,6 @@ function ExportModalInner({ imageSource, luts, previewThumbUrl, onToast }: Expor
 
     try {
       if (mode === 'copy') {
-        // Safari-safe: pass Promise<Blob> synchronously inside the click gesture!
         let resultRef: ExportResult | null = null;
         const blobPromise = runRender().then((res) => {
           resultRef = res;
@@ -188,9 +184,8 @@ function ExportModalInner({ imageSource, luts, previewThumbUrl, onToast }: Expor
           }
         } catch (shareErr) {
           if (shareErr instanceof DOMException && shareErr.name === 'AbortError') {
-            return; // User cancelled native share sheet — never show an error toast
+            return;
           }
-          // Transient user activation expired on iOS/Android during long render -> 1-tap synchronous share button!
           setPendingShare(res);
           onToast('Foto pronta. Toque em "Salvar agora".');
         }
@@ -284,11 +279,31 @@ function ExportModalInner({ imageSource, luts, previewThumbUrl, onToast }: Expor
     await executeBatchFiles(arr);
   };
 
-  const formatOptions: { id: ExportFormat; label: string; note: string }[] = [
-    { id: 'image/jpeg', label: 'JPEG', note: 'Leve' },
-    { id: 'image/png', label: 'PNG', note: 'Sem perda' },
-    ...(webpSupported ? [{ id: 'image/webp' as ExportFormat, label: 'WebP', note: 'Compacto' }] : []),
+  const formatOptions: { value: ExportFormat; label: string }[] = [
+    { value: 'image/jpeg', label: 'JPEG' },
+    { value: 'image/png', label: 'PNG' },
+    ...(webpSupported ? [{ value: 'image/webp' as ExportFormat, label: 'WebP' }] : []),
   ];
+
+  const formatNote =
+    options.format === 'image/jpeg'
+      ? 'Leve e universal para fotos'
+      : options.format === 'image/png'
+        ? 'Sem compressão, arquivo maior'
+        : 'Compacto para web';
+
+  const scaleOptions: { value: ExportOptions['scaleMode']; label: string }[] = [
+    { value: '1x', label: 'Original' },
+    { value: '2x-crisp', label: '2× nítido' },
+    { value: 'custom', label: 'Largura' },
+  ];
+
+  const scaleNote =
+    options.scaleMode === '1x'
+      ? `Mantém ${dims.baseWidth} px de largura`
+      : options.scaleMode === '2x-crisp'
+        ? 'Dobra pixels sem borrar (ideal para retícula)'
+        : `Redimensiona para ${options.customWidth ?? 2400} px`;
 
   const captionPreview =
     options.customCaption?.trim() || buildDefaultGalleryCaption(recipe, dims.width, dims.height);
@@ -309,34 +324,23 @@ function ExportModalInner({ imageSource, luts, previewThumbUrl, onToast }: Expor
 
       {pendingShare ? (
         <div className="flex gap-2">
-          <button
-            type="button"
-            onClick={handleConfirmPendingShare}
-            className="flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-[var(--radius-control)] bg-[var(--accent)] px-5 text-sm font-bold text-[var(--accent-ink)]"
-          >
-            <Share2 className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
-            <span>Salvar agora</span>
-          </button>
-          <button
-            type="button"
+          <Button variant="primary" block icon={Share2} onClick={handleConfirmPendingShare}>
+            Salvar agora
+          </Button>
+          <Button
+            variant="secondary"
             onClick={() => {
               triggerBlobDownload(pendingShare.blob, pendingShare.filename);
               setPendingShare(null);
             }}
-            className="kino-pill min-h-[46px] px-4 text-xs font-semibold text-[var(--ink-1)]"
           >
             Baixar
-          </button>
+          </Button>
         </div>
       ) : busy ? (
-        <button
-          type="button"
-          onClick={handleCancel}
-          className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-[var(--radius-control)] border border-[var(--danger-tone)] bg-[var(--danger-soft)] px-4 text-sm font-bold text-[var(--danger-tone)]"
-        >
-          <X className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
-          <span>Cancelar</span>
-        </button>
+        <Button variant="danger" block icon={X} onClick={handleCancel}>
+          Cancelar
+        </Button>
       ) : (
         <div className="flex gap-2">
           <Button
@@ -349,13 +353,28 @@ function ExportModalInner({ imageSource, luts, previewThumbUrl, onToast }: Expor
             {preferShare ? 'Salvar na galeria' : 'Baixar foto'}
           </Button>
           {preferShare && (
-            <IconButton icon={Download} label="Baixar arquivo" disabled={!imageSource} onClick={() => handleExport('download')} />
+            <IconButton
+              icon={Download}
+              label="Baixar arquivo"
+              disabled={!imageSource}
+              onClick={() => handleExport('download')}
+            />
           )}
           {!preferShare && canWebShare && (
-            <IconButton icon={Share2} label="Enviar" disabled={!imageSource} onClick={() => handleExport('share')} />
+            <IconButton
+              icon={Share2}
+              label="Compartilhar"
+              disabled={!imageSource}
+              onClick={() => handleExport('share')}
+            />
           )}
           {canCopyClipboard && (
-            <IconButton icon={ClipboardCopy} label="Copiar foto" disabled={!imageSource} onClick={() => handleExport('copy')} />
+            <IconButton
+              icon={ClipboardCopy}
+              label="Copiar foto"
+              disabled={!imageSource}
+              onClick={() => handleExport('copy')}
+            />
           )}
         </div>
       )}
@@ -371,14 +390,14 @@ function ExportModalInner({ imageSource, luts, previewThumbUrl, onToast }: Expor
       subtitle="Processado no seu aparelho. Nada é enviado."
       footer={footerNode}
     >
-      <div className="divide-y divide-[var(--border-subtle)]">
+      <div className="space-y-3">
         {/* Spec Summary */}
-        <div className="flex items-center justify-between gap-3 pb-4">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[var(--radius-card)] bg-[var(--accent-soft)] text-[var(--accent)]">
-              <ImageIcon className="h-5 w-5" strokeWidth={1.5} aria-hidden="true" />
+        <div className="flex items-center justify-between gap-3 rounded-[var(--radius-card)] bg-[var(--surface-2)] p-3.5">
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[var(--radius-card)] bg-[var(--surface-3)] text-[var(--accent)]">
+              <ImageIcon className="h-5 w-5" strokeWidth={1.75} aria-hidden="true" />
             </div>
-            <div>
+            <div className="min-w-0">
               <div className="font-mono-num text-sm font-bold text-[var(--ink-1)]">
                 {dims.finalWidth} × {dims.finalHeight} px · ~{estMb} MB
               </div>
@@ -392,7 +411,7 @@ function ExportModalInner({ imageSource, luts, previewThumbUrl, onToast }: Expor
             </div>
           </div>
           {lastInfo && (
-            <span className="font-mono-num inline-flex items-center gap-1 rounded-[var(--radius-control)] bg-[var(--lut-soft)] px-2.5 py-1 text-xs font-bold text-[var(--status-success)]">
+            <span className="inline-flex shrink-0 items-center gap-1 rounded-[var(--radius-control)] bg-[var(--lut-soft)] px-2.5 py-1 text-xs font-semibold text-[var(--status-success)]">
               <Check className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
               Pronto
             </span>
@@ -400,29 +419,18 @@ function ExportModalInner({ imageSource, luts, previewThumbUrl, onToast }: Expor
         </div>
 
         {/* Format & Quality */}
-        <div className="space-y-3 py-4">
-          <div className="text-[13px] font-medium text-[var(--ink-2)]">Formato</div>
-          <div className={`grid gap-2 ${formatOptions.length === 2 ? 'grid-cols-2' : 'grid-cols-3'}`}>
-            {formatOptions.map((fmt) => {
-              const sel = options.format === fmt.id;
-              return (
-                <button
-                  key={fmt.id}
-                  type="button"
-                  aria-pressed={sel}
-                  onClick={() => updateOptions({ format: fmt.id })}
-                  className={`flex min-h-[52px] flex-col items-center justify-center rounded-[var(--radius-card)] border px-2 py-2 transition active:scale-95 ${
-                    sel
-                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
-                      : 'border-[var(--border-subtle)] bg-[var(--surface-2)] text-[var(--ink-1)]'
-                  }`}
-                >
-                  <span className="font-mono-num text-xs font-bold">{fmt.label}</span>
-                  <span className="text-xs text-[var(--ink-3)]">{fmt.note}</span>
-                </button>
-              );
-            })}
+        <section className="space-y-3 rounded-[var(--radius-card)] bg-[var(--surface-2)] p-3.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[13px] font-semibold text-[var(--ink-1)]">Formato</span>
+            <span className="text-xs text-[var(--ink-3)]">{formatNote}</span>
           </div>
+          <SegmentedControl
+            label="Formato"
+            value={options.format}
+            options={formatOptions}
+            onChange={(v) => updateOptions({ format: v })}
+            className="bg-[var(--surface-1)]"
+          />
 
           {options.format !== 'image/png' && (
             <SliderRow
@@ -436,38 +444,21 @@ function ExportModalInner({ imageSource, luts, previewThumbUrl, onToast }: Expor
               onChange={(v) => updateOptions({ quality: v / 100 })}
             />
           )}
-        </div>
+        </section>
 
-        {/* Scale */}
-        <div className="space-y-3 py-4">
-          <div className="text-[13px] font-medium text-[var(--ink-2)]">Tamanho</div>
-          <div className="grid grid-cols-3 gap-2">
-            {(
-              [
-                { id: '1x', label: 'Original', note: `${dims.baseWidth} px` },
-                { id: '2x-crisp', label: '2× nítido', note: 'Pixel art' },
-                { id: 'custom', label: 'Largura', note: `${options.customWidth} px` },
-              ] as const
-            ).map((sc) => {
-              const sel = options.scaleMode === sc.id;
-              return (
-                <button
-                  key={sc.id}
-                  type="button"
-                  aria-pressed={sel}
-                  onClick={() => updateOptions({ scaleMode: sc.id })}
-                  className={`flex min-h-[52px] flex-col items-center justify-center rounded-[var(--radius-card)] border px-2 py-2 transition active:scale-95 ${
-                    sel
-                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
-                      : 'border-[var(--border-subtle)] bg-[var(--surface-2)] text-[var(--ink-1)]'
-                  }`}
-                >
-                  <span className="text-xs font-bold">{sc.label}</span>
-                  <span className="font-mono-num text-xs text-[var(--ink-3)]">{sc.note}</span>
-                </button>
-              );
-            })}
+        {/* Size */}
+        <section className="space-y-3 rounded-[var(--radius-card)] bg-[var(--surface-2)] p-3.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[13px] font-semibold text-[var(--ink-1)]">Tamanho</span>
+            <span className="text-xs text-[var(--ink-3)]">{scaleNote}</span>
           </div>
+          <SegmentedControl
+            label="Tamanho"
+            value={options.scaleMode}
+            options={scaleOptions}
+            onChange={(v) => updateOptions({ scaleMode: v })}
+            className="bg-[var(--surface-1)]"
+          />
 
           {options.scaleMode === 'custom' && (
             <SliderRow
@@ -476,15 +467,15 @@ function ExportModalInner({ imageSource, luts, previewThumbUrl, onToast }: Expor
               min={600}
               max={6000}
               step={100}
-              unit="px"
+              unit=" px"
               defaultValue={2400}
               onChange={(v) => updateOptions({ customWidth: v })}
             />
           )}
-        </div>
+        </section>
 
-        {/* Live Gallery Frame Passe-Partout */}
-        <div className="space-y-3 py-4">
+        {/* Classic Gallery Border & Caption */}
+        <section className="space-y-3 rounded-[var(--radius-card)] bg-[var(--surface-2)] p-3.5">
           <ToggleRow
             label="Moldura"
             description="Borda de papel em volta da foto"
@@ -493,8 +484,7 @@ function ExportModalInner({ imageSource, luts, previewThumbUrl, onToast }: Expor
           />
 
           {options.borderEnabled && (
-            <div className="space-y-3.5 pt-1">
-              {/* Frame preview: same geometry as composeFinalCanvas (ExportPipeline) + the EDITED photo */}
+            <div className="space-y-3.5 border-t border-[var(--border-subtle)] pt-3">
               {(() => {
                 const fw = Math.max(1, dims.finalWidth);
                 const fh = Math.max(1, dims.finalHeight);
@@ -510,12 +500,21 @@ function ExportModalInner({ imageSource, luts, previewThumbUrl, onToast }: Expor
                 return (
                   <div className="flex items-center justify-center rounded-[var(--radius-card)] bg-[var(--surface-0)] p-5">
                     <div
-                      className="relative shadow-2xl transition-colors"
-                      style={{ width: `${boxW}px`, aspectRatio: `${fw} / ${fh}`, backgroundColor: options.borderColor }}
+                      className="relative transition-colors"
+                      style={{
+                        width: `${boxW}px`,
+                        aspectRatio: `${fw} / ${fh}`,
+                        backgroundColor: options.borderColor,
+                      }}
                     >
                       <div
                         className="absolute overflow-hidden bg-[var(--surface-2)]"
-                        style={{ left: `${left}%`, top: `${top}%`, width: `${photoW}%`, height: `${photoH}%` }}
+                        style={{
+                          left: `${left}%`,
+                          top: `${top}%`,
+                          width: `${photoW}%`,
+                          height: `${photoH}%`,
+                        }}
                       >
                         {previewThumbUrl ? (
                           <img
@@ -535,7 +534,7 @@ function ExportModalInner({ imageSource, luts, previewThumbUrl, onToast }: Expor
                       </div>
                       {options.borderCaption && (
                         <div
-                          className="font-mono-num absolute inset-x-0 flex items-center justify-center truncate px-2 text-center text-[8px] tracking-wider"
+                          className="font-mono-num absolute inset-x-0 flex items-center justify-center truncate px-2 text-center text-xs tracking-wide scale-[0.7]"
                           style={{ top: `${captionTop}%`, bottom: 0, color: paperInk }}
                         >
                           {captionPreview}
@@ -556,14 +555,14 @@ function ExportModalInner({ imageSource, luts, previewThumbUrl, onToast }: Expor
                       type="button"
                       aria-pressed={sel}
                       onClick={() => updateOptions({ borderColor: sw.color })}
-                      className={`flex min-h-[44px] items-center justify-center gap-2 rounded-[var(--radius-control)] border text-xs font-semibold transition ${
+                      className={`flex min-h-[44px] items-center justify-center gap-2 rounded-[var(--radius-control)] text-xs font-semibold transition-transform duration-[var(--dur-fast,160ms)] active:scale-[0.96] motion-reduce:transition-none ${
                         sel
-                          ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
-                          : 'border-[var(--border-subtle)] bg-[var(--surface-2)] text-[var(--ink-1)]'
+                          ? 'bg-[var(--surface-3)] text-[var(--ink-1)] ring-2 ring-[var(--accent)]'
+                          : 'bg-[var(--surface-1)] text-[var(--ink-2)] hover:text-[var(--ink-1)]'
                       }`}
                     >
                       <span
-                        className="h-3.5 w-3.5 rounded-full border border-white/30"
+                        className="h-3.5 w-3.5 rounded-full border border-[var(--border-strong)]"
                         style={{ backgroundColor: sw.color }}
                         aria-hidden="true"
                       />
@@ -574,32 +573,17 @@ function ExportModalInner({ imageSource, luts, previewThumbUrl, onToast }: Expor
               </div>
 
               {/* Frame Ratio */}
-              <div className="grid grid-cols-3 gap-2">
-                {(
-                  [
-                    { id: 'auto', label: 'Auto' },
-                    { id: '1:1', label: '1:1' },
-                    { id: '4:5', label: '4:5' },
-                  ] as const
-                ).map((r) => {
-                  const sel = options.borderRatio === r.id;
-                  return (
-                    <button
-                      key={r.id}
-                      type="button"
-                      aria-pressed={sel}
-                      onClick={() => updateOptions({ borderRatio: r.id })}
-                      className={`font-mono-num min-h-[44px] rounded-[var(--radius-control)] border text-xs font-bold transition ${
-                        sel
-                          ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
-                          : 'border-[var(--border-subtle)] bg-[var(--surface-2)] text-[var(--ink-2)]'
-                      }`}
-                    >
-                      {r.label}
-                    </button>
-                  );
-                })}
-              </div>
+              <SegmentedControl
+                label="Proporção da moldura"
+                value={options.borderRatio}
+                options={[
+                  { value: 'auto', label: 'Automática' },
+                  { value: '1:1', label: '1:1' },
+                  { value: '4:5', label: '4:5' },
+                ]}
+                onChange={(v) => updateOptions({ borderRatio: v as ExportOptions['borderRatio'] })}
+                className="bg-[var(--surface-1)]"
+              />
 
               <SliderRow
                 label="Margem"
@@ -625,53 +609,51 @@ function ExportModalInner({ imageSource, luts, previewThumbUrl, onToast }: Expor
                   value={options.customCaption}
                   onChange={(e) => updateOptions({ customCaption: e.target.value })}
                   placeholder={buildDefaultGalleryCaption(recipe, dims.width, dims.height)}
-                  className="min-h-[44px] w-full rounded-[var(--radius-control)] border border-[var(--border-strong)] bg-[var(--surface-2)] px-4 text-base text-[var(--ink-1)] placeholder:text-[var(--ink-3)] lg:text-xs"
+                  className="min-h-[44px] w-full rounded-[var(--radius-control)] border border-[var(--border-strong)] bg-[var(--surface-1)] px-3.5 text-base text-[var(--ink-1)] placeholder:text-[var(--ink-3)] sm:text-sm"
                 />
               )}
             </div>
           )}
-        </div>
+        </section>
 
-        {/* Batch export: secondary, folded away */}
-        <details className="group pt-4">
-          <summary className="flex min-h-[44px] cursor-pointer list-none items-center justify-between text-[13px] font-medium text-[var(--ink-2)]">
-            Aplicar a várias fotos (ZIP)
-            <span aria-hidden="true" className="text-[var(--ink-3)] transition-transform group-open:rotate-90">›</span>
+        {/* Batch export */}
+        <details className="group rounded-[var(--radius-card)] bg-[var(--surface-2)] px-3.5 py-2">
+          <summary className="flex min-h-[44px] cursor-pointer list-none items-center justify-between text-[13px] font-semibold text-[var(--ink-2)]">
+            <span>Aplicar a várias fotos (ZIP)</span>
+            <span aria-hidden="true" className="text-[var(--ink-3)] transition-transform group-open:rotate-90">
+              ›
+            </span>
           </summary>
-          <div className="flex items-center justify-between gap-3 pt-1">
+          <div className="flex items-center justify-between gap-3 pt-1 pb-2">
             <p className="min-w-0 text-xs text-[var(--ink-3)]">
               Usa esta edição em outras fotos e baixa tudo num ZIP, no tamanho original.
             </p>
-          <input
-            ref={batchInputRef}
-            type="file"
-            multiple
-            accept="image/*"
-            className="hidden"
-            onChange={(e) => {
-              handleBatchFiles(e.target.files);
-              e.target.value = '';
-            }}
-          />
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => batchInputRef.current?.click()}
-            className="kino-pill flex min-h-[44px] shrink-0 items-center gap-1.5 px-4 text-xs font-semibold text-[var(--ink-1)] disabled:opacity-40"
-          >
-            {busy ? (
-              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-            ) : (
-              <FolderArchive className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
-            )}
-            <span>Escolher fotos</span>
-          </button>
+            <input
+              ref={batchInputRef}
+              type="file"
+              multiple
+              accept="image/*"
+              className="hidden"
+              onChange={(e) => {
+                handleBatchFiles(e.target.files);
+                e.target.value = '';
+              }}
+            />
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={busy}
+              icon={busy ? Loader2 : FolderArchive}
+              onClick={() => batchInputRef.current?.click()}
+            >
+              Escolher fotos
+            </Button>
           </div>
           {batchIosWarning && (
-            <div className="mt-3 space-y-2 rounded-[var(--radius-card)] bg-[var(--warning-soft)] p-3 text-xs text-[var(--warning-tone)]">
+            <div className="mb-2 space-y-2 rounded-[var(--radius-card)] bg-[var(--warning-soft)] p-3 text-xs text-[var(--warning-tone)]">
               <p>{batchIosWarning}</p>
               {pendingBatchFiles && (
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
                   <Button
                     variant="secondary"
                     size="sm"

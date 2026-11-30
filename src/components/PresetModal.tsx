@@ -13,11 +13,15 @@ import { BUILTIN_PRESETS } from '../effects/presets';
 import { triggerBlobDownload } from '../engine/downloadHelper';
 import { buildRecipeShareUrl } from '../store/recipeCodec';
 import { useEditorStore } from '../store/useEditorStore';
+import { Button, IconButton, SegmentedControl } from '../ui/primitives';
+import { toast } from '../ui/toast';
 import { StudioDialog } from './StudioDialog';
 
 interface PresetModalProps {
   onToast: (msg: string) => void;
 }
+
+type PresetCollection = 'custom' | 'builtin';
 
 const MAX_PRESETS_JSON_BYTES = 2 * 1024 * 1024;
 
@@ -35,9 +39,11 @@ function PresetModalInner({ onToast }: PresetModalProps) {
   const applyRecipe = useEditorStore((s) => s.applyRecipe);
   const saveCustomPreset = useEditorStore((s) => s.saveCustomPreset);
   const deleteCustomPreset = useEditorStore((s) => s.deleteCustomPreset);
+  const restoreCustomPreset = useEditorStore((s) => s.restoreCustomPreset);
   const importPresetsJson = useEditorStore((s) => s.importPresetsJson);
 
   const [nameInput, setNameInput] = useState('');
+  const [collection, setCollection] = useState<PresetCollection>('custom');
   const [showQr, setShowQr] = useState(false);
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const [qrError, setQrError] = useState(false);
@@ -92,6 +98,7 @@ function PresetModalInner({ onToast }: PresetModalProps) {
     if (!nameInput.trim()) return;
     const persisted = saveCustomPreset(nameInput.trim());
     setNameInput('');
+    setCollection('custom');
     onToast(
       persisted
         ? 'Receita salva.'
@@ -132,6 +139,7 @@ function PresetModalInner({ onToast }: PresetModalProps) {
     try {
       const text = await file.text();
       const count = importPresetsJson(text);
+      if (count > 0) setCollection('custom');
       onToast(count > 0 ? `${count} receita(s) importada(s).` : 'Nenhuma receita encontrada nesse arquivo.');
     } catch {
       onToast('Esse arquivo não é de receitas do OpenPics.');
@@ -145,64 +153,57 @@ function PresetModalInner({ onToast }: PresetModalProps) {
       title="Receitas"
       subtitle="Salve sua edição para usar de novo, ou leve para outro aparelho por link ou QR."
     >
-      <div className="space-y-5">
-        {/* Save Current Recipe (16px input to block iOS auto-zoom!) */}
+      <div className="space-y-4">
+        {/* Save Current Recipe (16px input on mobile to block iOS auto-zoom) */}
         <form onSubmit={handleSave} className="flex gap-2">
           <input
             type="text"
-            aria-label="Nome da receita para salvar como preset"
+            aria-label="Nome da receita para salvar"
             value={nameInput}
             onChange={(e) => setNameInput(e.target.value)}
             placeholder="Nome da receita (ex: Noite 800T)"
-            className="min-h-[44px] flex-1 rounded-full border border-[var(--border-strong)] bg-[var(--surface-2)] px-4 text-base text-[var(--ink-1)] placeholder:text-[var(--ink-3)] lg:text-xs"
+            className="min-h-[44px] flex-1 rounded-[var(--radius-control)] border border-[var(--border-strong)] bg-[var(--surface-2)] px-3.5 text-base text-[var(--ink-1)] placeholder:text-[var(--ink-3)] sm:text-sm"
           />
-          <button
-            type="submit"
-            disabled={!nameInput.trim()}
-            className="flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full bg-[var(--accent)] px-4 text-xs font-bold text-[var(--accent-ink)] transition hover:brightness-110 disabled:opacity-40"
-          >
-            <BookmarkPlus className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
-            <span>Salvar</span>
-          </button>
+          <Button type="submit" variant="primary" icon={BookmarkPlus} disabled={!nameInput.trim()}>
+            Salvar
+          </Button>
         </form>
 
         {/* PC <-> Mobile Sync Card */}
-        <div className="space-y-3 rounded-[var(--radius-card)] border border-[var(--border-subtle)] bg-[var(--surface-2)] p-3.5">
+        <section className="space-y-3 rounded-[var(--radius-card)] bg-[var(--surface-2)] p-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <div className="text-xs font-bold text-[var(--ink-1)]">Sincronizar via Link / QR</div>
+            <div className="min-w-0">
+              <div className="text-[13px] font-semibold text-[var(--ink-1)]">Sincronizar por link ou QR</div>
               <p className="text-xs text-[var(--ink-3)]">
-                Abre exatamente esta receita em outro dispositivo.
+                Abre esta edição em outro aparelho.
               </p>
             </div>
             <div className="flex items-center gap-2">
-              <button
-                type="button"
+              <Button
+                variant="secondary"
+                size="sm"
+                icon={copied ? Check : Copy}
                 onClick={handleCopyShareLink}
-                className="kino-pill flex min-h-[44px] items-center gap-1.5 px-3.5 text-xs font-semibold text-[var(--ink-1)]"
               >
-                {copied ? (
-                  <Check className="h-4 w-4 text-[var(--status-success)]" strokeWidth={2} aria-hidden="true" />
-                ) : (
-                  <Copy className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
-                )}
-                <span>{copied ? 'Copiado' : 'Link'}</span>
-              </button>
-              <button
-                type="button"
+                {copied ? 'Copiado' : 'Link'}
+              </Button>
+              <Button
+                variant={showQr ? 'primary' : 'secondary'}
+                size="sm"
+                icon={QrCode}
                 aria-pressed={showQr}
                 onClick={() => setShowQr((s) => !s)}
-                className={`flex min-h-[44px] items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold transition ${
-                  showQr
-                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
-                    : 'border-[var(--border-subtle)] bg-[var(--pill-bg)] text-[var(--ink-1)]'
-                }`}
               >
-                <QrCode className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
-                <span>QR Code</span>
-              </button>
+                QR Code
+              </Button>
             </div>
           </div>
+
+          {hasLocalLut && (
+            <p className="rounded-[var(--radius-control)] bg-[var(--warning-soft)] px-3 py-2 text-xs text-[var(--warning-tone)]">
+              Esta edição usa LUT importada, que fica só neste aparelho e não vai junto no link.
+            </p>
+          )}
 
           {showQr && (
             <div className="flex flex-col items-center gap-2 rounded-[var(--radius-card)] bg-[var(--surface-0)] p-4">
@@ -210,7 +211,7 @@ function PresetModalInner({ onToast }: PresetModalProps) {
                 <img
                   src={qrDataUrl}
                   alt="QR Code para abrir esta receita em outro dispositivo"
-                  className="h-52 w-52 rounded-[var(--radius-card)] bg-white p-2"
+                  className="h-52 w-52 rounded-[var(--radius-card)] bg-[var(--ink-1)] p-2"
                 />
               ) : qrError ? (
                 <p className="text-center text-xs text-[var(--danger-tone)]">
@@ -220,115 +221,128 @@ function PresetModalInner({ onToast }: PresetModalProps) {
                 <p className="text-xs text-[var(--ink-3)]">Gerando QR Code…</p>
               )}
               <p className="text-center text-xs text-[var(--ink-3)]">
-                Escaneie com a câmera do celular para carregar a receita instantaneamente.
+                Escaneie com a câmera do celular para carregar a receita na hora.
               </p>
             </div>
           )}
-        </div>
+        </section>
 
-        {/* Custom Presets */}
-        <section className="space-y-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-[13px] font-medium text-[var(--ink-2)]">
-              Suas receitas ({customPresets.length})
-            </h3>
-            <div className="flex items-center gap-1.5">
-              <input
-                ref={importRef}
-                type="file"
-                accept=".json,application/json"
-                className="hidden"
-                onChange={(e) => {
-                  handleImportJson(e.target.files?.[0]);
-                  e.target.value = '';
-                }}
-              />
-              <button
-                type="button"
-                onClick={() => importRef.current?.click()}
-                className="kino-pill flex min-h-[44px] items-center gap-1.5 px-3.5 text-xs font-semibold text-[var(--ink-1)] lg:min-h-[36px]"
-              >
-                <Upload className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
-                <span>Abrir arquivo</span>
-              </button>
-              <button
-                type="button"
-                disabled={customPresets.length === 0}
-                onClick={handleExportJson}
-                className="kino-pill flex min-h-[44px] items-center gap-1.5 px-3.5 text-xs font-semibold text-[var(--ink-1)] disabled:opacity-35 lg:min-h-[36px]"
-              >
-                <Download className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
-                <span>Salvar arquivo</span>
-              </button>
-            </div>
-          </div>
+        {/* Collection switcher */}
+        <SegmentedControl
+          label="Coleção de receitas"
+          value={collection}
+          options={[
+            { value: 'custom', label: `Suas (${customPresets.length})` },
+            { value: 'builtin', label: `Prontas (${BUILTIN_PRESETS.length})` },
+          ]}
+          onChange={setCollection}
+        />
 
-          {customPresets.length === 0 ? (
-            <div className="rounded-[var(--radius-card)] border border-[var(--border-subtle)] bg-[var(--surface-2)] px-4 py-4 text-center text-xs text-[var(--ink-3)]">
-              Nenhum preset salvo ainda. Digite um nome acima para guardar sua receita atual.
-            </div>
-          ) : (
-            <div className="space-y-2">
-              {customPresets.map((p) => (
-                <div
-                  key={p.id}
-                  className="flex items-center justify-between gap-2 rounded-[var(--radius-card)] border border-[var(--border-subtle)] bg-[var(--surface-2)] p-2 pl-3.5"
+        {collection === 'custom' ? (
+          <section className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-[13px] font-medium text-[var(--ink-2)]">
+                Arquivo de receitas
+              </h3>
+              <div className="flex items-center gap-1.5">
+                <input
+                  ref={importRef}
+                  type="file"
+                  accept=".json,application/json"
+                  className="hidden"
+                  onChange={(e) => {
+                    handleImportJson(e.target.files?.[0]);
+                    e.target.value = '';
+                  }}
+                />
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  icon={Upload}
+                  onClick={() => importRef.current?.click()}
                 >
-                  <button
-                    type="button"
-                    onClick={() => {
-                      applyRecipe(p.recipe);
-                      handleClose();
-                      onToast(`Receita "${p.name}" aplicada.`);
-                    }}
-                    className="min-w-0 flex-1 text-left"
+                  Importar
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  icon={Download}
+                  disabled={customPresets.length === 0}
+                  onClick={handleExportJson}
+                >
+                  Exportar
+                </Button>
+              </div>
+            </div>
+
+            {customPresets.length === 0 ? (
+              <div className="rounded-[var(--radius-card)] bg-[var(--surface-2)] px-4 py-5 text-center text-xs text-[var(--ink-3)]">
+                Nenhuma receita salva ainda. Digite um nome acima para guardar sua edição atual.
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {customPresets.map((p) => (
+                  <div
+                    key={p.id}
+                    className="flex items-center justify-between gap-2 rounded-[var(--radius-card)] bg-[var(--surface-2)] p-1.5 pl-3.5"
                   >
-                    <div className="truncate text-xs font-bold text-[var(--ink-1)]">{p.name}</div>
-                    <div className="font-mono-num text-xs text-[var(--ink-3)]">{p.tag}</div>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      deleteCustomPreset(p.id);
-                      onToast(`Receita "${p.name}" apagada.`);
-                    }}
-                    aria-label={`Excluir preset ${p.name}`}
-                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-[var(--ink-3)] hover:bg-[var(--danger-soft)] hover:text-[var(--danger-tone)]"
-                  >
-                    <Trash2 className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
-                  </button>
-                </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        applyRecipe(p.recipe);
+                        handleClose();
+                        onToast(`Receita "${p.name}" aplicada.`);
+                      }}
+                      className="min-h-[44px] min-w-0 flex-1 py-1 text-left"
+                    >
+                      <div className="truncate text-[13px] font-semibold text-[var(--ink-1)]">{p.name}</div>
+                      <div className="truncate text-xs text-[var(--ink-3)]">{p.tag}</div>
+                    </button>
+                    <IconButton
+                      icon={Trash2}
+                      label={`Apagar receita ${p.name}`}
+                      onClick={() => {
+                        const deleted = p;
+                        deleteCustomPreset(p.id);
+                        toast(`Receita "${deleted.name}" apagada.`, {
+                          label: 'Desfazer',
+                          run: () => restoreCustomPreset(deleted),
+                        });
+                      }}
+                      className="text-[var(--ink-2)] hover:bg-[var(--danger-soft)] hover:text-[var(--danger-tone)]"
+                    />
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        ) : (
+          <section className="space-y-2.5">
+            <div className="flex items-center gap-1.5">
+              <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
+              <h3 className="text-[13px] font-medium text-[var(--ink-2)]">
+                Receitas prontas
+              </h3>
+            </div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {BUILTIN_PRESETS.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => {
+                    applyRecipe(p.recipe);
+                    handleClose();
+                    onToast(`Receita "${p.name}" aplicada.`);
+                  }}
+                  className="flex min-h-[52px] flex-col items-start justify-center rounded-[var(--radius-card)] bg-[var(--surface-2)] px-3.5 py-2.5 text-left transition-[background-color,transform] duration-[var(--dur-fast,160ms)] hover:bg-[var(--surface-3)] active:duration-[var(--dur-press,100ms)] active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100"
+                >
+                  <span className="text-[13px] font-semibold text-[var(--ink-1)]">{p.name}</span>
+                  <span className="mt-0.5 text-xs text-[var(--ink-3)]">{p.tag}</span>
+                </button>
               ))}
             </div>
-          )}
-        </section>
-
-        {/* Built-in Recipes */}
-        <section className="space-y-2.5">
-          <div className="flex items-center gap-1.5">
-            <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.5} aria-hidden="true" />
-            <h3 className="text-[13px] font-medium text-[var(--ink-2)]">
-              Receitas prontas ({BUILTIN_PRESETS.length})
-            </h3>
-          </div>
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            {BUILTIN_PRESETS.map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                onClick={() => {
-                  applyRecipe(p.recipe);
-                  handleClose();
-                  onToast(`Receita "${p.name}" aplicada.`);
-                }}
-                className="flex flex-col items-start rounded-[var(--radius-card)] border border-[var(--border-subtle)] bg-[var(--surface-2)] p-3 text-left transition hover:border-[var(--accent)] hover:bg-[var(--accent-soft)] active:scale-[0.98]"
-              >
-                <span className="text-xs font-bold text-[var(--ink-1)]">{p.name}</span>
-                <span className="font-mono-num mt-0.5 text-xs text-[var(--ink-3)]">{p.tag}</span>
-              </button>
-            ))}
-          </div>
-        </section>
+          </section>
+        )}
       </div>
     </StudioDialog>
   );

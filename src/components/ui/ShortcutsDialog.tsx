@@ -38,14 +38,14 @@ export function ShortcutsDialog({ open, onClose }: ShortcutsDialogProps) {
 function Section({ title, rows, kbd }: { title: string; rows: { key: string; desc: string }[]; kbd?: boolean }) {
   return (
     <section className="space-y-2">
-      <h3 className="text-[13px] font-medium text-[var(--ink-2)]">{title}</h3>
+      <h3 className="text-[13px] font-semibold text-[var(--ink-2)]">{title}</h3>
       <div className="divide-y divide-[var(--border-subtle)] rounded-[var(--radius-card)] bg-[var(--surface-2)]">
         {rows.map((r) => (
           <div key={r.key} className="flex min-h-[44px] items-center justify-between gap-3 px-3.5 py-2 text-[13px]">
             {kbd ? (
-              <kbd className="font-mono-num shrink-0 rounded-md bg-[var(--surface-3)] px-2 py-0.5 text-xs text-[var(--ink-1)]">{r.key}</kbd>
+              <kbd className="shrink-0 rounded-[8px] bg-[var(--surface-3)] px-2.5 py-1 text-xs font-medium text-[var(--ink-1)]">{r.key}</kbd>
             ) : (
-              <span className="text-[var(--ink-1)]">{r.key}</span>
+              <span className="font-medium text-[var(--ink-1)]">{r.key}</span>
             )}
             <span className="text-right text-[var(--ink-2)]">{r.desc}</span>
           </div>

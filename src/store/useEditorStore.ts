@@ -21,7 +21,6 @@ import type {
   EffectId,
   EffectLayer,
   ExportOptions,
-  FilmFamilyId,
   FilmLayerParams,
   FilmStockId,
   MaskSettings,
@@ -76,10 +75,7 @@ function loadInitialExportFormat(): ExportOptions['format'] {
   } catch {
     // ignore
   }
-  if (typeof window !== 'undefined' && window.matchMedia('(max-width: 1023px)').matches) {
-    return 'image/jpeg';
-  }
-  return 'image/png';
+  return 'image/jpeg';
 }
 
 function loadCustomPresets(): SavedPreset[] {
@@ -143,9 +139,11 @@ interface EditorState {
    */
   addingLayer: boolean;
 
-  activeFilmFamily: FilmFamilyId;
   favoriteFilms: FilmStockId[];
   editorTab: EditorTab;
+  lastTabViaKeyboard: boolean;
+  maskEditingActive: boolean;
+  lastTransitionTs: number;
   isComparingHold: boolean;
   splitCompareEnabled: boolean;
   splitComparePos: number;
@@ -157,14 +155,16 @@ interface EditorState {
 
   // History (one snapshot per gesture / discrete action)
   commitSnapshot: () => void;
+  beginGesture: () => void;
+  endGesture: () => void;
   undo: () => void;
   redo: () => void;
 
   // UI
   setAddingLayer: (adding: boolean) => void;
-  setActiveFilmFamily: (family: FilmFamilyId) => void;
   toggleFavoriteFilm: (stockId: FilmStockId) => void;
-  setEditorTab: (tab: EditorTab) => void;
+  setEditorTab: (tab: EditorTab, viaKeyboard?: boolean) => void;
+  setMaskEditingActive: (active: boolean) => void;
   setComparingHold: (active: boolean) => void;
   toggleSplitCompare: () => void;
   toggleSplitAxis: () => void;
@@ -216,6 +216,7 @@ interface EditorState {
   startFresh: () => void;
   saveCustomPreset: (name: string) => boolean;
   deleteCustomPreset: (id: string) => void;
+  restoreCustomPreset: (preset: SavedPreset) => void;
   importPresetsJson: (json: string) => number;
 }
 
@@ -311,6 +312,8 @@ export const useEditorStore = create<EditorState>((set, get) => {
     return 'applied';
   };
 
+  let gestureActive = false;
+
   return {
     recipe: cloneRecipe(INITIAL_RECIPE),
     past: [],
@@ -321,9 +324,11 @@ export const useEditorStore = create<EditorState>((set, get) => {
     soloLayerId: null,
     addingLayer: false,
 
-    activeFilmFamily: 'all',
     favoriteFilms: loadFavoriteFilms(),
     editorTab: 'looks',
+    lastTabViaKeyboard: false,
+    maskEditingActive: false,
+    lastTransitionTs: 0,
     isComparingHold: false,
     splitCompareEnabled: false,
     splitComparePos: 0.5,
@@ -334,6 +339,14 @@ export const useEditorStore = create<EditorState>((set, get) => {
     exportOptions: createDefaultExportOptions(),
 
     commitSnapshot: () => set(pushHistory(get().recipe)),
+    beginGesture: () => {
+      if (gestureActive) return;
+      gestureActive = true;
+      set(pushHistory(get().recipe));
+    },
+    endGesture: () => {
+      gestureActive = false;
+    },
 
     undo: () => {
       const { past, future, recipe, selectedLayerId } = get();
@@ -367,7 +380,6 @@ export const useEditorStore = create<EditorState>((set, get) => {
       if (addingLayer && get().recipe.layers.length >= MAX_LAYERS) return;
       set({ addingLayer });
     },
-    setActiveFilmFamily: (activeFilmFamily) => set({ activeFilmFamily }),
     toggleFavoriteFilm: (stockId) => {
       if (stockId === 'none' || !VALID_FAVORITE_FILM_IDS.has(stockId)) return;
       const prev = get().favoriteFilms;
@@ -375,8 +387,14 @@ export const useEditorStore = create<EditorState>((set, get) => {
       persistFavoriteFilms(next);
       set({ favoriteFilms: next });
     },
-    setEditorTab: (editorTab) =>
-      set((s) => ({ editorTab, addingLayer: editorTab === 'looks' ? s.addingLayer : false })),
+    setEditorTab: (editorTab, viaKeyboard = false) =>
+      set((s) => ({
+        editorTab,
+        lastTabViaKeyboard: viaKeyboard,
+        maskEditingActive: editorTab === 'layers' ? s.maskEditingActive : false,
+        addingLayer: editorTab === 'looks' ? s.addingLayer : false,
+      })),
+    setMaskEditingActive: (maskEditingActive) => set({ maskEditingActive }),
     setComparingHold: (isComparingHold) => set({ isComparingHold }),
     toggleSplitCompare: () => set((s) => ({ splitCompareEnabled: !s.splitCompareEnabled })),
     toggleSplitAxis: () => set((s) => ({ splitAxis: s.splitAxis === 0 ? 1 : 0 })),
@@ -606,6 +624,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
         selectedLayerId: null,
         soloLayerId: null,
         addingLayer: false,
+        lastTransitionTs: Date.now(),
       });
     },
 
@@ -688,6 +707,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
         selectedLayerId: focusLayerId,
         soloLayerId: null,
         addingLayer: false,
+        lastTransitionTs: Date.now(),
       });
     },
 
@@ -757,6 +777,14 @@ export const useEditorStore = create<EditorState>((set, get) => {
 
     deleteCustomPreset: (id) => {
       const updated = get().customPresets.filter((p) => p.id !== id);
+      persistCustomPresets(updated);
+      set({ customPresets: updated });
+    },
+
+    restoreCustomPreset: (preset) => {
+      const prev = get().customPresets;
+      if (prev.some((p) => p.id === preset.id)) return;
+      const updated = [preset, ...prev];
       persistCustomPresets(updated);
       set({ customPresets: updated });
     },

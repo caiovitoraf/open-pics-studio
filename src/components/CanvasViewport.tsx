@@ -53,6 +53,8 @@ export const CanvasViewport = memo(function CanvasViewport({
     crop,
     selectedLayerId,
     editorTab,
+    maskEditingActive,
+    lastTransitionTs,
     isComparingHold,
     splitCompareEnabled,
     splitComparePos,
@@ -71,6 +73,8 @@ export const CanvasViewport = memo(function CanvasViewport({
       crop: s.recipe.crop,
       selectedLayerId: s.selectedLayerId,
       editorTab: s.editorTab,
+      maskEditingActive: s.maskEditingActive,
+      lastTransitionTs: s.lastTransitionTs,
       isComparingHold: s.isComparingHold,
       splitCompareEnabled: s.splitCompareEnabled,
       splitComparePos: s.splitComparePos,
@@ -130,8 +134,18 @@ export const CanvasViewport = memo(function CanvasViewport({
   const lastTap = useRef<{ time: number; x: number; y: number }>({ time: 0, x: 0, y: 0 });
   const draggingSplit = useRef(false);
   const draggingMask = useRef(false);
+  const [isDraggingMaskHandle, setIsDraggingMaskHandle] = useState(false);
+  const [fadePulse, setFadePulse] = useState(false);
   const maskCommittedThisDrag = useRef(false);
   const maskKeyCommitted = useRef(false);
+
+  // Subtle <=150ms crossfade ONLY on large state jumps (Explorar, Limpar tudo), never on scrub/look tap (MO-07).
+  useEffect(() => {
+    if (!lastTransitionTs) return;
+    setFadePulse(true);
+    const id = window.setTimeout(() => setFadePulse(false), 40);
+    return () => window.clearTimeout(id);
+  }, [lastTransitionTs]);
 
   const outDims = imageMeta ? computeCropGeometry(imageMeta.width, imageMeta.height, crop) : null;
   const fittedFrame = (() => {
@@ -376,7 +390,8 @@ export const CanvasViewport = memo(function CanvasViewport({
   const showMaskHandle =
     editorTab === 'layers' &&
     selectedLayer &&
-    (selectedLayer.mask.mode === 'radial' || selectedLayer.mask.mode === 'linear');
+    (selectedLayer.mask.mode === 'radial' || selectedLayer.mask.mode === 'linear') &&
+    (maskEditingActive || isDraggingMaskHandle);
 
   const showCropOverlay = editorTab === 'crop';
 
@@ -514,7 +529,9 @@ export const CanvasViewport = memo(function CanvasViewport({
               >
                 <canvas
                   ref={canvasRef}
-                  className={`block h-full w-full object-contain ${imageMeta ? '' : 'invisible'}`}
+                  className={`block h-full w-full object-contain transition-opacity duration-[var(--dur-base,140ms)] motion-reduce:transition-none ${
+                    imageMeta ? (fadePulse ? 'opacity-75' : 'opacity-100') : 'invisible'
+                  }`}
                 />
 
                 {showCropOverlay && (
@@ -652,6 +669,7 @@ export const CanvasViewport = memo(function CanvasViewport({
                       onPointerDown={(e) => {
                         e.stopPropagation();
                         draggingMask.current = true;
+                        setIsDraggingMaskHandle(true);
                         maskCommittedThisDrag.current = false;
                         (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
                       }}
@@ -673,14 +691,17 @@ export const CanvasViewport = memo(function CanvasViewport({
                       onPointerUp={(e) => {
                         e.stopPropagation();
                         draggingMask.current = false;
+                        setIsDraggingMaskHandle(false);
                         maskCommittedThisDrag.current = false;
                       }}
                       onPointerCancel={() => {
                         draggingMask.current = false;
+                        setIsDraggingMaskHandle(false);
                         maskCommittedThisDrag.current = false;
                       }}
                       onLostPointerCapture={() => {
                         draggingMask.current = false;
+                        setIsDraggingMaskHandle(false);
                         maskCommittedThisDrag.current = false;
                       }}
                       style={{
@@ -693,6 +714,11 @@ export const CanvasViewport = memo(function CanvasViewport({
                     >
                       <Plus className="h-4 w-4 text-[var(--accent)]" strokeWidth={2} aria-hidden="true" />
                     </div>
+                    {selectedLayer.mask.mode === 'radial' && (
+                      <span className="pointer-events-none absolute bottom-2 left-1/2 z-20 -translate-x-1/2 rounded-full border border-[var(--border-subtle)] bg-[#0b0b0c]/88 px-3 py-1 text-xs font-medium whitespace-nowrap text-[var(--ink-1)]">
+                        {selectedLayer.mask.invert ? 'Efeito dentro do círculo' : 'Efeito fora do círculo'}
+                      </span>
+                    )}
                   </>
                 )}
 

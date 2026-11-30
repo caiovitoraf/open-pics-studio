@@ -14,7 +14,7 @@ import {
   Sparkles,
   type LucideIcon,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { TickDial } from '../components/SliderControl';
 import { CROP_ASPECT_OPTIONS } from '../effects/controlSchemas';
@@ -49,9 +49,10 @@ export const EDITOR_TABS: { id: EditorTab; label: string; icon: LucideIcon }[] =
 
 /** Tab bar: icon + word. "Changed" dot only where it means something. */
 export function EditorTabBar({ orientation = 'bottom' }: { orientation?: 'bottom' | 'top' }) {
-  const { tab, setTab, pre, post, crop, layerCount } = useEditorStore(
+  const { tab, lastTabViaKeyboard, setTab, pre, post, crop, layerCount } = useEditorStore(
     useShallow((s) => ({
       tab: s.editorTab,
+      lastTabViaKeyboard: s.lastTabViaKeyboard,
       setTab: s.setEditorTab,
       pre: s.recipe.pre,
       post: s.recipe.post,
@@ -59,53 +60,91 @@ export function EditorTabBar({ orientation = 'bottom' }: { orientation?: 'bottom
       layerCount: s.recipe.layers.length,
     }))
   );
+  const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const changed: Partial<Record<EditorTab, boolean>> = {
     adjust: hasNonDefaultPre(pre),
     texture: hasActivePost(post),
     crop: hasNonDefaultCrop(crop),
   };
+  const activeIdx = Math.max(
+    0,
+    EDITOR_TABS.findIndex((t) => t.id === tab)
+  );
+
+  const handleTabKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, idx: number) => {
+    let nextIdx: number | null = null;
+    if (e.key === 'ArrowRight') nextIdx = (idx + 1) % EDITOR_TABS.length;
+    else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + EDITOR_TABS.length) % EDITOR_TABS.length;
+    else if (e.key === 'Home') nextIdx = 0;
+    else if (e.key === 'End') nextIdx = EDITOR_TABS.length - 1;
+    if (nextIdx === null) return;
+    e.preventDefault();
+    setTab(EDITOR_TABS[nextIdx].id, true);
+    tabRefs.current[nextIdx]?.focus();
+  };
+
   return (
     <nav
-      role="tablist"
-      aria-label="Ferramentas"
       className={
         orientation === 'bottom'
           ? 'pb-safe px-safe flex shrink-0 border-t border-[var(--border-subtle)] bg-[var(--surface-1)]'
           : 'flex shrink-0 border-b border-[var(--border-subtle)]'
       }
     >
-      {EDITOR_TABS.map((t) => {
-        const sel = t.id === tab;
-        const Icon = t.id === 'texture' ? TextureIcon : t.icon;
-        const isChanged = changed[t.id];
-        return (
-          <button
-            key={t.id}
-            type="button"
-            role="tab"
-            aria-selected={sel}
-            aria-label={isChanged ? `${t.label}, alterado` : t.label}
-            onClick={() => setTab(t.id)}
-            className={`relative flex h-14 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 transition-colors ${
-              sel ? 'text-[var(--ink-1)]' : 'text-[var(--ink-3)] hover:text-[var(--ink-2)]'
-            }`}
-          >
-            <span className="relative">
-              <Icon className="h-[22px] w-[22px]" strokeWidth={sel ? 2 : 1.75} aria-hidden="true" />
-              {isChanged && (
-                <span aria-hidden="true" className="absolute -top-0.5 -right-1.5 h-2 w-2 rounded-full bg-[var(--accent)]" />
-              )}
-              {t.id === 'layers' && layerCount > 1 && (
-                <span aria-hidden="true" className="font-mono-num absolute -top-1.5 -right-3 rounded-full bg-[var(--surface-3)] px-1 text-xs leading-4 text-[var(--ink-1)]">
-                  {layerCount}
-                </span>
-              )}
-            </span>
-            <span className={`text-xs ${sel ? 'font-semibold' : ''}`}>{t.label}</span>
-            {sel && <span aria-hidden="true" className={`absolute h-[3px] w-8 rounded-full bg-[var(--accent)] ${orientation === 'bottom' ? 'top-0' : 'bottom-0'}`} />}
-          </button>
-        );
-      })}
+      <div role="tablist" aria-label="Ferramentas" className="relative flex w-full">
+        <span
+          aria-hidden="true"
+          className={`pointer-events-none absolute left-0 flex justify-center ${
+            orientation === 'bottom' ? 'top-0' : 'bottom-0'
+          } ${
+            lastTabViaKeyboard
+              ? 'transition-none'
+              : 'transition-transform duration-[var(--dur-base,220ms)] [transition-timing-function:var(--ease-in-out,cubic-bezier(0.65,0,0.35,1))] motion-reduce:transition-none'
+          }`}
+          style={{
+            width: `${100 / EDITOR_TABS.length}%`,
+            transform: `translate3d(${activeIdx * 100}%, 0, 0)`,
+          }}
+        >
+          <span className="h-[3px] w-8 rounded-full bg-[var(--accent)]" />
+        </span>
+        {EDITOR_TABS.map((t, idx) => {
+          const sel = t.id === tab;
+          const Icon = t.id === 'texture' ? TextureIcon : t.icon;
+          const isChanged = changed[t.id];
+          return (
+            <button
+              key={t.id}
+              ref={(el) => {
+                tabRefs.current[idx] = el;
+              }}
+              type="button"
+              role="tab"
+              tabIndex={sel ? 0 : -1}
+              aria-selected={sel}
+              aria-label={isChanged ? `${t.label}, alterado` : t.label}
+              onClick={() => setTab(t.id, false)}
+              onKeyDown={(e) => handleTabKeyDown(e, idx)}
+              className={`relative flex h-14 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 transition-colors ${
+                sel ? 'text-[var(--ink-1)]' : 'text-[var(--ink-3)] hover:text-[var(--ink-2)]'
+              }`}
+            >
+              <span className="relative">
+                <Icon className="h-[22px] w-[22px]" strokeWidth={sel ? 2 : 1.75} aria-hidden="true" />
+                {isChanged && (
+                  <span aria-hidden="true" className="absolute -top-0.5 -right-1.5 h-2 w-2 rounded-full bg-[var(--accent)]" />
+                )}
+                {t.id === 'layers' && layerCount > 1 && (
+                  <span aria-hidden="true" className="font-mono-num absolute -top-1.5 -right-3 rounded-full bg-[var(--surface-3)] px-1 text-xs leading-4 text-[var(--ink-1)]">
+                    {layerCount}
+                  </span>
+                )}
+              </span>
+              <span className={`text-xs ${sel ? 'font-semibold' : ''}`}>{t.label}</span>
+            </button>
+          );
+        })}
+      </div>
     </nav>
   );
 }
@@ -132,6 +171,7 @@ export interface EditorPanelsProps {
   onOpenRecipes: () => void;
   onImportLut: () => void;
   onDeleteLut?: (id: string) => void;
+  onRequestThumbScope?: (scope: 'effects' | 'all-films') => void;
   catalogOpen?: boolean;
   onCloseCatalog?: () => void;
 }
@@ -153,6 +193,7 @@ export function EditorPanels(props: EditorPanelsProps) {
           onOpenRecipes={props.onOpenRecipes}
           onImportLut={props.onImportLut}
           onDeleteLut={props.onDeleteLut}
+          onRequestThumbScope={props.onRequestThumbScope}
         />
       );
     case 'adjust':
@@ -194,13 +235,21 @@ function AdjustPanel({ variant }: { variant: PanelVariant }) {
 }
 
 function TexturePanel({ variant }: { variant: PanelVariant }) {
-  const { post, updatePost, resetPost, undo } = useEditorStore(
-    useShallow((s) => ({ post: s.recipe.post, updatePost: s.updatePost, resetPost: s.resetPost, undo: s.undo }))
+  const { post, filmHasHalation, updatePost, resetPost, undo } = useEditorStore(
+    useShallow((s) => ({
+      post: s.recipe.post,
+      filmHasHalation: s.recipe.layers.some(
+        (l) => l.enabled && l.kind === 'film' && l.film && l.film.halation > 0 && !l.film.colorOnly
+      ),
+      updatePost: s.updatePost,
+      resetPost: s.resetPost,
+      undo: s.undo,
+    }))
   );
   return (
     <ToolPanel
       variant={variant}
-      tools={buildTextureTools(post, updatePost)}
+      tools={buildTextureTools(post, updatePost, filmHasHalation)}
       trailing={hasActivePost(post) ? [resetTool('Tirar tudo', resetPost, undo)] : []}
     />
   );
@@ -217,12 +266,14 @@ const ASPECT_LABELS: Record<CropSettings['aspect'], string> = {
 };
 
 function CropPanel({ variant, imageMeta }: { variant: PanelVariant; imageMeta: LoadedImageMeta | null }) {
-  const { crop, updateCrop, resetCrop, commitSnapshot, undo } = useEditorStore(
+  const { crop, updateCrop, resetCrop, commitSnapshot, beginGesture, endGesture, undo } = useEditorStore(
     useShallow((s) => ({
       crop: s.recipe.crop,
       updateCrop: s.updateCrop,
       resetCrop: s.resetCrop,
       commitSnapshot: s.commitSnapshot,
+      beginGesture: s.beginGesture,
+      endGesture: s.endGesture,
       undo: s.undo,
     }))
   );
@@ -234,7 +285,7 @@ function CropPanel({ variant, imageMeta }: { variant: PanelVariant; imageMeta: L
   const options = CROP_ASPECT_OPTIONS.map((o) => ({ value: o.value, label: ASPECT_LABELS[o.value] ?? o.label }));
 
   const actions = (
-    <div className="flex items-center gap-1 px-3">
+    <div className="flex h-11 items-center gap-1 px-3">
       <IconButton icon={RotateCw} label="Girar 90°" onClick={() => change({ quarterTurns: (crop.quarterTurns + 1) % 4 })} />
       <IconButton icon={FlipHorizontal2} label="Espelhar na horizontal" active={crop.flipH} aria-pressed={crop.flipH} onClick={() => change({ flipH: !crop.flipH })} />
       <IconButton icon={FlipVertical2} label="Espelhar na vertical" active={crop.flipV} aria-pressed={crop.flipV} onClick={() => change({ flipV: !crop.flipV })} />
@@ -261,7 +312,8 @@ function CropPanel({ variant, imageMeta }: { variant: PanelVariant; imageMeta: L
       unit="°"
       defaultValue={0}
       dragWidthPx={STRAIGHTEN.rulerLength}
-      onStartDrag={commitSnapshot}
+      onStartDrag={beginGesture}
+      onEndDrag={endGesture}
       onChange={(v) => updateCrop({ rotation: v })}
     />
   );
@@ -284,7 +336,7 @@ function CropPanel({ variant, imageMeta }: { variant: PanelVariant; imageMeta: L
 
   return (
     // 2 + 36 (chips) + 100 (ruler) + 44 (actions) = 182, inside the 184 px panel; nothing may shrink.
-    <div className="flex h-full flex-col pt-0.5 [&>*]:shrink-0">
+    <div className="flex h-full flex-col overflow-hidden pt-0.5 [&>*]:shrink-0">
       <ChoiceChips label="Proporção" value={crop.aspect} options={options} onChange={(v) => change({ aspect: v as CropSettings['aspect'] })} />
       {ruler}
       {actions}
@@ -380,7 +432,13 @@ function LayersPanel({
         const idx = s.layers.findIndex((l) => l.id === layer.id);
         const sel = selected?.id === layer.id;
         const thumbKey =
-          layer.kind === 'film' && layer.film ? `film:${layer.film.stock}` : layer.kind === 'effect' ? `effect:${layer.effectId}` : '';
+          layer.kind === 'film' && layer.film
+            ? `film:${layer.film.stock}`
+            : layer.kind === 'effect' && layer.effectId
+              ? `effect:${layer.effectId}`
+              : layer.kind === 'lut' && layer.lutId
+                ? `lut:${layer.lutId}`
+                : '';
         const kindLabel = layer.kind === 'film' ? 'Filme' : layer.kind === 'effect' ? 'Efeito' : 'LUT';
         return (
           <li key={layer.id}>
@@ -399,7 +457,9 @@ function LayersPanel({
                 aria-current={sel}
               >
                 <span className="block h-10 w-10 shrink-0 overflow-hidden rounded-lg bg-[var(--surface-2)]">
-                  {thumbnails[thumbKey] && <img src={thumbnails[thumbKey]} alt="" className="h-full w-full object-cover" />}
+                  {thumbKey && thumbnails[thumbKey] && (
+                    <img src={thumbnails[thumbKey]} alt="" className="h-full w-full object-cover transition-opacity duration-150 motion-reduce:transition-none" />
+                  )}
                 </span>
                 <span className="min-w-0">
                   <span className={`block truncate text-sm ${layer.enabled ? 'font-semibold text-[var(--ink-1)]' : 'text-[var(--ink-3)] line-through'}`}>
