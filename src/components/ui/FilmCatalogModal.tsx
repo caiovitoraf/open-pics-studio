@@ -55,8 +55,8 @@ export function FilmCatalogModal({
     <StudioDialog
       open={open}
       onClose={onClose}
-      title="Películas 35mm"
-      subtitle="68 emulsões analógicas, cinema, slide e lo-fi processadas na GPU"
+      title="Filmes"
+      subtitle="Toque para aplicar. A folha fica aberta para você comparar."
     >
       <div className="space-y-3.5">
         {/* 16px Search Input (zero iOS Safari auto-zoom!) */}
@@ -74,8 +74,8 @@ export function FilmCatalogModal({
             onKeyDown={(e) => {
               if (e.key === 'Enter') (e.currentTarget as HTMLInputElement).blur();
             }}
-            placeholder="Buscar Portra, CineStill, Fuji, P&B, IR..."
-            aria-label="Buscar entre 68 películas 35mm"
+            placeholder="Buscar: Portra, CineStill, preto e branco…"
+            aria-label="Buscar filme"
             className="min-h-[44px] w-full rounded-full border border-[var(--border-strong)] bg-[var(--surface-2)] pr-11 pl-10 text-base text-[var(--ink-1)] placeholder:text-[var(--ink-3)] focus:border-[var(--accent)] lg:text-sm"
           />
           {query && (
@@ -106,12 +106,12 @@ export function FilmCatalogModal({
                 }}
                 className={`flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold transition active:scale-95 lg:min-h-[36px] ${
                   sel
-                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
-                    : 'border-[var(--border-subtle)] bg-[var(--pill-bg)] text-[var(--ink-2)] hover:text-[var(--ink-1)]'
+                    ? 'border-transparent bg-[var(--ink-1)] text-[var(--surface-0)]'
+                    : 'border-transparent bg-[var(--surface-2)] text-[var(--ink-2)] hover:text-[var(--ink-1)]'
                 }`}
               >
                 <span>{f.label}</span>
-                <span className="font-mono-num text-[11px] opacity-70">{count}</span>
+                <span className="font-mono-num text-xs opacity-70">{count}</span>
               </button>
             );
           })}
@@ -119,16 +119,16 @@ export function FilmCatalogModal({
 
         {/* 2-Column Emulsion Grid */}
         {stocks.length === 0 ? (
-          <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-2)] px-4 py-8 text-center">
+          <div className="rounded-[var(--radius-card)] border border-[var(--border-subtle)] bg-[var(--surface-2)] px-4 py-8 text-center">
             <p className="text-sm font-medium text-[var(--ink-1)]">
               {family === 'favorites'
-                ? 'Nenhuma película favoritada ainda'
-                : 'Nenhuma película encontrada para essa busca'}
+                ? 'Nenhum favorito ainda'
+                : 'Nenhum filme com esse nome'}
             </p>
             <p className="mt-1 text-xs text-[var(--ink-3)]">
               {family === 'favorites'
-                ? 'Toque na estrela em qualquer película para montar sua seleção rápida.'
-                : 'Tente termos como Portra, 800T, Tri-X, Velvia ou CCD.'}
+                ? 'Toque na estrela de um filme para guardá-lo aqui.'
+                : 'Tente Portra, 800T, Tri-X ou Velvia.'}
             </p>
           </div>
         ) : (
@@ -141,7 +141,7 @@ export function FilmCatalogModal({
               return (
                 <div
                   key={stock.id}
-                  className={`group relative flex flex-col overflow-hidden rounded-2xl border transition ${
+                  className={`group relative flex flex-col overflow-hidden rounded-[var(--radius-card)] border transition ${
                     isSelected
                       ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
                       : 'border-[var(--border-subtle)] bg-[var(--surface-2)] hover:border-[var(--border-strong)]'
@@ -149,10 +149,8 @@ export function FilmCatalogModal({
                 >
                   <button
                     type="button"
-                    onClick={() => {
-                      onSelectStock(stock.id);
-                      onClose();
-                    }}
+                    aria-pressed={isSelected}
+                    onClick={() => onSelectStock(stock.id)}
                     className="flex flex-1 flex-col text-left"
                   >
                     {/* Preview + Emulsion Color Swatch Bar */}
@@ -189,11 +187,11 @@ export function FilmCatalogModal({
                         >
                           {stock.name}
                         </div>
-                        <div className="font-mono-num mt-0.5 truncate text-[11px] text-[var(--ink-3)]">
+                        <div className="mt-0.5 truncate text-xs text-[var(--ink-3)]">
                           {stock.era}
                         </div>
                       </div>
-                      <p className="mt-1.5 line-clamp-2 text-[11px] leading-snug text-[var(--ink-2)]">
+                      <p className="mt-1.5 line-clamp-2 text-xs leading-snug text-[var(--ink-2)]">
                         {stock.description}
                       </p>
                     </div>

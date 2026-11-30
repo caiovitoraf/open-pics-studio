@@ -9,16 +9,16 @@ export interface FilmFamilyMeta {
 }
 
 export const FILM_FAMILIES: FilmFamilyMeta[] = [
-  { id: 'all', label: 'TODOS', shortLabel: 'TODOS' },
-  { id: 'favorites', label: '★ FAV', shortLabel: '★' },
-  { id: 'negative', label: 'NEGATIVO', shortLabel: 'NEG' },
-  { id: 'fuji-cult', label: 'FUJI / CULT', shortLabel: 'FUJI' },
-  { id: 'cinema', label: 'CINEMA', shortLabel: 'CINE' },
-  { id: 'slide', label: 'SLIDE E-6', shortLabel: 'SLIDE' },
-  { id: 'bw', label: 'P&B PRATA', shortLabel: 'P&B' },
-  { id: 'instant', label: 'INSTANT', shortLabel: 'INST' },
-  { id: 'experimental', label: 'EXP / IR', shortLabel: 'EXP' },
-  { id: 'digicam', label: 'DIGICAM', shortLabel: 'CCD' },
+  { id: 'all', label: 'Todos', shortLabel: 'Todos' },
+  { id: 'favorites', label: 'Favoritos', shortLabel: '★' },
+  { id: 'negative', label: 'Negativo', shortLabel: 'Negativo' },
+  { id: 'fuji-cult', label: 'Fuji e cult', shortLabel: 'Fuji' },
+  { id: 'cinema', label: 'Cinema', shortLabel: 'Cinema' },
+  { id: 'slide', label: 'Slide', shortLabel: 'Slide' },
+  { id: 'bw', label: 'Preto e branco', shortLabel: 'P&B' },
+  { id: 'instant', label: 'Instantâneo', shortLabel: 'Instant.' },
+  { id: 'experimental', label: 'Experimental', shortLabel: 'Exp.' },
+  { id: 'digicam', label: 'Câmera digital antiga', shortLabel: 'Digicam' },
 ];
 
 export interface FilmStockDefinition {
