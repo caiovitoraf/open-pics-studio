@@ -12,6 +12,7 @@ import {
   RotateCw,
   SlidersHorizontal,
   Sparkles,
+  Trash2,
   type LucideIcon,
 } from 'lucide-react';
 import { useRef, useState } from 'react';
@@ -431,6 +432,13 @@ function LayersPanel({
     s.setEditorTab('looks');
   };
 
+  // One-tap delete, right on the row (and inside the layer tools): undo is in the toast.
+  const removeLayer = (layer: EffectLayer) => {
+    s.removeLayer(layer.id);
+    setDetail(false);
+    toast(`Camada "${getLayerDisplayName(layer)}" removida.`, { label: 'Desfazer', run: s.undo });
+  };
+
   const layerTools = (layer: EffectLayer): ToolItem[] => {
     const idx = s.layers.findIndex((l) => l.id === layer.id);
     return buildLayerTools(layer, s, {
@@ -439,11 +447,7 @@ function LayersPanel({
       duplicate: full ? undefined : () => s.duplicateLayer(layer.id),
       toggleSolo: () => s.toggleSoloLayer(layer.id),
       isSolo: s.soloLayerId === layer.id,
-      remove: () => {
-        s.removeLayer(layer.id);
-        setDetail(false);
-        toast(`Camada "${getLayerDisplayName(layer)}" removida.`, { label: 'Desfazer', run: s.undo });
-      },
+      remove: () => removeLayer(layer),
     });
   };
 
@@ -525,6 +529,11 @@ function LayersPanel({
                 icon={layer.enabled ? Eye : EyeOff}
                 label={layer.enabled ? `Ocultar ${getLayerDisplayName(layer)}` : `Mostrar ${getLayerDisplayName(layer)}`}
                 onClick={() => s.toggleLayerEnabled(layer.id)}
+              />
+              <IconButton
+                icon={Trash2}
+                label={`Apagar ${getLayerDisplayName(layer)}`}
+                onClick={() => removeLayer(layer)}
               />
               {variant === 'mobile' && (
                 <IconButton

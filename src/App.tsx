@@ -215,6 +215,31 @@ export function App() {
     });
   }, [imageSource, catalogOpen, editorTab]);
 
+  // Every look that is in a layer gets its thumbnail, even outside the essentials
+  // (Explorar, a recipe or a restored session can use any film or effect).
+  const layerLookKeys = useEditorStore((s) =>
+    s.recipe.layers
+      .map((l) =>
+        l.kind === 'film' && l.film ? `film:${l.film.stock}` : l.kind === 'effect' && l.effectId ? `effect:${l.effectId}` : ''
+      )
+      .filter(Boolean)
+      .join(',')
+  );
+  useEffect(() => {
+    const src = currentImageRef.current;
+    if (!src || !layerLookKeys) return;
+    const missing = layerLookKeys.split(',').filter((k) => !thumbnails[k]);
+    if (missing.length === 0) return;
+    if (!thumbGenRef.current) thumbGenRef.current = new ThumbnailGenerator();
+    const onPartial = (partial: ThumbnailMap) => setThumbnails((curr) => ({ ...curr, ...partial }));
+    const films = missing.filter((k) => k.startsWith('film:')).map((k) => k.slice(5));
+    const effects = missing.filter((k) => k.startsWith('effect:')).map((k) => k.slice(7));
+    if (films.length) void thumbGenRef.current.generateFilmList(src.thumbBitmap, films, onPartial);
+    if (effects.length) void thumbGenRef.current.generateEffects(src.thumbBitmap, effects, onPartial);
+    // `thumbnails` is read, not watched: a new look in a layer is what triggers this.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [layerLookKeys, imageSource]);
+
   // Generate real LUT and recipe previews once a photo is loaded without blocking boot.
   const customPresets = useEditorStore((s) => s.customPresets);
   useEffect(() => {
