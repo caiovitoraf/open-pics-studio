@@ -2,6 +2,7 @@ import {
   Bookmark,
   FileUp,
   Grid2x2,
+  Layers,
   Plus,
   RotateCcw,
   SlidersHorizontal,
@@ -205,14 +206,14 @@ export function LooksPanel({
     { value: 'favorites', label: '★', ariaLabel: 'Favoritos' },
   ];
 
-  const compactCard = variant === 'mobile' && source === 'effects';
+  const large = variant === 'mobile';
   const originalActive = !s.addingLayer && s.layers.length === 0;
   const cards: React.ReactNode[] = [];
   // The action card of each source (Ver todos, Importar, Salvar receita) is pinned at the
   // start of the strip, so it never needs a scroll back.
   const lead: React.ReactNode =
     source === 'films' ? (
-      <LookCard
+      <LookCard large={large}
         key="all"
         label="Ver todos"
         icon={Grid2x2}
@@ -222,21 +223,26 @@ export function LooksPanel({
         }}
       />
     ) : source === 'effects' ? (
-      <LookCard key="all-effects" label="Ver todos" icon={Grid2x2} compact={compactCard} onClick={() => onOpenEffectsCatalog?.()} />
+      <LookCard large={large}
+        key="all-effects"
+        label={variant === 'mobile' && effectCategory !== 'all' ? EFFECT_CATEGORY_LABELS[effectCategory] : 'Ver todos'}
+        caption={variant === 'mobile' && effectCategory !== 'all' ? 'Filtro' : undefined}
+        icon={Grid2x2}
+        onClick={() => onOpenEffectsCatalog?.()}
+      />
     ) : source === 'luts' ? (
-      <LookCard key="import" label="Importar" caption=".cube" icon={FileUp} onClick={onImportLut} />
+      <LookCard large={large} key="import" label="Importar" caption=".cube" icon={FileUp} onClick={onImportLut} />
     ) : source === 'recipes' ? (
-      <LookCard key="save" label="Salvar receita" icon={Bookmark} onClick={onOpenRecipes} />
+      <LookCard large={large} key="save" label="Salvar receita" icon={Bookmark} onClick={onOpenRecipes} />
     ) : null;
   if (source !== 'recipes') {
     cards.push(
-      <LookCard
+      <LookCard large={large}
         key="original"
         label={s.addingLayer ? 'Cancelar' : 'Original'}
         thumb={thumbnails['effect:none']}
         active={originalActive}
         icon={s.addingLayer ? X : undefined}
-        compact={compactCard}
         onClick={pickOriginal}
       />
     );
@@ -248,7 +254,7 @@ export function LooksPanel({
         : s.favoriteFilms.map(getFilmStockById).filter((f) => f.id !== 'none');
     for (const st of list) {
       cards.push(
-        <LookCard
+        <LookCard large={large}
           key={st.id}
           label={st.shortName}
           thumb={thumbnails[`film:${st.id}`]}
@@ -261,14 +267,13 @@ export function LooksPanel({
   } else if (source === 'effects') {
     for (const fx of filteredEffects) {
       cards.push(
-        <LookCard
+        <LookCard large={large}
           key={fx.id}
           label={fx.shortName}
-          caption={compactCard ? undefined : EFFECT_CATEGORY_LABELS[fx.category]}
+          caption={EFFECT_CATEGORY_LABELS[fx.category]}
           thumb={thumbnails[`effect:${fx.id}`]}
           active={lookMatches(selected, 'effect', fx.id)}
-          compact={compactCard}
-          onClick={() => pick('effect', fx.id, fx.shortName)}
+            onClick={() => pick('effect', fx.id, fx.shortName)}
         />
       );
     }
@@ -276,7 +281,7 @@ export function LooksPanel({
     for (const l of luts) {
       const active = lookMatches(selected, 'lut', l.id);
       cards.push(
-        <LookCard
+        <LookCard large={large}
           key={l.id}
           label={l.name}
           caption={`${l.size}³`}
@@ -288,7 +293,7 @@ export function LooksPanel({
       // "Apagar" sits right next to the LUT in use, not at the end of the strip.
       if (active && onDeleteLut) {
         cards.push(
-          <LookCard key="delete" label="Apagar LUT" icon={Trash2} onClick={() => setPendingDeleteLut(l)} />
+          <LookCard large={large} key="delete" label="Apagar LUT" icon={Trash2} onClick={() => setPendingDeleteLut(l)} />
         );
       }
     }
@@ -297,7 +302,7 @@ export function LooksPanel({
       const firstFilm = p.recipe.layers.find((l) => l.kind === 'film' && l.film)?.film?.stock;
       const thumb = thumbnails[`preset:${p.id}`] ?? (firstFilm ? thumbnails[`film:${firstFilm}`] : undefined);
       cards.push(
-        <LookCard
+        <LookCard large={large}
           key={p.id}
           label={p.name}
           caption={p.builtIn ? undefined : 'Sua'}
@@ -336,16 +341,6 @@ export function LooksPanel({
         </span>
       </button>
       <div className="flex shrink-0 items-center gap-2">
-        {variant === 'mobile' && canAddLayer && (
-          <button
-            type="button"
-            onClick={() => s.setAddingLayer(true)}
-            className="flex min-h-[44px] items-center gap-0.5 px-1 text-[13px] font-semibold text-[var(--accent)]"
-          >
-            <Plus className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
-            Camada
-          </button>
-        )}
         <button
           type="button"
           onClick={() => s.setEditorTab('layers')}
@@ -355,7 +350,7 @@ export function LooksPanel({
         </button>
       </div>
     </div>
-  ) : (
+  ) : variant === 'mobile' ? null : (
     <div className="flex h-6 items-center justify-between gap-2 px-1">
       <p className="min-w-0 flex-1 truncate text-[13px] text-[var(--ink-3)]">
         {activeStockDef
@@ -364,27 +359,16 @@ export function LooksPanel({
             ? 'Toque de novo no look aplicado para ajustar.'
             : 'Escolha um look para sua foto.'}
       </p>
-      {variant === 'mobile' && canAddLayer && (
-        <button
-          type="button"
-          onClick={() => s.setAddingLayer(true)}
-          className="flex min-h-[44px] shrink-0 items-center gap-0.5 px-1 text-[13px] font-semibold text-[var(--accent)]"
-        >
-          <Plus className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
-          Camada
-        </button>
-      )}
     </div>
   );
 
-  const effectCategoryChips = source === 'effects' && (
+  const effectCategoryChips = variant === 'desktop' && source === 'effects' && (
     <ChoiceChips
       label="Categoria de efeito"
       value={effectCategory}
       options={EFFECT_FILTER_OPTIONS}
       onChange={(v) => setEffectCategory(v as EffectFilterCategory)}
-      size={variant === 'mobile' ? 'sm' : 'md'}
-      className={`dock-fade-right shrink-0 ${variant === 'mobile' ? '-mx-3 px-3' : ''}`}
+      className="shrink-0"
     />
   );
 
@@ -461,12 +445,27 @@ export function LooksPanel({
 
   return (
     <div className="flex h-full flex-col gap-1 overflow-hidden px-3 pt-1.5">
-      <div className="shrink-0">{contextLine}</div>
-      <div className="shrink-0">
-        <SegmentedControl label="Tipo de look" value={source} options={sources} onChange={setSource} />
+      {contextLine && <div className="shrink-0">{contextLine}</div>}
+      <div className="flex shrink-0 items-center gap-1">
+        <SegmentedControl label="Tipo de look" value={source} options={sources} onChange={setSource} className="min-w-0 flex-1" fit />
+        {canAddLayer && (
+          <button
+            type="button"
+            onClick={() => s.setAddingLayer(true)}
+            aria-label="Adicionar camada com outro look"
+            title="Adicionar camada"
+            className="relative flex h-11 w-11 shrink-0 touch-manipulation items-center justify-center rounded-full text-[var(--accent)] active:bg-[var(--surface-2)]"
+          >
+            <Layers className="h-[22px] w-[22px]" strokeWidth={1.75} aria-hidden="true" />
+            <Plus
+              className="absolute top-1.5 right-1.5 h-3.5 w-3.5 rounded-full bg-[var(--surface-1)]"
+              strokeWidth={2.5}
+              aria-hidden="true"
+            />
+          </button>
+        )}
       </div>
-      {effectCategoryChips}
-      <PinnedStrip ref={stripRef} lead={lead} gap="gap-2" inset="px-3" className="-mx-3 pt-1">
+      <PinnedStrip ref={stripRef} lead={lead} gap="gap-2" inset="px-3" className="-mx-3 pt-2">
         {cards}
       </PinnedStrip>
       {deleteLutDialog}
@@ -482,7 +481,8 @@ interface LookCardProps {
   icon?: LucideIcon;
   active?: boolean;
   favorite?: boolean;
-  compact?: boolean;
+  /** Bigger thumbnail for the phone strip, which has the height to spare. */
+  large?: boolean;
   onClick: () => void;
 }
 
@@ -494,7 +494,7 @@ export function LookCard({
   icon: Icon,
   active,
   favorite,
-  compact,
+  large,
   onClick,
 }: LookCardProps) {
   return (
@@ -503,19 +503,19 @@ export function LookCard({
       onClick={onClick}
       aria-pressed={active}
       className={`group flex shrink-0 flex-col items-center gap-1 transition-transform duration-[var(--dur-fast,160ms)] [transition-timing-function:var(--ease-out,cubic-bezier(0.22,1,0.36,1))] active:duration-[var(--dur-press,100ms)] active:scale-[0.96] motion-reduce:transition-none motion-reduce:active:scale-100 ${
-        compact ? 'w-[60px]' : 'w-[72px]'
+        large ? 'w-[84px]' : 'w-[72px]'
       }`}
     >
       <span
         className={`relative block overflow-hidden rounded-[var(--radius-card)] bg-[var(--surface-2)] ${
-          compact ? 'h-[50px] w-[50px]' : 'h-[68px] w-[68px]'
+          large ? 'h-[80px] w-[80px]' : 'h-[68px] w-[68px]'
         } ${active ? 'ring-2 ring-[var(--accent)] ring-offset-2 ring-offset-[var(--surface-1)]' : ''}`}
       >
         {thumb ? (
           <FadeThumbImg key={thumb} src={thumb} lazy={false} />
         ) : Icon ? (
           <span className="flex h-full w-full items-center justify-center text-[var(--ink-2)]">
-            <Icon className={compact ? 'h-5 w-5' : 'h-6 w-6'} strokeWidth={1.75} aria-hidden="true" />
+            <Icon className="h-6 w-6" strokeWidth={1.75} aria-hidden="true" />
           </span>
         ) : swatch ? (
           <span className="flex h-full w-full" aria-hidden="true">
@@ -541,30 +541,20 @@ export function LookCard({
           </span>
         )}
       </span>
-      {compact ? (
+      <span className="flex h-[28px] w-full flex-col justify-start">
         <span
-          className={`w-full truncate text-center text-xs leading-[14px] ${
-            active ? 'font-semibold text-[var(--ink-1)]' : 'text-[var(--ink-2)]'
-          }`}
+          className={`w-full text-center text-xs leading-[14px] ${
+            caption ? 'truncate' : 'line-clamp-2'
+          } ${active ? 'font-semibold text-[var(--ink-1)]' : 'text-[var(--ink-2)]'}`}
         >
           {label}
         </span>
-      ) : (
-        <span className="flex h-[28px] w-full flex-col justify-start">
-          <span
-            className={`w-full text-center text-xs leading-[14px] ${
-              caption ? 'truncate' : 'line-clamp-2'
-            } ${active ? 'font-semibold text-[var(--ink-1)]' : 'text-[var(--ink-2)]'}`}
-          >
-            {label}
+        {caption && (
+          <span className="w-full truncate text-center text-xs leading-[14px] text-[var(--ink-3)]">
+            {caption}
           </span>
-          {caption && (
-            <span className="w-full truncate text-center text-xs leading-[14px] text-[var(--ink-3)]">
-              {caption}
-            </span>
-          )}
-        </span>
-      )}
+        )}
+      </span>
     </button>
   );
 }

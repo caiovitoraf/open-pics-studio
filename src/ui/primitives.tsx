@@ -78,10 +78,19 @@ interface SegmentedProps<T extends string> {
   onChange: (value: T) => void;
   label: string;
   className?: string;
+  /** Segments share the width by content (short ones like ★ take less) instead of equally. */
+  fit?: boolean;
 }
 
 /** One track, inner segments. Used for small exclusive choices that fit the width. */
-export function SegmentedControl<T extends string>({ value, options, onChange, label, className = '' }: SegmentedProps<T>) {
+export function SegmentedControl<T extends string>({
+  value,
+  options,
+  onChange,
+  label,
+  className = '',
+  fit = false,
+}: SegmentedProps<T>) {
   return (
     <div role="radiogroup" aria-label={label} className={`flex rounded-[var(--radius-control)] bg-[var(--surface-2)] p-1 ${className}`}>
       {options.map((o) => {
@@ -94,7 +103,7 @@ export function SegmentedControl<T extends string>({ value, options, onChange, l
             aria-checked={sel}
             aria-label={o.ariaLabel}
             onClick={() => onChange(o.value)}
-            className="flex h-8 min-w-0 flex-1 select-none touch-manipulation items-center justify-center rounded-[9px] [@media(pointer:coarse)]:-my-1.5 [@media(pointer:coarse)]:h-11"
+            className={`flex h-8 min-w-0 ${fit ? 'flex-auto' : 'flex-1'} select-none touch-manipulation items-center justify-center rounded-[9px] [@media(pointer:coarse)]:-my-1.5 [@media(pointer:coarse)]:h-11`}
           >
             <span
               className={`flex h-8 w-full min-w-0 items-center justify-center gap-1 truncate rounded-[9px] px-2 text-[13px] font-semibold transition-colors ${
