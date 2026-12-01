@@ -262,6 +262,8 @@ function createDefaultExportOptions(): ExportOptions {
     borderPadding: 0.06,
     borderCaption: true,
     customCaption: '',
+    captionFont: 'mono',
+    captionSize: 'medium',
     exifMode: 'strip-gps',
   };
 }

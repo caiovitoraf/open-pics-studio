@@ -12,20 +12,24 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   buildDefaultGalleryCaption,
   computeExportDimensions,
+  computeFrameLayout,
   copyPromiseToClipboard,
+  drawFrameCaption,
   isWebpEncodingSupported,
   renderFullResolutionExport,
   runBatchExport,
   shareExportedBlob,
   triggerBlobDownload,
   willRecipeUseTiling,
+  type CaptionFont,
+  type CaptionSize,
   type ExportResult,
 } from '../engine/ExportPipeline';
 import type { LoadedImageSource } from '../engine/ImageLoader';
-import { isIOSDevice } from '../engine/iosDiagnostics';
+import { getSafeCanvasMaxArea, isIOSDevice } from '../engine/iosDiagnostics';
 import type { StoredLutRecord } from '../engine/lutStorage';
 import { useEditorStore } from '../store/useEditorStore';
-import type { ExifMode, ExportFormat, ExportOptions } from '../types/editor';
+import type { EditorRecipe, ExifMode, ExportFormat, ExportOptions } from '../types/editor';
 import { Button, IconButton, SegmentedControl } from '../ui/primitives';
 import { SliderRow, ToggleRow } from './SliderControl';
 import { StudioDialog } from './StudioDialog';
@@ -42,6 +46,104 @@ const PAPER_SWATCHES = [
   { color: '#f4f1ea', label: 'Creme', ink: '#292524' },
   { color: '#0a0a0d', label: 'Preto', ink: '#d4d4d8' },
 ] as const;
+
+const FRAME_PREVIEW_MAX_W = 176;
+const FRAME_PREVIEW_MAX_H = 220;
+
+/**
+ * Frame preview drawn with the SAME layout and caption code as the export
+ * (`computeFrameLayout` + `drawFrameCaption`), just scaled down, so font, size and position match.
+ */
+function FramePreview({
+  photoW,
+  photoH,
+  options,
+  recipe,
+  thumbUrl,
+}: {
+  photoW: number;
+  photoH: number;
+  options: ExportOptions;
+  recipe: EditorRecipe;
+  thumbUrl?: string | null;
+}) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [thumb, setThumb] = useState<HTMLImageElement | null>(null);
+
+  const layout = useMemo(
+    () => computeFrameLayout(Math.max(1, photoW), Math.max(1, photoH), options, getSafeCanvasMaxArea()),
+    [photoW, photoH, options]
+  );
+  const scale = Math.min(FRAME_PREVIEW_MAX_W / layout.canvasW, FRAME_PREVIEW_MAX_H / layout.canvasH);
+  const cssW = Math.max(1, Math.round(layout.canvasW * scale));
+  const cssH = Math.max(1, Math.round(layout.canvasH * scale));
+
+  useEffect(() => {
+    if (!thumbUrl) {
+      setThumb(null);
+      return;
+    }
+    let alive = true;
+    const img = new Image();
+    img.onload = () => alive && setThumb(img);
+    img.src = thumbUrl;
+    return () => {
+      alive = false;
+    };
+  }, [thumbUrl]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    let cancelled = false;
+    const draw = () => {
+      if (cancelled) return;
+      const dpr = Math.min(3, window.devicePixelRatio || 1);
+      canvas.width = Math.round(cssW * dpr);
+      canvas.height = Math.round(cssH * dpr);
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.scale((cssW * dpr) / layout.canvasW, (cssH * dpr) / layout.canvasH);
+      ctx.fillStyle = options.borderColor;
+      ctx.fillRect(0, 0, layout.canvasW, layout.canvasH);
+      if (thumb) {
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(thumb, layout.drawX, layout.drawY, layout.drawW, layout.drawH);
+      } else {
+        ctx.fillStyle = '#2a2a2e';
+        ctx.fillRect(layout.drawX, layout.drawY, layout.drawW, layout.drawH);
+      }
+      drawFrameCaption(ctx, layout, recipe, options);
+    };
+    draw();
+    // Redraw once web fonts are ready so the preview never shows a fallback font.
+    void document.fonts?.ready.then(draw);
+    return () => {
+      cancelled = true;
+    };
+  }, [cssW, cssH, layout, options, recipe, thumb]);
+
+  return (
+    <div className="flex items-center justify-center rounded-[var(--radius-card)] bg-[var(--surface-0)] p-5">
+      <div className="relative" style={{ width: cssW, height: cssH }}>
+        <canvas
+          ref={canvasRef}
+          role="img"
+          aria-label="Prévia da foto na moldura, como será exportada"
+          style={{ width: cssW, height: cssH, display: 'block' }}
+        />
+        {thumbUrl === undefined || thumbUrl === null ? (
+          <Loader2
+            className="absolute left-1/2 top-1/2 h-4 w-4 -translate-x-1/2 -translate-y-1/2 animate-spin text-[var(--ink-3)]"
+            aria-hidden="true"
+          />
+        ) : null}
+      </div>
+    </div>
+  );
+}
 
 export function ExportModal({ imageSource, luts, previewThumbUrl, onToast }: ExportModalProps) {
   const open = useEditorStore((s) => s.exportModalOpen);
@@ -307,10 +409,6 @@ function ExportModalInner({ imageSource, luts, previewThumbUrl, onToast }: Expor
         ? 'Dobra pixels sem borrar (ideal para retícula)'
         : `Redimensiona para ${options.customWidth ?? 2400} px`;
 
-  const captionPreview =
-    options.customCaption?.trim() || buildDefaultGalleryCaption(recipe, dims.width, dims.height);
-  const paperInk =
-    PAPER_SWATCHES.find((p) => p.color === options.borderColor)?.ink ?? '#292524';
 
   const footerNode = (
     <div className="space-y-2">
@@ -513,65 +611,13 @@ function ExportModalInner({ imageSource, luts, previewThumbUrl, onToast }: Expor
 
           {options.borderEnabled && (
             <div className="space-y-3.5 border-t border-[var(--border-subtle)] pt-3">
-              {(() => {
-                const fw = Math.max(1, dims.finalWidth);
-                const fh = Math.max(1, dims.finalHeight);
-                const pad = Math.round(Math.max(dims.width, dims.height) * options.borderPadding);
-                const extraBottom = options.borderCaption ? Math.round(pad * 0.75) : 0;
-                const photoW = (dims.width / fw) * 100;
-                const photoH = (dims.height / fh) * 100;
-                const left = ((fw - dims.width) / 2 / fw) * 100;
-                const top = ((fh - dims.height - extraBottom) / 2 / fh) * 100;
-                const captionTop = top + photoH;
-                const aspect = fw / fh;
-                const boxW = aspect >= 0.8 ? 176 : Math.round(220 * aspect);
-                return (
-                  <div className="flex items-center justify-center rounded-[var(--radius-card)] bg-[var(--surface-0)] p-5">
-                    <div
-                      className="relative transition-colors"
-                      style={{
-                        width: `${boxW}px`,
-                        aspectRatio: `${fw} / ${fh}`,
-                        backgroundColor: options.borderColor,
-                      }}
-                    >
-                      <div
-                        className="absolute overflow-hidden bg-[var(--surface-2)]"
-                        style={{
-                          left: `${left}%`,
-                          top: `${top}%`,
-                          width: `${photoW}%`,
-                          height: `${photoH}%`,
-                        }}
-                      >
-                        {previewThumbUrl ? (
-                          <img
-                            src={previewThumbUrl}
-                            alt="Prévia da foto editada na moldura"
-                            className="h-full w-full object-fill"
-                          />
-                        ) : previewThumbUrl === '' ? (
-                          <div className="flex h-full w-full items-center justify-center px-1 text-center text-xs text-[var(--ink-3)]">
-                            Prévia indisponível
-                          </div>
-                        ) : (
-                          <div className="flex h-full w-full items-center justify-center">
-                            <Loader2 className="h-4 w-4 animate-spin text-[var(--ink-3)]" aria-hidden="true" />
-                          </div>
-                        )}
-                      </div>
-                      {options.borderCaption && (
-                        <div
-                          className="font-mono-num absolute inset-x-0 flex items-center justify-center truncate px-2 text-center text-xs tracking-wide scale-[0.7]"
-                          style={{ top: `${captionTop}%`, bottom: 0, color: paperInk }}
-                        >
-                          {captionPreview}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                );
-              })()}
+              <FramePreview
+                photoW={dims.width}
+                photoH={dims.height}
+                options={options}
+                recipe={recipe}
+                thumbUrl={previewThumbUrl}
+              />
 
               {/* Paper Swatches */}
               <div className="grid grid-cols-3 gap-2">
@@ -639,6 +685,33 @@ function ExportModalInner({ imageSource, luts, previewThumbUrl, onToast }: Expor
                   placeholder={buildDefaultGalleryCaption(recipe, dims.width, dims.height)}
                   className="min-h-[44px] w-full rounded-[var(--radius-control)] border border-[var(--border-strong)] bg-[var(--surface-1)] px-3.5 text-base text-[var(--ink-1)] placeholder:text-[var(--ink-3)] sm:text-sm"
                 />
+              )}
+
+              {options.borderCaption && (
+                <>
+                  <SegmentedControl
+                    label="Fonte da legenda"
+                    value={options.captionFont ?? 'mono'}
+                    options={[
+                      { value: 'mono', label: 'Máquina' },
+                      { value: 'sans', label: 'Simples' },
+                      { value: 'serif', label: 'Clássica' },
+                    ]}
+                    onChange={(v) => updateOptions({ captionFont: v as CaptionFont })}
+                    className="bg-[var(--surface-1)]"
+                  />
+                  <SegmentedControl
+                    label="Tamanho da legenda"
+                    value={options.captionSize ?? 'medium'}
+                    options={[
+                      { value: 'small', label: 'Pequena' },
+                      { value: 'medium', label: 'Média' },
+                      { value: 'large', label: 'Grande' },
+                    ]}
+                    onChange={(v) => updateOptions({ captionSize: v as CaptionSize })}
+                    className="bg-[var(--surface-1)]"
+                  />
+                </>
               )}
             </div>
           )}

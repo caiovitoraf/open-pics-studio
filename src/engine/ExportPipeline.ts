@@ -662,6 +662,122 @@ export function buildDefaultGalleryCaption(recipe: EditorRecipe, w: number, h: n
   return `${label}  —  ${w}×${h}`;
 }
 
+export type CaptionFont = NonNullable<ExportOptions['captionFont']>;
+export type CaptionSize = NonNullable<ExportOptions['captionSize']>;
+
+export const CAPTION_FONT_FAMILIES: Record<CaptionFont, string> = {
+  mono: '"IBM Plex Mono", ui-monospace, monospace',
+  sans: '"Schibsted Grotesk", system-ui, sans-serif',
+  serif: 'Georgia, "Times New Roman", serif',
+};
+
+/** Caption height as a fraction of the frame's longest side. */
+const CAPTION_SIZE_FRACTION: Record<CaptionSize, number> = {
+  small: 0.01,
+  medium: 0.014,
+  large: 0.02,
+};
+
+export interface FrameLayout {
+  canvasW: number;
+  canvasH: number;
+  drawX: number;
+  drawY: number;
+  drawW: number;
+  drawH: number;
+  padPx: number;
+  fontSize: number;
+  captionY: number;
+  maxCaptionWidth: number;
+}
+
+/**
+ * Geometry of the paper frame and its caption. Shared by the export and the on-screen
+ * preview so both draw exactly the same thing (the preview just scales it down).
+ */
+export function computeFrameLayout(
+  scaledW: number,
+  scaledH: number,
+  options: ExportOptions,
+  maxArea: number
+): FrameLayout {
+  const padPx = Math.round(Math.max(scaledW, scaledH) * options.borderPadding);
+  const extraBottom = options.borderCaption ? Math.round(padPx * 0.75) : 0;
+
+  let canvasW = scaledW + padPx * 2;
+  let canvasH = scaledH + padPx * 2 + extraBottom;
+
+  if (options.borderRatio === '1:1') {
+    const side = Math.max(canvasW, canvasH);
+    canvasW = side;
+    canvasH = side;
+  } else if (options.borderRatio === '4:5') {
+    const targetRatio = 4 / 5;
+    if (canvasW / canvasH > targetRatio) {
+      canvasH = Math.round(canvasW / targetRatio);
+    } else {
+      canvasW = Math.round(canvasH * targetRatio);
+    }
+  }
+
+  const safeFrame = clampDimensionsToMaxArea(canvasW, canvasH, maxArea);
+  const ratioFit = safeFrame.width / Math.max(1, canvasW);
+  const finalW = safeFrame.width;
+  const finalH = safeFrame.height;
+  const drawW = Math.max(1, Math.round(scaledW * ratioFit));
+  const drawH = Math.max(1, Math.round(scaledH * ratioFit));
+  const drawExtraBottom = Math.round(extraBottom * ratioFit);
+  const drawPadPx = Math.round(padPx * ratioFit);
+  const drawX = Math.round((finalW - drawW) * 0.5);
+  const drawY = Math.round((finalH - drawH - drawExtraBottom) * 0.5);
+
+  const fraction = CAPTION_SIZE_FRACTION[options.captionSize ?? 'medium'];
+  const fontSize = Math.max(10, Math.round(Math.max(finalW, finalH) * fraction));
+
+  return {
+    canvasW: finalW,
+    canvasH: finalH,
+    drawX,
+    drawY,
+    drawW,
+    drawH,
+    padPx: drawPadPx,
+    fontSize,
+    captionY: drawY + drawH + (finalH - (drawY + drawH)) * 0.5,
+    maxCaptionWidth: Math.max(64, finalW - drawPadPx * 2),
+  };
+}
+
+export function resolveFrameCaption(
+  recipe: EditorRecipe,
+  options: ExportOptions,
+  layout: FrameLayout
+): string {
+  return options.customCaption?.trim() || buildDefaultGalleryCaption(recipe, layout.drawW, layout.drawH);
+}
+
+/** Draws the caption in frame-pixel coordinates (scale the context first for a preview). */
+export function drawFrameCaption(
+  ctx: CanvasRenderingContext2D,
+  layout: FrameLayout,
+  recipe: EditorRecipe,
+  options: ExportOptions
+): void {
+  if (!options.borderCaption) return;
+  ctx.fillStyle =
+    options.borderColor === '#0a0a0d' ? 'rgba(243,243,246,0.58)' : 'rgba(20,20,26,0.58)';
+  const family = CAPTION_FONT_FAMILIES[options.captionFont ?? 'mono'];
+  ctx.font = `400 ${layout.fontSize}px ${family}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(
+    resolveFrameCaption(recipe, options, layout),
+    layout.canvasW * 0.5,
+    layout.captionY,
+    layout.maxCaptionWidth
+  );
+}
+
 function composeFinalOutputCanvas(
   rendered: HTMLCanvasElement,
   scaledW: number,
@@ -686,64 +802,17 @@ function composeFinalOutputCanvas(
     return c;
   }
 
-  const padPx = Math.round(Math.max(scaledW, scaledH) * options.borderPadding);
-  const extraBottom = options.borderCaption ? Math.round(padPx * 0.75) : 0;
-
-  let canvasW = scaledW + padPx * 2;
-  let canvasH = scaledH + padPx * 2 + extraBottom;
-
-  if (options.borderRatio === '1:1') {
-    const side = Math.max(canvasW, canvasH);
-    canvasW = side;
-    canvasH = side;
-  } else if (options.borderRatio === '4:5') {
-    const targetRatio = 4 / 5;
-    if (canvasW / canvasH > targetRatio) {
-      canvasH = Math.round(canvasW / targetRatio);
-    } else {
-      canvasW = Math.round(canvasH * targetRatio);
-    }
-  }
-
-  const safeFrame = clampDimensionsToMaxArea(canvasW, canvasH, maxArea);
-  const ratioFit = safeFrame.width / Math.max(1, canvasW);
-  const finalCanvasW = safeFrame.width;
-  const finalCanvasH = safeFrame.height;
-  const drawW = Math.max(1, Math.round(scaledW * ratioFit));
-  const drawH = Math.max(1, Math.round(scaledH * ratioFit));
-  const drawExtraBottom = Math.round(extraBottom * ratioFit);
-  const drawPadPx = Math.round(padPx * ratioFit);
-
+  const layout = computeFrameLayout(scaledW, scaledH, options, maxArea);
   const c = document.createElement('canvas');
-  c.width = finalCanvasW;
-  c.height = finalCanvasH;
+  c.width = layout.canvasW;
+  c.height = layout.canvasH;
   const ctx = get2DContextOrThrow(c);
   ctx.fillStyle = options.borderColor;
-  ctx.fillRect(0, 0, finalCanvasW, finalCanvasH);
-
-  const drawX = Math.round((finalCanvasW - drawW) * 0.5);
-  const drawY = Math.round((finalCanvasH - drawH - drawExtraBottom) * 0.5);
+  ctx.fillRect(0, 0, layout.canvasW, layout.canvasH);
   ctx.imageSmoothingEnabled = !isCrisp;
   if (!isCrisp) ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(rendered, drawX, drawY, drawW, drawH);
-
-  if (options.borderCaption) {
-    ctx.fillStyle =
-      options.borderColor === '#0a0a0d' ? 'rgba(243,243,246,0.58)' : 'rgba(20,20,26,0.58)';
-    const fontSize = Math.max(14, Math.round(Math.max(finalCanvasW, finalCanvasH) * 0.014));
-    ctx.font = `400 ${fontSize}px "IBM Plex Mono", ui-monospace, monospace`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    const caption =
-      options.customCaption?.trim() || buildDefaultGalleryCaption(recipe, drawW, drawH);
-    const maxCaptionWidth = Math.max(64, finalCanvasW - drawPadPx * 2);
-    ctx.fillText(
-      caption,
-      finalCanvasW * 0.5,
-      drawY + drawH + (finalCanvasH - (drawY + drawH)) * 0.5,
-      maxCaptionWidth
-    );
-  }
+  ctx.drawImage(rendered, layout.drawX, layout.drawY, layout.drawW, layout.drawH);
+  drawFrameCaption(ctx, layout, recipe, options);
 
   return c;
 }

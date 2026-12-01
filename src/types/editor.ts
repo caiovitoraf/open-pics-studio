@@ -357,5 +357,7 @@ export interface ExportOptions {
   borderPadding: number; // 0.03 to 0.15
   borderCaption: boolean;
   customCaption?: string;
+  captionFont?: 'mono' | 'sans' | 'serif';
+  captionSize?: 'small' | 'medium' | 'large';
   exifMode?: ExifMode;
 }
