@@ -10,7 +10,7 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { StudioDialog } from '../components/StudioDialog';
 import { FILM_STOCKS, getFilmStockById } from '../effects/filmStocks';
@@ -23,10 +23,10 @@ import { buildLookTools, type ToolItem } from '../tools/tools';
 import type { EffectCategory, EffectLayer, FilmStockId, SavedPreset } from '../types/editor';
 import { Button, SegmentedControl } from '../ui/primitives';
 import { toast } from '../ui/toast';
-import { EffectsCatalogPanel, type EffectFilterCategory } from './EffectsCatalogPanel';
+import { EffectsCatalogPanel } from './EffectsCatalogPanel';
+import { useLooksUiStore, type EffectFilterCategory, type LookSource } from './looksUiState';
 import { ToolPanel, type PanelVariant } from './ToolPanel';
 
-type LookSource = 'films' | 'effects' | 'recipes' | 'luts' | 'favorites';
 
 export const EFFECT_CATEGORY_LABELS: Record<Exclude<EffectCategory, 'all' | 'film'>, string> = {
   glitch: 'Glitch',
@@ -114,8 +114,8 @@ export function LooksPanel({
       undo: st.undo,
     }))
   );
-  const [source, setSource] = useState<LookSource>('films');
-  const [effectCategory, setEffectCategory] = useState<EffectFilterCategory>('all');
+  const { source, setSource, effectCategory, setEffectCategory } = useLooksUiStore();
+  const stripRef = useRef<HTMLDivElement>(null);
   const [effectsCatalogOpen, setEffectsCatalogOpen] = useState(false);
   const [showControls, setShowControls] = useState(false);
   const [pendingDeleteLut, setPendingDeleteLut] = useState<StoredLutRecord | null>(null);
@@ -141,10 +141,23 @@ export function LooksPanel({
     return featured;
   }, [activeStock]);
 
-  const filteredEffects = useMemo(
-    () => (effectCategory === 'all' ? EFFECTS : EFFECTS.filter((e) => e.category === effectCategory)),
-    [effectCategory]
-  );
+  const activeEffectId = selected?.kind === 'effect' ? selected.effectId ?? null : null;
+  const filteredEffects = useMemo(() => {
+    const list = effectCategory === 'all' ? EFFECTS : EFFECTS.filter((e) => e.category === effectCategory);
+    // The look you picked always stays in the strip, even under another category.
+    const active = activeEffectId ? EFFECTS.find((e) => e.id === activeEffectId) : undefined;
+    return active && !list.includes(active) ? [active, ...list] : list;
+  }, [effectCategory, activeEffectId]);
+
+  // Coming back from a catalog (or picking a look there): bring the selected card into view.
+  const activeKey = selected ? `${selected.id}:${selected.film?.stock ?? selected.effectId ?? selected.lutId ?? ''}` : '';
+  useEffect(() => {
+    const strip = stripRef.current;
+    const card = strip?.querySelector<HTMLElement>('[aria-pressed="true"]');
+    if (!strip || !card) return;
+    const left = card.offsetLeft - strip.clientWidth / 2 + card.clientWidth / 2;
+    strip.scrollTo({ left: Math.max(0, left), behavior: 'instant' as ScrollBehavior });
+  }, [activeKey, source, effectCategory]);
 
   const report = (result: string, name: string) => {
     if (result === 'limit') toast(`Limite de ${MAX_LAYERS} camadas atingido.`);
@@ -237,6 +250,30 @@ export function LooksPanel({
   const compactCard = variant === 'mobile' && source === 'effects';
   const originalActive = !s.addingLayer && s.layers.length === 0;
   const cards: React.ReactNode[] = [];
+  // "Ver todos" opens the full catalog; it is the first card so the strip itself never hides looks.
+  if (source === 'films') {
+    cards.push(
+      <LookCard
+        key="all"
+        label="Ver todos"
+        icon={Grid2x2}
+        onClick={() => {
+          onRequestThumbScope?.('all-films');
+          onOpenCatalog();
+        }}
+      />
+    );
+  } else if (source === 'effects') {
+    cards.push(
+      <LookCard
+        key="all-effects"
+        label="Ver todos"
+        icon={Grid2x2}
+        compact={compactCard}
+        onClick={() => (onOpenEffectsCatalog ? onOpenEffectsCatalog() : setEffectsCatalogOpen(true))}
+      />
+    );
+  }
   if (source !== 'recipes') {
     cards.push(
       <LookCard
@@ -267,19 +304,6 @@ export function LooksPanel({
         />
       );
     }
-    if (source === 'films') {
-      cards.push(
-        <LookCard
-          key="all"
-          label="Ver todos"
-          icon={Grid2x2}
-          onClick={() => {
-            onRequestThumbScope?.('all-films');
-            onOpenCatalog();
-          }}
-        />
-      );
-    }
   } else if (source === 'effects') {
     for (const fx of filteredEffects) {
       cards.push(
@@ -294,15 +318,6 @@ export function LooksPanel({
         />
       );
     }
-    cards.push(
-      <LookCard
-        key="all-effects"
-        label="Ver todos"
-        icon={Grid2x2}
-        compact={compactCard}
-        onClick={() => (onOpenEffectsCatalog ? onOpenEffectsCatalog() : setEffectsCatalogOpen(true))}
-      />
-    );
   } else if (source === 'luts') {
     for (const l of luts) {
       cards.push(
@@ -523,7 +538,10 @@ export function LooksPanel({
         <SegmentedControl label="Tipo de look" value={source} options={sources} onChange={setSource} />
       </div>
       {effectCategoryChips}
-      <div className="dock-scroll dock-fade-right -mx-3 flex min-h-0 flex-1 snap-x items-start gap-2 overflow-x-auto px-3 pt-1">
+      <div
+        ref={stripRef}
+        className="dock-scroll dock-fade-right -mx-3 flex min-h-0 flex-1 snap-x items-start gap-2 overflow-x-auto px-3 pt-1"
+      >
         {cards}
       </div>
       {deleteLutDialog}

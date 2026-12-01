@@ -5,11 +5,12 @@ import { EFFECTS, getEffectById } from '../effects/registry';
 import type { ThumbnailMap } from '../engine/ThumbnailGenerator';
 import { getSelectedLayer, MAX_LAYERS, useEditorStore } from '../store/useEditorStore';
 import type { EffectCategory, EffectId } from '../types/editor';
+import { useLooksUiStore, type EffectFilterCategory } from './looksUiState';
 import { ChoiceChips } from '../ui/primitives';
 import { toast } from '../ui/toast';
 import type { PanelVariant } from './ToolPanel';
 
-export type EffectFilterCategory = Exclude<EffectCategory, 'film'>;
+export type { EffectFilterCategory } from './looksUiState';
 
 const EFFECT_CATEGORY_LABELS: Record<Exclude<EffectCategory, 'all' | 'film'>, string> = {
   glitch: 'Glitch',
@@ -75,7 +76,8 @@ export function EffectsCatalogPanel({
     })
   );
 
-  const [category, setCategory] = useState<EffectFilterCategory>('all');
+  const category = useLooksUiStore((st) => st.effectCategory);
+  const setCategory = useLooksUiStore((st) => st.setEffectCategory);
   const [query, setQuery] = useState('');
 
   useEffect(() => {
