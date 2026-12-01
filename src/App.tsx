@@ -115,8 +115,12 @@ export function App() {
   const [supportsFloatFbo, setSupportsFloatFbo] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [catalogOpen, setCatalogOpen] = useState(false);
+  const [effectsCatalogOpen, setEffectsCatalogOpen] = useState(false);
   useEffect(() => {
-    if (editorTab !== 'looks') setCatalogOpen(false);
+    if (editorTab !== 'looks') {
+      setCatalogOpen(false);
+      setEffectsCatalogOpen(false);
+    }
   }, [editorTab]);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [exportPreviewUrl, setExportPreviewUrl] = useState<string | null>(null);
@@ -583,6 +587,9 @@ export function App() {
       onDeleteLut={handleDeleteLut}
       catalogOpen={catalogOpen}
       onCloseCatalog={() => setCatalogOpen(false)}
+      effectsCatalogOpen={effectsCatalogOpen}
+      onOpenEffectsCatalog={() => setEffectsCatalogOpen(true)}
+      onCloseEffectsCatalog={() => setEffectsCatalogOpen(false)}
       onRequestThumbScope={handleRequestThumbScope}
     />
   );
@@ -699,7 +706,9 @@ export function App() {
         <section aria-label="Ferramentas de edição" className="relative shrink-0 bg-[var(--surface-1)]">
           <div
             className={`overflow-hidden border-t border-[var(--border-subtle)] ${
-              catalogOpen && editorTab === 'looks' ? 'h-[min(52dvh,440px)]' : 'h-[184px]'
+              (catalogOpen || effectsCatalogOpen) && editorTab === 'looks'
+                ? 'h-[min(52dvh,440px)]'
+                : 'h-[184px]'
             }`}
           >
             <AppErrorBoundary compact>{panels('mobile')}</AppErrorBoundary>

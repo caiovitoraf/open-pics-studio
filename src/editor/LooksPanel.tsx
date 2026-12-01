@@ -52,6 +52,7 @@ interface LooksPanelProps {
   onImportLut: () => void;
   onDeleteLut?: (id: string) => void;
   onRequestThumbScope?: (scope: 'effects' | 'all-films') => void;
+  onOpenEffectsCatalog?: () => void;
 }
 
 function lookMatches(layer: EffectLayer | null, kind: 'film' | 'effect' | 'lut', id: string): boolean {
@@ -88,6 +89,7 @@ export function LooksPanel({
   onImportLut,
   onDeleteLut,
   onRequestThumbScope,
+  onOpenEffectsCatalog,
 }: LooksPanelProps) {
   const s = useEditorStore(
     useShallow((st) => ({
@@ -298,7 +300,7 @@ export function LooksPanel({
         label="Ver todos"
         icon={Grid2x2}
         compact={compactCard}
-        onClick={() => setEffectsCatalogOpen(true)}
+        onClick={() => (onOpenEffectsCatalog ? onOpenEffectsCatalog() : setEffectsCatalogOpen(true))}
       />
     );
   } else if (source === 'luts') {

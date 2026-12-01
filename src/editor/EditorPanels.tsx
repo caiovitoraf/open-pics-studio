@@ -35,6 +35,7 @@ import { buildAdjustTools, buildLayerTools, buildTextureTools, STRAIGHTEN, type 
 import type { CropSettings, EffectLayer, HslChannelId, LoadedImageMeta } from '../types/editor';
 import { Button, ChoiceChips, IconButton, SegmentedControl } from '../ui/primitives';
 import { toast } from '../ui/toast';
+import { EffectsCatalogPanel } from './EffectsCatalogPanel';
 import { FilmCatalogPanel } from './FilmCatalogPanel';
 import { LooksPanel } from './LooksPanel';
 import { ToolPanel, type PanelVariant } from './ToolPanel';
@@ -174,6 +175,10 @@ export interface EditorPanelsProps {
   onRequestThumbScope?: (scope: 'effects' | 'all-films') => void;
   catalogOpen?: boolean;
   onCloseCatalog?: () => void;
+  /** Effects catalog: lifted here so the mobile panel grows like the film catalog. */
+  effectsCatalogOpen?: boolean;
+  onOpenEffectsCatalog?: () => void;
+  onCloseEffectsCatalog?: () => void;
 }
 
 /** The content of the current tab. Mobile: fixed height box. Desktop: scrolling sidebar section. */
@@ -183,6 +188,16 @@ export function EditorPanels(props: EditorPanelsProps) {
     case 'looks':
       if (props.catalogOpen && props.onCloseCatalog) {
         return <FilmCatalogPanel variant={props.variant} thumbnails={props.thumbnails} onClose={props.onCloseCatalog} />;
+      }
+      if (props.effectsCatalogOpen && props.onCloseEffectsCatalog) {
+        return (
+          <EffectsCatalogPanel
+            variant={props.variant}
+            thumbnails={props.thumbnails}
+            onClose={props.onCloseEffectsCatalog}
+            onRequestThumbScope={props.onRequestThumbScope}
+          />
+        );
       }
       return (
         <LooksPanel
@@ -194,6 +209,7 @@ export function EditorPanels(props: EditorPanelsProps) {
           onImportLut={props.onImportLut}
           onDeleteLut={props.onDeleteLut}
           onRequestThumbScope={props.onRequestThumbScope}
+          onOpenEffectsCatalog={props.onOpenEffectsCatalog}
         />
       );
     case 'adjust':
