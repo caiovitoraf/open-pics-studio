@@ -3,7 +3,7 @@
 export const THUMB_MAX_EDGE = 240;
 const HEADER_READ_BYTES = 131_072; // 128 KB
 const HEIC_DECODE_ERROR =
-  'NÃ£o foi possÃ­vel abrir esta foto HEIC neste navegador. Tente enviar como JPEG pela galeria.';
+  'Não foi possível abrir esta foto HEIC neste navegador. Tente enviar como JPEG pela galeria.';
 
 export interface LoadedImageSource {
   meta: LoadedImageMeta;
@@ -319,7 +319,7 @@ export async function decodeSourceBitmapForExport(
   const blob = source.sourceBlob ?? source.file ?? null;
   if (!blob) {
     if (!source.proxyBitmap) {
-      throw new Error('Fonte de imagem indisponÃ­vel para exportaÃ§Ã£o.');
+      throw new Error('Fonte de imagem indisponível para exportação.');
     }
     const limits = computeDimsWithinLimits(
       source.proxyBitmap.width,
@@ -421,7 +421,7 @@ async function createScaledBitmapExact(
     try {
       const ctx = canvas.getContext('2d');
       if (!ctx) {
-        throw new Error('Contexto 2D indisponÃ­vel para redimensionar a imagem.');
+        throw new Error('Contexto 2D indisponível para redimensionar a imagem.');
       }
       ctx.imageSmoothingEnabled = true;
       ctx.imageSmoothingQuality = 'high';
@@ -466,7 +466,7 @@ export async function decodeFullBitmapOnly(file: Blob, name?: string): Promise<I
         const el = new Image();
         el.onload = () => resolve(el);
         el.onerror = () =>
-          reject(new Error(isHeic ? HEIC_DECODE_ERROR : 'NÃ£o foi possÃ­vel decodificar a imagem.'));
+          reject(new Error(isHeic ? HEIC_DECODE_ERROR : 'Não foi possível decodificar a imagem.'));
         el.src = url;
       });
       return await createImageBitmap(img);
@@ -474,7 +474,7 @@ export async function decodeFullBitmapOnly(file: Blob, name?: string): Promise<I
       if (isHeic) {
         throw new Error(HEIC_DECODE_ERROR);
       }
-      throw err instanceof Error ? err : new Error('NÃ£o foi possÃ­vel decodificar a imagem.');
+      throw err instanceof Error ? err : new Error('Não foi possível decodificar a imagem.');
     } finally {
       URL.revokeObjectURL(url);
     }

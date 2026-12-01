@@ -12,7 +12,7 @@ import {
 import {
   beginStage,
   getSafeCanvasMaxArea,
-  isIOSDevice,
+  isMobileDevice,
   pushDiagnostic,
 } from './iosDiagnostics';
 import type { StoredLutRecord } from './lutStorage';
@@ -327,6 +327,13 @@ function releaseCanvas(canvas: HTMLCanvasElement | null): void {
   canvas.height = 0;
 }
 
+/** A lost GPU context renders nothing; fail fast with a clear message instead of stalling. */
+function assertRendererAlive(renderer: WebGLRenderer): void {
+  if (renderer.isContextLost()) {
+    throw new Error('O celular ficou sem memória para esta foto. Tente "Largura" com um tamanho menor.');
+  }
+}
+
 async function renderWithRenderer(
   renderer: WebGLRenderer,
   sourceBitmap: ImageBitmap,
@@ -342,18 +349,18 @@ async function renderWithRenderer(
   onProgress?.(5);
   renderer.syncLuts(luts);
 
-  const ios = isIOSDevice();
+  const mobile = isMobileDevice();
   const maxArea = getSafeCanvasMaxArea();
   let effectiveSrcW = sourceBitmap.width;
   let effectiveSrcH = sourceBitmap.height;
   let cappedForPlatform = false;
 
   const needsTexClamp = effectiveSrcW > renderer.maxTextureSize || effectiveSrcH > renderer.maxTextureSize;
-  const needsIosAreaClamp = ios && effectiveSrcW * effectiveSrcH > maxArea;
+  const needsIosAreaClamp = mobile && effectiveSrcW * effectiveSrcH > maxArea;
 
   if (needsTexClamp || needsIosAreaClamp) {
     const texClamped = clampProportional(effectiveSrcW, effectiveSrcH, renderer.maxTextureSize);
-    const areaClamped = ios
+    const areaClamped = mobile
       ? clampDimensionsToMaxArea(texClamped.width, texClamped.height, maxArea)
       : { width: texClamped.width, height: texClamped.height, capped: false };
     const resized = await createImageBitmap(sourceBitmap, {
@@ -387,7 +394,7 @@ async function renderWithRenderer(
   const hasHeavyShader = recipe.layers.some(
     (l) => l.enabled && l.kind === 'effect' && (l.effectId === 'kuwahara' || l.effectId === 'rutt-etra')
   );
-  const baseTileCap = ios ? 1536 : 3072;
+  const baseTileCap = mobile ? 1536 : 3072;
   const tileCap = hasHeavyShader ? Math.min(baseTileCap, 1024) : baseTileCap;
   const maxSafeTile = Math.min(tileCap, Math.max(512, renderer.maxTextureSize - pad * 2));
   const usedTiling =
@@ -432,6 +439,7 @@ async function renderWithRenderer(
             splitCompare: -1,
           });
 
+          assertRendererAlive(renderer);
           outCtx.drawImage(renderer.canvas, x0 - px0, y0 - py0, tw, th, x0, y0, tw, th);
           done++;
           onProgress?.(10 + Math.round((done / totalTiles) * 72));
@@ -448,7 +456,7 @@ async function renderWithRenderer(
         throwIfAborted(signal);
         const layer = cpuLayers[i];
         const kind = layerNeedsCpuWorker(layer)!;
-        const cpuDims = clampProportional(renderW, renderH, ios ? 1600 : 3200);
+        const cpuDims = clampProportional(renderW, renderH, mobile ? 1600 : 3200);
         const upstream = renderer.readUpstreamPixelsForLayer(
           recipe,
           layer.id,
@@ -500,6 +508,7 @@ async function renderWithRenderer(
         workerOutputs,
       });
 
+      assertRendererAlive(renderer);
       outCtx.imageSmoothingEnabled = true;
       outCtx.imageSmoothingQuality = 'high';
       outCtx.drawImage(renderer.canvas, 0, 0, baseW, baseH);
@@ -589,8 +598,7 @@ export async function renderFullResolutionExport(
     glCanvas = document.createElement('canvas');
     renderer = new WebGLRenderer(glCanvas, true);
 
-    const ios = isIOSDevice();
-    const maxArea = ios ? getSafeCanvasMaxArea() : Number.POSITIVE_INFINITY;
+    const maxArea = isMobileDevice() ? getSafeCanvasMaxArea() : Number.POSITIVE_INFINITY;
     const willEncodeJpeg =
       options.format === 'image/jpeg' ||
       (options.format === 'image/webp' && !isWebpEncodingSupported());
@@ -808,8 +816,7 @@ export async function runBatchExport(
   // Reuse ONE WebGL2 renderer across all batch files (zero context pool exhaustion!)
   const glCanvas = document.createElement('canvas');
   const renderer = new WebGLRenderer(glCanvas, true);
-  const ios = isIOSDevice();
-  const maxArea = ios ? getSafeCanvasMaxArea() : Number.POSITIVE_INFINITY;
+  const maxArea = isMobileDevice() ? getSafeCanvasMaxArea() : Number.POSITIVE_INFINITY;
   const exifMode = options.exifMode ?? 'strip-gps';
   const willEncodeJpeg =
     options.format === 'image/jpeg' ||

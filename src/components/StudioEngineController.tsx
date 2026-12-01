@@ -6,7 +6,7 @@ import {
   decodeSourceBitmapForExport,
   type LoadedImageSource,
 } from '../engine/ImageLoader';
-import { getSafeCanvasMaxArea, isIOSDevice } from '../engine/iosDiagnostics';
+import { getSafeCanvasMaxArea, isMobileDevice } from '../engine/iosDiagnostics';
 import type { StoredLutRecord } from '../engine/lutStorage';
 import {
   layerNeedsCpuWorker,
@@ -262,7 +262,7 @@ export function StudioEngineController({
 
       const proxyMax = Math.max(src.proxyBitmap.width, src.proxyBitmap.height);
       const origMax = Math.max(src.meta.width, src.meta.height);
-      const ios = isIOSDevice();
+      const ios = isMobileDevice();
       const targetMaxEdge = ios
         ? Math.min(2048, r.maxTextureSize)
         : Math.min(3200, r.maxTextureSize);

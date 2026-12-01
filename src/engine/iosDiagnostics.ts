@@ -182,7 +182,24 @@ export function isBelowIOS164(): boolean {
  * iOS Safari enforces a ~16.77 MP (4096x4096) 2D canvas cap and tight Jetsam RAM limits.
  */
 export function getSafeCanvasMaxArea(): number {
-  return isIOSDevice() ? 16_000_000 : 64_000_000;
+  if (isIOSDevice()) return 16_000_000;
+  // Android phones/tablets share RAM with the GPU and Chrome kills or stalls the tab well
+  // before desktop limits; 24 MP keeps decode + canvas + encode under ~300 MB.
+  if (isMobileDevice()) return 24_000_000;
+  return 64_000_000;
+}
+
+/**
+ * Returns true on phones/tablets (iOS, iPadOS, Android or any touch-first device), where
+ * export must use the conservative memory path.
+ */
+export function isMobileDevice(): boolean {
+  if (isIOSDevice()) return true;
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  if (/Android|Mobile|Silk|Kindle/i.test(ua)) return true;
+  const uaData = (navigator as Navigator & { userAgentData?: { mobile?: boolean } }).userAgentData;
+  return Boolean(uaData?.mobile);
 }
 
 /**
