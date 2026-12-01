@@ -22,6 +22,7 @@ import {
   type ExportResult,
 } from '../engine/ExportPipeline';
 import type { LoadedImageSource } from '../engine/ImageLoader';
+import { isIOSDevice } from '../engine/iosDiagnostics';
 import type { StoredLutRecord } from '../engine/lutStorage';
 import { useEditorStore } from '../store/useEditorStore';
 import type { ExifMode, ExportFormat, ExportOptions } from '../types/editor';
@@ -96,8 +97,9 @@ function ExportModalInner({ imageSource, luts, previewThumbUrl, onToast }: Expor
     ? willRecipeUseTiling(imageSource.meta.width, imageSource.meta.height, recipe)
     : false;
   const canWebShare = typeof navigator !== 'undefined' && Boolean(navigator.share);
-  const preferShare =
-    canWebShare && typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches;
+  // Only iOS needs the share sheet to save into Photos ("Salvar imagem"). On Android the share
+  // sheet has no save option and a plain download lands in the gallery, so download comes first.
+  const preferShare = canWebShare && isIOSDevice();
   const canCopyClipboard =
     typeof navigator !== 'undefined' &&
     Boolean(navigator.clipboard?.write) &&
