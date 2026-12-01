@@ -2,7 +2,7 @@
  * Shared UI primitives (CMP-08). Screens compose these instead of hand-writing
  * selection/pill classes, so every control of the same type looks and behaves the same.
  */
-import type { LucideIcon } from 'lucide-react';
+import { SlidersHorizontal, type LucideIcon } from 'lucide-react';
 import { forwardRef, type ButtonHTMLAttributes, type ReactNode } from 'react';
 
 type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger';
@@ -212,9 +212,9 @@ export function ToolButton({ icon: Icon, label, selected, dirty, danger, hasChil
         {hasChildren && (
           <span
             aria-hidden="true"
-            className="absolute -right-0.5 -bottom-0.5 flex h-4 w-4 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--surface-1)] text-[10px] font-bold leading-none text-[var(--ink-2)]"
+            className="absolute -right-1 -bottom-1 flex h-5 w-5 items-center justify-center rounded-full border-2 border-[var(--surface-1)] bg-[var(--surface-3)] text-[var(--ink-1)]"
           >
-            ›
+            <SlidersHorizontal className="h-2.5 w-2.5" strokeWidth={2.4} />
           </span>
         )}
       </span>

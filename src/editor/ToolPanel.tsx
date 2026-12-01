@@ -1,4 +1,4 @@
-import { ChevronLeft } from 'lucide-react';
+import { ChevronLeft, SlidersHorizontal } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { CurveEditor } from '../components/CurveEditor';
 import { ColorRow, SelectRow, SliderRow, TickDial, ToggleRow } from '../components/SliderControl';
@@ -214,16 +214,22 @@ function ActiveControl({
           onStartDrag={onStart}
           onEndDrag={onEnd}
           onChange={(v) => tool.apply(v)}
+          headerAction={
+            showOptionsBtn && (
+              <button
+                type="button"
+                onClick={onOpenSub}
+                aria-label={`Mais opções de ${tool.label}`}
+                className="flex h-11 shrink-0 items-center"
+              >
+                <span className="flex h-7 items-center gap-1 rounded-full bg-[var(--surface-2)] px-2.5 text-xs font-semibold text-[var(--ink-2)] active:scale-[0.96] active:bg-[var(--surface-3)]">
+                  <SlidersHorizontal className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
+                  Opções
+                </span>
+              </button>
+            )
+          }
         />
-        {showOptionsBtn && (
-          <button
-            type="button"
-            onClick={onOpenSub}
-            className="absolute top-1.5 right-3 rounded-full bg-[var(--surface-2)] px-2.5 py-1 text-[11px] font-medium text-[var(--ink-2)] active:scale-[0.96] active:bg-[var(--surface-3)]"
-          >
-            Opções ›
-          </button>
-        )}
       </div>
     );
   }

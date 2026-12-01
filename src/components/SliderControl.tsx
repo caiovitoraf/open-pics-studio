@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
+  type ReactNode,
   type WheelEvent as ReactWheelEvent,
 } from 'react';
 import {
@@ -280,6 +281,8 @@ interface TickDialProps {
   onStartDrag?: () => void;
   onEndDrag?: () => void;
   onChange: (value: number) => void;
+  /** Shown right after the name (e.g. the "more options" button). */
+  headerAction?: ReactNode;
 }
 
 /** Snap band around the default value, in px of finger travel. */
@@ -307,6 +310,7 @@ export function TickDial({
   onStartDrag,
   onEndDrag,
   onChange,
+  headerAction,
 }: TickDialProps) {
   const dragRef = useRef<{
     startX: number;
@@ -662,8 +666,8 @@ export function TickDial({
         >
           {label}
         </span>
-
-        <div className="flex shrink-0 items-center gap-1">
+        {headerAction}
+        <div className="ml-auto flex shrink-0 items-center gap-1">
           <span
             className={`font-mono-num text-lg font-bold tracking-tight transition-colors duration-[var(--dur-fast)] ${
               isDirty || detentFlash ? 'text-[var(--accent)]' : 'text-[var(--ink-1)]'
