@@ -24,10 +24,10 @@ export const PinnedStrip = forwardRef<HTMLDivElement, PinnedStripProps>(function
   const endPad = inset === 'px-2' ? 'pr-2' : 'pr-3';
   return (
     <div className={`flex min-h-0 flex-1 items-start ${className}`}>
-      {lead && <div className={`shrink-0 ${startPad}`}>{lead}</div>}
+      {lead && <div className={`shrink-0 pt-1 ${startPad}`}>{lead}</div>}
       <div
         ref={ref}
-        className={`dock-scroll flex min-h-0 flex-1 items-start ${gap} overflow-x-auto ${endPad} ${
+        className={`dock-scroll flex min-h-0 flex-1 items-start ${gap} overflow-x-auto pt-1 ${endPad} ${
           lead ? 'dock-fade-x pl-3' : `dock-fade-right ${startPad}`
         }`}
       >

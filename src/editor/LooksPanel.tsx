@@ -97,6 +97,7 @@ export function LooksPanel({
 
   useEffect(() => {
     if (source === 'effects') onRequestThumbScope?.('effects');
+    else if (source === 'films') onRequestThumbScope?.('all-films');
   }, [source, onRequestThumbScope]);
 
   const selected = s.addingLayer ? null : getSelectedLayer(s.layers, s.selectedLayerId);
@@ -104,13 +105,11 @@ export function LooksPanel({
   const activeStock = selected?.kind === 'film' ? selected.film?.stock ?? null : null;
   const activeStockDef = activeStock && activeStock !== 'none' ? getFilmStockById(activeStock) : null;
 
-  const essentialFilms = useMemo(() => {
-    const featured = FILM_STOCKS.filter((st) => st.featured);
-    if (activeStock && activeStock !== 'none' && !featured.some((st) => st.id === activeStock)) {
-      return [getFilmStockById(activeStock), ...featured];
-    }
-    return featured;
-  }, [activeStock]);
+  // Every film is in the strip: the popular ones first, then the rest of the catalog.
+  const stripFilms = useMemo(() => {
+    const films = FILM_STOCKS.filter((st) => st.id !== 'none');
+    return [...films.filter((st) => st.featured), ...films.filter((st) => !st.featured)];
+  }, []);
 
   const activeEffectId = selected?.kind === 'effect' ? selected.effectId ?? null : null;
   const filteredEffects = useMemo(() => {
@@ -213,7 +212,8 @@ export function LooksPanel({
   // start of the strip, so it never needs a scroll back.
   const lead: React.ReactNode =
     source === 'films' ? (
-      <LookCard large={large}
+      <LookCard
+        large={large}
         key="all"
         label="Ver todos"
         icon={Grid2x2}
@@ -223,7 +223,8 @@ export function LooksPanel({
         }}
       />
     ) : source === 'effects' ? (
-      <LookCard large={large}
+      <LookCard
+        large={large}
         key="all-effects"
         label={variant === 'mobile' && effectCategory !== 'all' ? EFFECT_CATEGORY_LABELS[effectCategory] : 'Ver todos'}
         caption={variant === 'mobile' && effectCategory !== 'all' ? 'Filtro' : undefined}
@@ -237,7 +238,8 @@ export function LooksPanel({
     ) : null;
   if (source !== 'recipes') {
     cards.push(
-      <LookCard large={large}
+      <LookCard
+        large={large}
         key="original"
         label={s.addingLayer ? 'Cancelar' : 'Original'}
         thumb={thumbnails['effect:none']}
@@ -250,11 +252,12 @@ export function LooksPanel({
   if (source === 'films' || source === 'favorites') {
     const list =
       source === 'films'
-        ? essentialFilms
+        ? stripFilms
         : s.favoriteFilms.map(getFilmStockById).filter((f) => f.id !== 'none');
     for (const st of list) {
       cards.push(
-        <LookCard large={large}
+        <LookCard
+          large={large}
           key={st.id}
           label={st.shortName}
           thumb={thumbnails[`film:${st.id}`]}
@@ -267,7 +270,8 @@ export function LooksPanel({
   } else if (source === 'effects') {
     for (const fx of filteredEffects) {
       cards.push(
-        <LookCard large={large}
+        <LookCard
+          large={large}
           key={fx.id}
           label={fx.shortName}
           caption={EFFECT_CATEGORY_LABELS[fx.category]}
@@ -281,7 +285,8 @@ export function LooksPanel({
     for (const l of luts) {
       const active = lookMatches(selected, 'lut', l.id);
       cards.push(
-        <LookCard large={large}
+        <LookCard
+          large={large}
           key={l.id}
           label={l.name}
           caption={`${l.size}³`}
@@ -302,7 +307,8 @@ export function LooksPanel({
       const firstFilm = p.recipe.layers.find((l) => l.kind === 'film' && l.film)?.film?.stock;
       const thumb = thumbnails[`preset:${p.id}`] ?? (firstFilm ? thumbnails[`film:${firstFilm}`] : undefined);
       cards.push(
-        <LookCard large={large}
+        <LookCard
+          large={large}
           key={p.id}
           label={p.name}
           caption={p.builtIn ? undefined : 'Sua'}
@@ -465,7 +471,7 @@ export function LooksPanel({
           </button>
         )}
       </div>
-      <PinnedStrip ref={stripRef} lead={lead} gap="gap-2" inset="px-3" className="-mx-3 pt-2">
+      <PinnedStrip ref={stripRef} lead={lead} gap="gap-2" inset="px-3" className="-mx-3 pt-1">
         {cards}
       </PinnedStrip>
       {deleteLutDialog}
