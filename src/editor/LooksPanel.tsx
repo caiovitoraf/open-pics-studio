@@ -474,7 +474,7 @@ export function LooksPanel({
       {effectCategoryChips}
       <div
         ref={stripRef}
-        className="dock-scroll dock-fade-right -mx-3 flex min-h-0 flex-1 snap-x items-start gap-2 overflow-x-auto px-3 pt-1"
+        className="dock-scroll dock-fade-right -mx-3 flex min-h-0 flex-1 items-start gap-2 overflow-x-auto px-3 pt-1"
       >
         {cards}
       </div>
@@ -511,7 +511,7 @@ export function LookCard({
       type="button"
       onClick={onClick}
       aria-pressed={active}
-      className={`group flex shrink-0 snap-start flex-col items-center gap-1 transition-transform duration-[var(--dur-fast,160ms)] [transition-timing-function:var(--ease-out,cubic-bezier(0.22,1,0.36,1))] active:duration-[var(--dur-press,100ms)] active:scale-[0.96] motion-reduce:transition-none motion-reduce:active:scale-100 ${
+      className={`group flex shrink-0 flex-col items-center gap-1 transition-transform duration-[var(--dur-fast,160ms)] [transition-timing-function:var(--ease-out,cubic-bezier(0.22,1,0.36,1))] active:duration-[var(--dur-press,100ms)] active:scale-[0.96] motion-reduce:transition-none motion-reduce:active:scale-100 ${
         compact ? 'w-[60px]' : 'w-[72px]'
       }`}
     >

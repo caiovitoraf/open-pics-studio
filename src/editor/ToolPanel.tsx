@@ -160,7 +160,7 @@ export function ToolPanel({ tools, variant, exit, trailing = [], emptyHint, scop
           <p className="w-full px-4 text-center text-[13px] text-[var(--ink-3)]">{emptyHint}</p>
         )}
       </div>
-      <div className="dock-scroll dock-fade-right flex min-h-0 flex-1 snap-x items-start gap-1 overflow-x-auto px-2">
+      <div className="dock-scroll dock-fade-right flex min-h-0 flex-1 items-start gap-1 overflow-x-auto px-2">
         {parent ? (
           <ToolButton icon={ChevronLeft} label="Voltar" onClick={() => { setParentId(null); setSelectedId(parent.id); }} />
         ) : (

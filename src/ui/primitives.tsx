@@ -194,7 +194,7 @@ export function ToolButton({ icon: Icon, label, selected, dirty, danger, hasChil
       onClick={onClick}
       aria-pressed={selected}
       aria-label={dirty ? `${label}, alterado` : hasChildren ? `${label}, tem opções` : label}
-      className="flex w-[72px] shrink-0 snap-start select-none touch-manipulation flex-col items-center gap-1 pt-1 transition-transform duration-[var(--dur-fast,100ms)] active:scale-[0.96]"
+      className="flex w-[72px] shrink-0 select-none touch-manipulation flex-col items-center gap-1 pt-1 transition-transform duration-[var(--dur-fast,100ms)] active:scale-[0.96]"
     >
       <span
         className={`relative flex h-11 w-11 items-center justify-center rounded-full transition-colors ${
