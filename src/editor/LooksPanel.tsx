@@ -22,6 +22,7 @@ import { getSelectedLayer, MAX_LAYERS, useEditorStore } from '../store/useEditor
 import { buildLookTools, type ToolItem } from '../tools/tools';
 import type { EffectLayer, FilmStockId, SavedPreset } from '../types/editor';
 import { FadeThumbImg } from '../ui/FadeThumbImg';
+import { PinnedStrip } from '../ui/PinnedStrip';
 import { Button, ChoiceChips, SegmentedControl } from '../ui/primitives';
 import { toast } from '../ui/toast';
 import {
@@ -207,9 +208,10 @@ export function LooksPanel({
   const compactCard = variant === 'mobile' && source === 'effects';
   const originalActive = !s.addingLayer && s.layers.length === 0;
   const cards: React.ReactNode[] = [];
-  // "Ver todos" opens the full catalog; it is the first card so the strip itself never hides looks.
-  if (source === 'films') {
-    cards.push(
+  // The action card of each source (Ver todos, Importar, Salvar receita) is pinned at the
+  // start of the strip, so it never needs a scroll back.
+  const lead: React.ReactNode =
+    source === 'films' ? (
       <LookCard
         key="all"
         label="Ver todos"
@@ -219,18 +221,13 @@ export function LooksPanel({
           onOpenCatalog();
         }}
       />
-    );
-  } else if (source === 'effects') {
-    cards.push(
-      <LookCard
-        key="all-effects"
-        label="Ver todos"
-        icon={Grid2x2}
-        compact={compactCard}
-        onClick={() => onOpenEffectsCatalog?.()}
-      />
-    );
-  }
+    ) : source === 'effects' ? (
+      <LookCard key="all-effects" label="Ver todos" icon={Grid2x2} compact={compactCard} onClick={() => onOpenEffectsCatalog?.()} />
+    ) : source === 'luts' ? (
+      <LookCard key="import" label="Importar" caption=".cube" icon={FileUp} onClick={onImportLut} />
+    ) : source === 'recipes' ? (
+      <LookCard key="save" label="Salvar receita" icon={Bookmark} onClick={onOpenRecipes} />
+    ) : null;
   if (source !== 'recipes') {
     cards.push(
       <LookCard
@@ -277,28 +274,23 @@ export function LooksPanel({
     }
   } else if (source === 'luts') {
     for (const l of luts) {
+      const active = lookMatches(selected, 'lut', l.id);
       cards.push(
         <LookCard
           key={l.id}
           label={l.name}
           caption={`${l.size}³`}
           thumb={thumbnails[`lut:${l.id}`]}
-          active={lookMatches(selected, 'lut', l.id)}
+          active={active}
           onClick={() => pick('lut', l.id, l.name, l.name)}
         />
       );
-    }
-    cards.push(<LookCard key="import" label="Importar" caption=".cube" icon={FileUp} onClick={onImportLut} />);
-    const activeLut = selected?.kind === 'lut' ? luts.find((l) => l.id === selected.lutId) : undefined;
-    if (activeLut && onDeleteLut) {
-      cards.push(
-        <LookCard
-          key="delete"
-          label="Apagar LUT"
-          icon={Trash2}
-          onClick={() => setPendingDeleteLut(activeLut)}
-        />
-      );
+      // "Apagar" sits right next to the LUT in use, not at the end of the strip.
+      if (active && onDeleteLut) {
+        cards.push(
+          <LookCard key="delete" label="Apagar LUT" icon={Trash2} onClick={() => setPendingDeleteLut(l)} />
+        );
+      }
     }
   } else {
     for (const p of [...s.customPresets, ...BUILTIN_PRESETS]) {
@@ -314,7 +306,6 @@ export function LooksPanel({
         />
       );
     }
-    cards.push(<LookCard key="save" label="Salvar receita" icon={Bookmark} onClick={onOpenRecipes} />);
   }
 
   const canAddLayer = !s.addingLayer && s.layers.length > 0 && s.layers.length < MAX_LAYERS;
@@ -435,7 +426,10 @@ export function LooksPanel({
         {contextLine}
         <SegmentedControl label="Tipo de look" value={source} options={sources} onChange={setSource} />
         {effectCategoryChips}
-        <div className="grid grid-cols-4 gap-x-2 gap-y-3">{cards}</div>
+        <div className="grid grid-cols-4 gap-x-2 gap-y-3">
+          {lead}
+          {cards}
+        </div>
         {selected && (
           <section className="space-y-3 border-t border-[var(--border-subtle)] pt-4">
             <div className="space-y-0.5">
@@ -472,12 +466,9 @@ export function LooksPanel({
         <SegmentedControl label="Tipo de look" value={source} options={sources} onChange={setSource} />
       </div>
       {effectCategoryChips}
-      <div
-        ref={stripRef}
-        className="dock-scroll dock-fade-right -mx-3 flex min-h-0 flex-1 items-start gap-2 overflow-x-auto px-3 pt-1"
-      >
+      <PinnedStrip ref={stripRef} lead={lead} gap="gap-2" inset="px-3" className="-mx-3 pt-1">
         {cards}
-      </div>
+      </PinnedStrip>
       {deleteLutDialog}
     </div>
   );

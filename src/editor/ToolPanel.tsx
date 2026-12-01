@@ -4,6 +4,7 @@ import { CurveEditor } from '../components/CurveEditor';
 import { ColorRow, SelectRow, SliderRow, TickDial, ToggleRow } from '../components/SliderControl';
 import { useEditorStore } from '../store/useEditorStore';
 import type { ToolItem, ToolValue } from '../tools/tools';
+import { PinnedStrip } from '../ui/PinnedStrip';
 import { ChoiceChips, SegmentedControl, ToolButton } from '../ui/primitives';
 
 export type PanelVariant = 'mobile' | 'desktop';
@@ -160,12 +161,15 @@ export function ToolPanel({ tools, variant, exit, trailing = [], emptyHint, scop
           <p className="w-full px-4 text-center text-[13px] text-[var(--ink-3)]">{emptyHint}</p>
         )}
       </div>
-      <div className="dock-scroll dock-fade-right flex min-h-0 flex-1 items-start gap-1 overflow-x-auto px-2">
-        {parent ? (
-          <ToolButton icon={ChevronLeft} label="Voltar" onClick={() => { setParentId(null); setSelectedId(parent.id); }} />
-        ) : (
-          exit && <ToolButton icon={ChevronLeft} label={exit.label} onClick={exit.onExit} />
-        )}
+      <PinnedStrip
+        lead={
+          parent ? (
+            <ToolButton icon={ChevronLeft} label="Voltar" onClick={() => { setParentId(null); setSelectedId(parent.id); }} />
+          ) : (
+            exit && <ToolButton icon={ChevronLeft} label={exit.label} onClick={exit.onExit} />
+          )
+        }
+      >
         {level.map((t) => (
           <ToolButton
             key={t.id}
@@ -178,7 +182,7 @@ export function ToolPanel({ tools, variant, exit, trailing = [], emptyHint, scop
             onClick={() => onTool(t)}
           />
         ))}
-      </div>
+      </PinnedStrip>
     </div>
   );
 }

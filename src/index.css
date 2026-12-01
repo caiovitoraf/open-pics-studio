@@ -228,6 +228,12 @@
   mask-image: linear-gradient(to right, #000 0%, #000 92%, transparent 100%);
 }
 
+/* Strip next to a pinned item: items fade out under it on the left, and at the right edge */
+.dock-fade-x {
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 12px, #000 92%, transparent 100%);
+  mask-image: linear-gradient(to right, transparent 0, #000 12px, #000 92%, transparent 100%);
+}
+
 /* ─── Kino Flux Native <dialog> Sheet ───────────────────────────────────── */
 @keyframes studio-sheet-in {
   from {
