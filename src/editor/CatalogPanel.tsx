@@ -110,7 +110,8 @@ export function CatalogPanel({
 
         {info}
 
-        <div className={`dock-fade-right ${mobile ? '-mx-3' : '-mx-4'}`}>
+        {/* A search covers every category, so on the phone the chips step aside for the results. */}
+        <div className={`dock-fade-right ${mobile ? '-mx-3' : '-mx-4'} ${mobile && query ? 'hidden' : ''}`}>
           <ChoiceChips
             label={categoryLabel}
             value={query ? '' : category}

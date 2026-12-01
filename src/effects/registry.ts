@@ -1102,6 +1102,8 @@ export function createLutLayer(
 }
 
 export function getLayerDisplayName(layer: EffectLayer): string {
+  const custom = layer.name?.trim();
+  if (custom) return custom;
   if (layer.kind === 'film' && layer.film) {
     return getFilmStockById(layer.film.stock).shortName;
   }

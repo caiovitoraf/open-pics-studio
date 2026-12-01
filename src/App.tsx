@@ -732,7 +732,8 @@ export function App() {
           <div
             className={`overflow-hidden border-t border-[var(--border-subtle)] ${
               (catalogOpen || effectsCatalogOpen) && editorTab === 'looks'
-                ? 'h-[min(52dvh,440px)]'
+                ? // Typing a search: the keyboard takes half the screen, so the results take most of the rest.
+                  'h-[min(52dvh,440px)] has-[input[type=search]:focus]:h-[72dvh]'
                 : 'h-[184px]'
             }`}
           >
@@ -746,7 +747,6 @@ export function App() {
         open={menuOpen}
         onClose={() => setMenuOpen(false)}
         onOpenRecipes={openRecipes}
-        onImportLut={openLutPicker}
         onShowShortcuts={() => setShortcutsOpen(true)}
         hasImage={hasImage}
       />

@@ -8,7 +8,6 @@ import {
   Download,
   Eraser,
   Eye,
-  FileUp,
   HelpCircle,
   ImagePlus,
   MoreHorizontal,
@@ -17,6 +16,7 @@ import {
   SplitSquareHorizontal,
   SplitSquareVertical,
   Undo2,
+  X,
   type LucideIcon,
 } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
@@ -36,8 +36,22 @@ interface TopBarProps {
 
 /** One row: Abrir · Desfazer · Refazer · Comparar (segurar) · ⋯ · Exportar. */
 export function TopBar({ onOpenPhoto, onOpenMenu, onExport, hasImage }: TopBarProps) {
-  const { canUndo, canRedo, undo, redo, comparing, setComparingHold, randomizeCreative, resetAll, hasEdits } = useEditorStore(
+  const {
+    canUndo,
+    canRedo,
+    undo,
+    redo,
+    comparing,
+    setComparingHold,
+    randomizeCreative,
+    resetAll,
+    hasEdits,
+    activeSnapshot,
+    toggleAB,
+  } = useEditorStore(
     useShallow((s) => ({
+      activeSnapshot: s.activeSnapshot,
+      toggleAB: s.toggleAB,
       randomizeCreative: s.randomizeCreative,
       resetAll: s.resetAll,
       hasEdits:
@@ -108,11 +122,33 @@ export function TopBar({ onOpenPhoto, onOpenMenu, onExport, hasImage }: TopBarPr
           onBlur={() => setComparingHold(false)}
         />
         <div className="flex-1" />
+        <button
+          type="button"
+          disabled={!hasImage}
+          aria-label={
+            activeSnapshot
+              ? `Vendo a versão ${activeSnapshot}. Toque para ver a ${activeSnapshot === 'A' ? 'B' : 'A'}`
+              : 'Guardar esta edição como versão A e comparar com outra'
+          }
+          title="Versões A e B"
+          onClick={() => {
+            const shown = toggleAB();
+            if (!activeSnapshot) toast('Versão A guardada. Edite à vontade e toque em A/B para alternar.');
+            else toast(`Versão ${shown}.`);
+          }}
+          className={`inline-flex h-11 w-11 shrink-0 select-none touch-manipulation items-center justify-center rounded-full text-[13px] font-semibold disabled:pointer-events-none disabled:opacity-30 ${
+            activeSnapshot ? 'bg-[var(--surface-2)] text-[var(--ink-3)]' : 'text-[var(--ink-2)] hover:bg-[var(--pill-bg)]'
+          } transition-[background-color,color,transform] duration-[var(--dur-fast,160ms)] [transition-timing-function:var(--ease-out,cubic-bezier(0.22,1,0.36,1))] active:duration-[var(--dur-press,100ms)] active:scale-[0.96] motion-reduce:transition-none motion-reduce:active:scale-100`}
+        >
+          <span className={activeSnapshot === 'A' ? 'text-[var(--accent)]' : ''}>A</span>
+          <span aria-hidden="true" className="px-px text-[var(--ink-3)]">/</span>
+          <span className={activeSnapshot === 'B' ? 'text-[var(--accent)]' : ''}>B</span>
+        </button>
         <IconButton
           icon={Dices}
           label="Explorar: combinação aleatória"
           disabled={!hasImage}
-          className="transition-[background-color,color,transform] duration-[var(--dur-fast,160ms)] [transition-timing-function:var(--ease-out,cubic-bezier(0.22,1,0.36,1))] active:duration-[var(--dur-press,100ms)] active:scale-[0.96] motion-reduce:transition-none motion-reduce:active:scale-100"
+          className="max-sm:hidden transition-[background-color,color,transform] duration-[var(--dur-fast,160ms)] [transition-timing-function:var(--ease-out,cubic-bezier(0.22,1,0.36,1))] active:duration-[var(--dur-press,100ms)] active:scale-[0.96] motion-reduce:transition-none motion-reduce:active:scale-100"
           onClick={() => {
             randomizeCreative();
             toast('Combinação aleatória aplicada.', { label: 'Desfazer', run: undo });
@@ -154,29 +190,25 @@ interface AppMenuProps {
   open: boolean;
   onClose: () => void;
   onOpenRecipes: () => void;
-  onImportLut: () => void;
   onShowShortcuts: () => void;
   hasImage: boolean;
 }
 
 /** "⋯" sheet: secondary actions, in plain words. */
-export function AppMenu({ open, onClose, onOpenRecipes, onImportLut, onShowShortcuts, hasImage }: AppMenuProps) {
+export function AppMenu({ open, onClose, onOpenRecipes, onShowShortcuts, hasImage }: AppMenuProps) {
   const s = useEditorStore(
     useShallow((st) => ({
       split: st.splitCompareEnabled,
       axis: st.splitAxis,
       histogram: st.showHistogram,
       copiedRecipe: st.copiedRecipe,
-      snapshotA: st.snapshotA,
-      snapshotB: st.snapshotB,
       activeSnapshot: st.activeSnapshot,
+      clearSnapshots: st.clearSnapshots,
       toggleSplitCompare: st.toggleSplitCompare,
       toggleSplitAxis: st.toggleSplitAxis,
       toggleHistogram: st.toggleHistogram,
       copyRecipe: st.copyRecipe,
       pasteRecipe: st.pasteRecipe,
-      saveSnapshot: st.saveSnapshot,
-      loadSnapshot: st.loadSnapshot,
       randomizeCreative: st.randomizeCreative,
       resetAll: st.resetAll,
       undo: st.undo,
@@ -202,11 +234,10 @@ export function AppMenu({ open, onClose, onOpenRecipes, onImportLut, onShowShort
     <StudioDialog open={open} onClose={onClose} title="Mais opções">
       <div className="space-y-4 pb-2">
         <MenuGroup>
-          <MenuItem icon={Bookmark} label="Receitas e sincronização" hint="Salvar, compartilhar por link ou QR" onClick={run(onOpenRecipes)} />
           <MenuItem
             icon={Copy}
             label="Copiar edição"
-            hint="Guarda looks e ajustes para aplicar em outra foto"
+            hint="Para colar em outra foto"
             disabled={!hasImage}
             onClick={run(() => {
               s.copyRecipe();
@@ -216,7 +247,7 @@ export function AppMenu({ open, onClose, onOpenRecipes, onImportLut, onShowShort
           <MenuItem
             icon={ClipboardPaste}
             label="Colar edição"
-            hint="Mantém o corte atual da foto"
+            hint="Mantém o corte desta foto"
             disabled={!hasImage || !s.copiedRecipe}
             onClick={run(() => {
               if (s.pasteRecipe()) {
@@ -224,6 +255,7 @@ export function AppMenu({ open, onClose, onOpenRecipes, onImportLut, onShowShort
               }
             })}
           />
+          <MenuItem icon={Bookmark} label="Receitas" hint="Salvar e compartilhar por link ou QR" onClick={run(onOpenRecipes)} />
           <MenuItem
             icon={Dices}
             label="Explorar"
@@ -234,51 +266,6 @@ export function AppMenu({ open, onClose, onOpenRecipes, onImportLut, onShowShort
               toast('Combinação aleatória aplicada.', { label: 'Desfazer', run: s.undo });
             })}
           />
-          <MenuItem icon={FileUp} label="Importar LUT .cube" disabled={!hasImage} onClick={run(onImportLut)} />
-        </MenuGroup>
-
-        <MenuGroup>
-          <div className="space-y-2 px-4 py-3">
-            <span className="block text-xs font-medium text-[var(--ink-3)]">Versões A / B</span>
-            <div className="grid grid-cols-2 gap-2">
-              {(['A', 'B'] as const).map((slot) => {
-                const hasSlot = slot === 'A' ? Boolean(s.snapshotA) : Boolean(s.snapshotB);
-                const isActive = s.activeSnapshot === slot;
-                return (
-                  <div key={slot} className="flex gap-1.5">
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      disabled={!hasImage}
-                      onClick={run(() => {
-                        s.saveSnapshot(slot);
-                        toast(`Versão ${slot} salva.`);
-                      })}
-                      className="flex-1 px-2 text-xs"
-                    >
-                      Salvar {slot}
-                    </Button>
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      disabled={!hasImage || !hasSlot}
-                      aria-pressed={isActive}
-                      onClick={run(() => {
-                        if (s.loadSnapshot(slot)) {
-                          toast(`Versão ${slot} aplicada.`, { label: 'Desfazer', run: s.undo });
-                        }
-                      })}
-                      className={`flex-1 px-2 text-xs ${
-                        isActive ? 'ring-2 ring-[var(--accent)] text-[var(--accent)]' : ''
-                      }`}
-                    >
-                      Usar {slot}
-                    </Button>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
         </MenuGroup>
 
         <MenuGroup>
@@ -297,6 +284,17 @@ export function AppMenu({ open, onClose, onOpenRecipes, onImportLut, onShowShort
             />
           )}
           <MenuSwitch icon={BarChart3} label="Histograma" checked={s.histogram} disabled={!hasImage} onChange={s.toggleHistogram} />
+          {s.activeSnapshot && (
+            <MenuItem
+              icon={X}
+              label="Parar de comparar A e B"
+              hint={`Fica a versão ${s.activeSnapshot}, que está na tela`}
+              onClick={run(() => {
+                s.clearSnapshots();
+                toast('Versões A e B descartadas.');
+              })}
+            />
+          )}
         </MenuGroup>
 
         <MenuGroup>

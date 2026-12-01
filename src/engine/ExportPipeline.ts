@@ -150,22 +150,9 @@ export function computeExportDimensions(
   let finalWidth = width;
   let finalHeight = height;
   if (options.borderEnabled) {
-    const padPx = Math.round(Math.max(width, height) * options.borderPadding);
-    const extraBottom = options.borderCaption ? Math.round(padPx * 0.75) : 0;
-    finalWidth = width + padPx * 2;
-    finalHeight = height + padPx * 2 + extraBottom;
-    if (options.borderRatio === '1:1') {
-      const side = Math.max(finalWidth, finalHeight);
-      finalWidth = side;
-      finalHeight = side;
-    } else if (options.borderRatio === '4:5') {
-      const targetRatio = 4 / 5;
-      if (finalWidth / finalHeight > targetRatio) {
-        finalHeight = Math.round(finalWidth / targetRatio);
-      } else {
-        finalWidth = Math.round(finalHeight * targetRatio);
-      }
-    }
+    const frame = computeFrameLayout(width, height, options, Number.POSITIVE_INFINITY);
+    finalWidth = frame.canvasW;
+    finalHeight = frame.canvasH;
   }
 
   return { width, height, finalWidth, finalHeight, baseWidth, baseHeight };
@@ -689,7 +676,17 @@ export interface FrameLayout {
   fontSize: number;
   captionY: number;
   maxCaptionWidth: number;
+  style: 'paper' | 'polaroid' | 'negative';
+  /** Negative only: one millimetre of 35 mm film, in frame pixels. */
+  unit: number;
+  /** Negative only: the strip runs left to right (perforations above and below). */
+  landscape: boolean;
 }
+
+/** Film base and the light coming through the perforations (as on a light table). */
+const NEGATIVE_BASE = '#17130f';
+const NEGATIVE_HOLE = '#efe9dc';
+const NEGATIVE_EDGE_PRINT = 'rgba(227,163,59,0.9)';
 
 /**
  * Geometry of the paper frame and its caption. Shared by the export and the on-screen
@@ -701,13 +698,20 @@ export function computeFrameLayout(
   options: ExportOptions,
   maxArea: number
 ): FrameLayout {
+  const style = options.frameStyle ?? 'paper';
+  if (style === 'negative') return computeNegativeLayout(scaledW, scaledH, options, maxArea);
+
   const padPx = Math.round(Math.max(scaledW, scaledH) * options.borderPadding);
-  const extraBottom = options.borderCaption ? Math.round(padPx * 0.75) : 0;
+  // Instant film: the same border on three sides and a wide strip below, where the caption goes.
+  const extraBottom =
+    style === 'polaroid' ? Math.round(padPx * 3.2) : options.borderCaption ? Math.round(padPx * 0.75) : 0;
 
   let canvasW = scaledW + padPx * 2;
   let canvasH = scaledH + padPx * 2 + extraBottom;
 
-  if (options.borderRatio === '1:1') {
+  if (style === 'polaroid') {
+    // The ratio choice is for the paper frame; an instant print keeps its own shape.
+  } else if (options.borderRatio === '1:1') {
     const side = Math.max(canvasW, canvasH);
     canvasW = side;
     canvasH = side;
@@ -729,12 +733,15 @@ export function computeFrameLayout(
   const drawExtraBottom = Math.round(extraBottom * ratioFit);
   const drawPadPx = Math.round(padPx * ratioFit);
   const drawX = Math.round((finalW - drawW) * 0.5);
-  const drawY = Math.round((finalH - drawH - drawExtraBottom) * 0.5);
+  const drawY = style === 'polaroid' ? drawPadPx : Math.round((finalH - drawH - drawExtraBottom) * 0.5);
 
   const fraction = CAPTION_SIZE_FRACTION[options.captionSize ?? 'medium'];
-  const fontSize = Math.max(10, Math.round(Math.max(finalW, finalH) * fraction));
+  const fontSize = Math.max(10, Math.round(Math.max(finalW, finalH) * fraction * (style === 'polaroid' ? 1.4 : 1)));
 
   return {
+    style,
+    unit: 0,
+    landscape: finalW >= finalH,
     canvasW: finalW,
     canvasH: finalH,
     drawX,
@@ -746,6 +753,104 @@ export function computeFrameLayout(
     captionY: drawY + drawH + (finalH - (drawY + drawH)) * 0.5,
     maxCaptionWidth: Math.max(64, finalW - drawPadPx * 2),
   };
+}
+
+/**
+ * 35 mm negative: the photo is one frame of a strip, perforations along the long side.
+ * Real proportions: a 36 × 24 mm frame on 35 mm film, 5.5 mm of film on each side of it.
+ */
+function computeNegativeLayout(
+  scaledW: number,
+  scaledH: number,
+  options: ExportOptions,
+  maxArea: number
+): FrameLayout {
+  const landscape = scaledW >= scaledH;
+  const unitRaw = Math.min(scaledW, scaledH) / 24;
+  const band = Math.round(unitRaw * 5.5);
+  const gap = Math.round(unitRaw * 2);
+  const rawW = landscape ? scaledW + gap * 2 : scaledW + band * 2;
+  const rawH = landscape ? scaledH + band * 2 : scaledH + gap * 2;
+  const safe = clampDimensionsToMaxArea(rawW, rawH, maxArea);
+  const fit = safe.width / Math.max(1, rawW);
+  const drawW = Math.max(1, Math.round(scaledW * fit));
+  const drawH = Math.max(1, Math.round(scaledH * fit));
+  const unit = unitRaw * fit;
+  const fraction = CAPTION_SIZE_FRACTION[options.captionSize ?? 'medium'];
+  return {
+    style: 'negative',
+    unit,
+    landscape,
+    canvasW: safe.width,
+    canvasH: safe.height,
+    drawX: Math.round((safe.width - drawW) * 0.5),
+    drawY: Math.round((safe.height - drawH) * 0.5),
+    drawW,
+    drawH,
+    padPx: Math.round(band * fit),
+    fontSize: Math.max(10, Math.round(Math.max(safe.width, safe.height) * fraction)),
+    captionY: 0,
+    maxCaptionWidth: Math.max(64, (landscape ? safe.width : safe.height) * 0.45),
+  };
+}
+
+/** Everything of the frame that goes under the photo: paper, or film base with perforations. */
+export function drawFrameBase(
+  ctx: CanvasRenderingContext2D,
+  layout: FrameLayout,
+  recipe: EditorRecipe,
+  options: ExportOptions
+): void {
+  if (layout.style !== 'negative') {
+    ctx.fillStyle = options.borderColor;
+    ctx.fillRect(0, 0, layout.canvasW, layout.canvasH);
+    return;
+  }
+  ctx.fillStyle = NEGATIVE_BASE;
+  ctx.fillRect(0, 0, layout.canvasW, layout.canvasH);
+
+  // Draw in strip space: x along the film, y across it (0 and `across` are the film edges).
+  const length = layout.landscape ? layout.canvasW : layout.canvasH;
+  const across = layout.landscape ? layout.canvasH : layout.canvasW;
+  const u = layout.unit;
+  ctx.save();
+  if (!layout.landscape) {
+    ctx.translate(layout.canvasW, 0);
+    ctx.rotate(Math.PI / 2);
+  }
+
+  // Perforations: 4.75 mm pitch, 1.98 × 2.79 mm, 2.01 mm in from each edge.
+  const pitch = 4.75 * u;
+  const holeLen = 1.98 * u;
+  const holeAcross = 2.79 * u;
+  const inset = 2.01 * u;
+  const radius = Math.min(0.5 * u, holeLen / 2);
+  const count = Math.floor(length / pitch);
+  const start = (length - count * pitch) / 2 + (pitch - holeLen) / 2;
+  ctx.fillStyle = NEGATIVE_HOLE;
+  for (let i = 0; i < count; i++) {
+    const x = start + i * pitch;
+    for (const y of [inset, across - inset - holeAcross]) {
+      ctx.beginPath();
+      if (typeof ctx.roundRect === 'function') ctx.roundRect(x, y, holeLen, holeAcross, radius);
+      else ctx.rect(x, y, holeLen, holeAcross);
+      ctx.fill();
+    }
+  }
+
+  // Edge printing in the strip outside the perforations: frame numbers, and the caption if on.
+  ctx.fillStyle = NEGATIVE_EDGE_PRINT;
+  ctx.font = `600 ${Math.max(6, Math.round(u * 1.15))}px ${CAPTION_FONT_FAMILIES.mono}`;
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'center';
+  const nearY = inset / 2;
+  const farY = across - inset / 2;
+  ctx.fillText('24', length * 0.3, farY);
+  ctx.fillText('\u25B8 24A', length * 0.7, farY);
+  if (options.borderCaption) {
+    ctx.fillText(resolveFrameCaption(recipe, options, layout), length * 0.5, nearY, layout.maxCaptionWidth);
+  }
+  ctx.restore();
 }
 
 export function resolveFrameCaption(
@@ -763,7 +868,7 @@ export function drawFrameCaption(
   recipe: EditorRecipe,
   options: ExportOptions
 ): void {
-  if (!options.borderCaption) return;
+  if (!options.borderCaption || layout.style === 'negative') return;
   ctx.fillStyle =
     options.borderColor === '#0a0a0d' ? 'rgba(243,243,246,0.58)' : 'rgba(20,20,26,0.58)';
   const family = CAPTION_FONT_FAMILIES[options.captionFont ?? 'mono'];
@@ -807,8 +912,7 @@ function composeFinalOutputCanvas(
   c.width = layout.canvasW;
   c.height = layout.canvasH;
   const ctx = get2DContextOrThrow(c);
-  ctx.fillStyle = options.borderColor;
-  ctx.fillRect(0, 0, layout.canvasW, layout.canvasH);
+  drawFrameBase(ctx, layout, recipe, options);
   ctx.imageSmoothingEnabled = !isCrisp;
   if (!isCrisp) ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(rendered, layout.drawX, layout.drawY, layout.drawW, layout.drawH);

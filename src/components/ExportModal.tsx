@@ -14,6 +14,7 @@ import {
   computeExportDimensions,
   computeFrameLayout,
   copyPromiseToClipboard,
+  drawFrameBase,
   drawFrameCaption,
   isWebpEncodingSupported,
   renderFullResolutionExport,
@@ -105,8 +106,7 @@ function FramePreview({
       if (!ctx) return;
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.scale((cssW * dpr) / layout.canvasW, (cssH * dpr) / layout.canvasH);
-      ctx.fillStyle = options.borderColor;
-      ctx.fillRect(0, 0, layout.canvasW, layout.canvasH);
+      drawFrameBase(ctx, layout, recipe, options);
       if (thumb) {
         ctx.imageSmoothingEnabled = true;
         ctx.imageSmoothingQuality = 'high';
@@ -164,6 +164,7 @@ function ExportModalInner({ imageSource, luts, previewThumbUrl, onToast }: Expor
   const recipe = useEditorStore((s) => s.recipe);
   const soloLayerId = useEditorStore((s) => s.soloLayerId);
   const options = useEditorStore((s) => s.exportOptions);
+  const frameStyle = options.frameStyle ?? 'paper';
   const updateOptions = useEditorStore((s) => s.updateExportOptions);
 
   const [busy, setBusy] = useState(false);
@@ -490,8 +491,13 @@ function ExportModalInner({ imageSource, luts, previewThumbUrl, onToast }: Expor
         {/* Spec Summary */}
         <div className="flex items-center justify-between gap-3 rounded-[var(--radius-card)] bg-[var(--surface-2)] p-3.5">
           <div className="flex min-w-0 items-center gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[var(--radius-card)] bg-[var(--surface-3)] text-[var(--accent)]">
-              <ImageIcon className="h-5 w-5" strokeWidth={1.75} aria-hidden="true" />
+            {/* The edited photo as it will be saved (same capture as the frame preview). */}
+            <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-[var(--radius-control)] bg-[var(--surface-3)] text-[var(--accent)]">
+              {previewThumbUrl ? (
+                <img src={previewThumbUrl} alt="Prévia da foto editada" className="max-h-full max-w-full object-contain" />
+              ) : (
+                <ImageIcon className="h-5 w-5" strokeWidth={1.75} aria-hidden="true" />
+              )}
             </div>
             <div className="min-w-0">
               <div className="font-mono-num text-sm font-bold text-[var(--ink-1)]">
@@ -615,7 +621,20 @@ function ExportModalInner({ imageSource, luts, previewThumbUrl, onToast }: Expor
                 thumbUrl={previewThumbUrl}
               />
 
+              <SegmentedControl
+                label="Tipo de moldura"
+                value={frameStyle}
+                options={[
+                  { value: 'paper', label: 'Papel' },
+                  { value: 'polaroid', label: 'Instantânea' },
+                  { value: 'negative', label: 'Negativo' },
+                ]}
+                onChange={(v) => updateOptions({ frameStyle: v as NonNullable<ExportOptions['frameStyle']> })}
+                className="bg-[var(--surface-1)]"
+              />
+
               {/* Paper Swatches */}
+              {frameStyle !== 'negative' && (
               <div className="grid grid-cols-3 gap-2">
                 {PAPER_SWATCHES.map((sw) => {
                   const sel = options.borderColor === sw.color;
@@ -641,8 +660,10 @@ function ExportModalInner({ imageSource, luts, previewThumbUrl, onToast }: Expor
                   );
                 })}
               </div>
+              )}
 
-              {/* Frame Ratio */}
+              {/* Frame Ratio: only the paper frame can be squared */}
+              {frameStyle === 'paper' && (
               <SegmentedControl
                 label="Proporção da moldura"
                 value={options.borderRatio}
@@ -654,7 +675,9 @@ function ExportModalInner({ imageSource, luts, previewThumbUrl, onToast }: Expor
                 onChange={(v) => updateOptions({ borderRatio: v as ExportOptions['borderRatio'] })}
                 className="bg-[var(--surface-1)]"
               />
+              )}
 
+              {frameStyle !== 'negative' && (
               <SliderRow
                 label="Margem"
                 value={Math.round(options.borderPadding * 100)}
@@ -665,6 +688,7 @@ function ExportModalInner({ imageSource, luts, previewThumbUrl, onToast }: Expor
                 defaultValue={6}
                 onChange={(v) => updateOptions({ borderPadding: v / 100 })}
               />
+              )}
 
               <ToggleRow
                 label="Legenda"

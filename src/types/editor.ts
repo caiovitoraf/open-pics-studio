@@ -272,6 +272,8 @@ export interface EffectLayer {
   film?: FilmLayerParams;
   lutId?: string | null;
   lutName?: string | null;
+  /** Name the person gave the layer; empty means the look's own name. */
+  name?: string;
 }
 
 export interface PostSettings {
@@ -305,7 +307,17 @@ export interface PostSettings {
   vignetteRadius: number; // 0.15 to 0.95
 }
 
-export type AspectRatioPreset = 'original' | '1:1' | '4:5' | '9:16' | '3:2' | '16:9' | '2.39:1';
+export type AspectRatioPreset =
+  | 'original'
+  | '1:1'
+  | '4:5'
+  | '5:4'
+  | '9:16'
+  | '16:9'
+  | '2:3'
+  | '3:2'
+  | '1:2.39'
+  | '2.39:1';
 
 export interface CropSettings {
   aspect: AspectRatioPreset;
@@ -352,6 +364,8 @@ export interface ExportOptions {
   scaleMode: '1x' | '2x-crisp' | 'custom';
   customWidth?: number;
   borderEnabled: boolean;
+  /** paper: even border · polaroid: thick bottom edge · negative: 35 mm strip with perforations */
+  frameStyle?: 'paper' | 'polaroid' | 'negative';
   borderColor: '#ffffff' | '#f4f1ea' | '#0a0a0d';
   borderRatio: 'auto' | '4:5' | '1:1';
   borderPadding: number; // 0.03 to 0.15

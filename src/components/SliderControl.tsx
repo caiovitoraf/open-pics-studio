@@ -21,6 +21,7 @@ import {
   visibleTicks,
 } from './rulerMath';
 import { prefersReducedMotion } from '../ui/motion';
+import { hintOnce } from '../ui/toast';
 
 interface SliderRowProps {
   label: string;
@@ -551,6 +552,8 @@ export function TickDial({
       if (drag.committed) onEndDragRef.current?.();
       return;
     }
+
+    if (defaultValue !== undefined) hintOnce('dial-reset', 'Dica: toque duas vezes na régua para voltar ao padrão.');
 
     const now = performance.now();
     const samples = drag.samples;

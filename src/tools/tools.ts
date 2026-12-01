@@ -26,6 +26,7 @@ import {
   Lightbulb,
   Moon,
   Palette,
+  Pencil,
   Pipette,
   Rainbow,
   RotateCcw,
@@ -578,6 +579,7 @@ export interface LayerStackActions {
   moveUp?: () => void;
   moveDown?: () => void;
   duplicate?: () => void;
+  rename?: () => void;
   toggleSolo: () => void;
   isSolo: boolean;
   remove: () => void;
@@ -636,6 +638,7 @@ export function buildLayerTools(layer: EffectLayer, a: LayerActions, stack: Laye
   if (stack.moveUp) tools.push({ id: 'stack.up', label: 'Subir', icon: ArrowUp, kind: 'action', dirty: false, apply: stack.moveUp });
   if (stack.moveDown) tools.push({ id: 'stack.down', label: 'Descer', icon: ArrowDown, kind: 'action', dirty: false, apply: stack.moveDown });
   if (stack.duplicate) tools.push({ id: 'stack.dup', label: 'Duplicar', icon: Copy, kind: 'action', dirty: false, apply: stack.duplicate });
+  if (stack.rename) tools.push({ id: 'stack.rename', label: 'Renomear', icon: Pencil, kind: 'action', dirty: Boolean(layer.name), apply: stack.rename });
   tools.push(
     { id: 'stack.solo', label: stack.isSolo ? 'Ver todas' : 'Ver só esta', icon: stack.isSolo ? Layers : Eye, kind: 'action', dirty: stack.isSolo, apply: stack.toggleSolo },
     { id: 'stack.remove', label: 'Remover', icon: Trash2, kind: 'action', dirty: false, danger: true, apply: stack.remove }

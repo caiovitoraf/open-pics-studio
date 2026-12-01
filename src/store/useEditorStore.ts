@@ -199,6 +199,9 @@ interface EditorState {
   toggleLayerEnabled: (id: string) => void;
   toggleSoloLayer: (id: string) => void;
   moveLayer: (id: string, dir: 'up' | 'down') => void;
+  /** Drag to reorder: moves the layer to `toIndex` (bottom = 0) as one undo step. */
+  reorderLayer: (id: string, toIndex: number) => void;
+  renameLayer: (id: string, name: string) => void;
   duplicateLayer: (id: string) => boolean;
   removeLayer: (id: string) => void;
   removeLayersByLutId: (lutId: string) => void;
@@ -233,6 +236,12 @@ interface EditorState {
   activeSnapshot: 'A' | 'B' | null;
   saveSnapshot: (slot: 'A' | 'B') => void;
   loadSnapshot: (slot: 'A' | 'B') => boolean;
+  /**
+   * One-button A/B: the first tap keeps the current edit as A and goes on editing B; each next
+   * tap saves the version on screen and shows the other one. Returns the version now shown.
+   */
+  toggleAB: () => 'A' | 'B';
+  clearSnapshots: () => void;
   eyedropperActive: boolean;
   setEyedropperActive: (active: boolean) => void;
   stageZoom: number;
@@ -257,6 +266,7 @@ function createDefaultExportOptions(): ExportOptions {
     scaleMode: '1x',
     customWidth: 2400,
     borderEnabled: false,
+    frameStyle: 'paper',
     borderColor: '#f4f1ea',
     borderRatio: 'auto',
     borderPadding: 0.06,
@@ -511,6 +521,31 @@ export const useEditorStore = create<EditorState>((set, get) => {
       set({ ...pushHistory(recipe), recipe: { ...recipe, layers } });
     },
 
+    reorderLayer: (id, toIndex) => {
+      const { recipe } = get();
+      const idx = recipe.layers.findIndex((l) => l.id === id);
+      const target = Math.max(0, Math.min(recipe.layers.length - 1, toIndex));
+      if (idx < 0 || target === idx) return;
+      const layers = [...recipe.layers];
+      const [item] = layers.splice(idx, 1);
+      layers.splice(target, 0, item);
+      set({ ...pushHistory(recipe), recipe: { ...recipe, layers } });
+    },
+
+    renameLayer: (id, name) => {
+      const { recipe } = get();
+      const clean = name.trim().slice(0, 40);
+      const layer = recipe.layers.find((l) => l.id === id);
+      if (!layer || (layer.name ?? '') === clean) return;
+      set({
+        ...pushHistory(recipe),
+        recipe: {
+          ...recipe,
+          layers: recipe.layers.map((l) => (l.id === id ? { ...l, name: clean || undefined } : l)),
+        },
+      });
+    },
+
     duplicateLayer: (id) => {
       const { recipe } = get();
       if (recipe.layers.length >= MAX_LAYERS) return false;
@@ -731,6 +766,25 @@ export const useEditorStore = create<EditorState>((set, get) => {
         set({ snapshotB: snap, activeSnapshot: 'B' });
       }
     },
+    toggleAB: () => {
+      const st = get();
+      const current = cloneRecipe(st.recipe);
+      if (!st.activeSnapshot || !st.snapshotA) {
+        set({ snapshotA: current, snapshotB: null, activeSnapshot: 'B' });
+        return 'B';
+      }
+      const other = st.activeSnapshot === 'A' ? 'B' : 'A';
+      set(st.activeSnapshot === 'A' ? { snapshotA: current } : { snapshotB: current });
+      const target = other === 'A' ? get().snapshotA : get().snapshotB;
+      if (!target) {
+        // B was never kept yet: it is the edit on screen right now.
+        set({ activeSnapshot: other });
+        return other;
+      }
+      get().loadSnapshot(other);
+      return other;
+    },
+    clearSnapshots: () => set({ snapshotA: null, snapshotB: null, activeSnapshot: null }),
     loadSnapshot: (slot) => {
       const st = get();
       const target = slot === 'A' ? st.snapshotA : st.snapshotB;

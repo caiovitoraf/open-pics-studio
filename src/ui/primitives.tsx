@@ -35,7 +35,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
     <button
       ref={ref}
       type={type}
-      className={`inline-flex shrink-0 select-none touch-manipulation items-center justify-center gap-2 rounded-[var(--radius-control)] font-semibold transition-[filter,background-color] disabled:pointer-events-none disabled:opacity-40 ${VARIANT[variant]} ${SIZE[size]} ${block ? 'w-full' : ''} ${className}`}
+      className={`inline-flex select-none touch-manipulation items-center justify-center gap-2 rounded-[var(--radius-control)] font-semibold transition-[filter,background-color] disabled:pointer-events-none disabled:opacity-40 ${VARIANT[variant]} ${SIZE[size]} ${block ? 'w-full min-w-0 shrink' : 'shrink-0'} ${className}`}
       {...rest}
     >
       {Icon && <Icon className="h-[18px] w-[18px]" strokeWidth={1.75} aria-hidden="true" />}

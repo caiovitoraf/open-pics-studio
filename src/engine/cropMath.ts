@@ -17,9 +17,12 @@ export interface CropGeometry {
 const ASPECT_MAP: Record<Exclude<AspectRatioPreset, 'original'>, number> = {
   '1:1': 1,
   '4:5': 4 / 5,
+  '5:4': 5 / 4,
   '9:16': 9 / 16,
-  '3:2': 3 / 2,
   '16:9': 16 / 9,
+  '2:3': 2 / 3,
+  '3:2': 3 / 2,
+  '1:2.39': 1 / 2.39,
   '2.39:1': 2.39,
 };
 

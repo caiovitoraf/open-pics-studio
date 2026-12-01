@@ -38,3 +38,19 @@ export const useToast = create<ToastState>((set) => ({
 }));
 
 export const toast = (message: string, action?: ToastMessage['action']) => useToast.getState().show(message, action);
+
+/**
+ * Teaches a hidden gesture once per device: shown the first time it is useful, never again.
+ * Skipped while a toast with an action ("Desfazer") is up, so it never hides an undo.
+ */
+export function hintOnce(key: string, message: string): void {
+  try {
+    const storageKey = `openpics-hint:${key}`;
+    if (localStorage.getItem(storageKey)) return;
+    if (useToast.getState().current?.action) return;
+    localStorage.setItem(storageKey, '1');
+    toast(message);
+  } catch {
+    // Private mode without storage: no hints.
+  }
+}

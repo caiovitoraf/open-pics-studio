@@ -64,9 +64,12 @@ const VALID_ASPECTS = new Set<AspectRatioPreset>([
   'original',
   '1:1',
   '4:5',
+  '5:4',
   '9:16',
-  '3:2',
   '16:9',
+  '2:3',
+  '3:2',
+  '1:2.39',
   '2.39:1',
 ]);
 const VALID_MASK_MODES = new Set<MaskSettings['mode']>(['none', 'radial', 'linear', 'luma']);
@@ -394,6 +397,7 @@ export function normalizeRecipe(raw: unknown): EditorRecipe {
       opacity: clampOpacity(l.opacity),
       blendMode: safeBlend(l.blendMode),
       mask: sanitizeMask(l.mask),
+      name: typeof l.name === 'string' && l.name.trim() ? l.name.trim().slice(0, 40) : undefined,
     };
 
     if (

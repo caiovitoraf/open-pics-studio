@@ -135,15 +135,30 @@ export const MASK_MODE_LABELS: Record<MaskSettings['mode'], string> = {
   luma: 'Luz',
 };
 
-export const CROP_ASPECT_OPTIONS: { value: CropSettings['aspect']; label: string }[] = [
-  { value: 'original', label: 'Original' },
-  { value: '1:1', label: '1:1' },
-  { value: '4:5', label: '4:5' },
-  { value: '9:16', label: '9:16' },
-  { value: '3:2', label: '3:2' },
-  { value: '16:9', label: '16:9' },
-  { value: '2.39:1', label: '2.39:1' },
+/** Each crop shape as [standing, lying]. The panel shows one side and a button turns them all. */
+export const CROP_ASPECT_PAIRS: [CropSettings['aspect'], CropSettings['aspect']][] = [
+  ['4:5', '5:4'],
+  ['2:3', '3:2'],
+  ['9:16', '16:9'],
+  ['1:2.39', '2.39:1'],
 ];
+
+export function isPortraitAspect(aspect: CropSettings['aspect']): boolean | null {
+  for (const [portrait, landscape] of CROP_ASPECT_PAIRS) {
+    if (aspect === portrait) return true;
+    if (aspect === landscape) return false;
+  }
+  return null;
+}
+
+/** The same shape turned 90°, or the aspect itself for Original and 1:1. */
+export function turnAspect(aspect: CropSettings['aspect']): CropSettings['aspect'] {
+  for (const [portrait, landscape] of CROP_ASPECT_PAIRS) {
+    if (aspect === portrait) return landscape;
+    if (aspect === landscape) return portrait;
+  }
+  return aspect;
+}
 
 /** Clean PT-BR short codes for Mobile TickDial chips (replaces ugly English 5-char slices like STREA/RANDO/DISTO) */
 const PARAM_SHORT_LABELS_PT: Record<string, string> = {

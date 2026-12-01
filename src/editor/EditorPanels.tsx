@@ -6,9 +6,12 @@ import {
   FileUp,
   FlipHorizontal2,
   FlipVertical2,
+  GripVertical,
   Layers,
   Plus,
   RotateCcw,
+  RectangleHorizontal,
+  RectangleVertical,
   RotateCw,
   SlidersHorizontal,
   Sparkles,
@@ -18,7 +21,8 @@ import {
 import { useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { TickDial } from '../components/SliderControl';
-import { CROP_ASPECT_OPTIONS } from '../effects/controlSchemas';
+import { StudioDialog } from '../components/StudioDialog';
+import { CROP_ASPECT_PAIRS, isPortraitAspect, turnAspect } from '../effects/controlSchemas';
 import { getLayerDisplayName } from '../effects/registry';
 import { computeCropGeometry } from '../engine/cropMath';
 import type { StoredLutRecord } from '../engine/lutStorage';
@@ -305,15 +309,6 @@ function TexturePanel({ variant }: { variant: PanelVariant }) {
   );
 }
 
-const ASPECT_LABELS: Record<CropSettings['aspect'], string> = {
-  original: 'Original',
-  '1:1': '1:1',
-  '4:5': '4:5',
-  '9:16': '9:16',
-  '3:2': '3:2',
-  '16:9': '16:9',
-  '2.39:1': '2.39:1',
-};
 
 function CropPanel({ variant, imageMeta }: { variant: PanelVariant; imageMeta: LoadedImageMeta | null }) {
   const { crop, updateCrop, resetCrop, commitSnapshot, beginGesture, endGesture, undo } = useEditorStore(
@@ -332,13 +327,34 @@ function CropPanel({ variant, imageMeta }: { variant: PanelVariant; imageMeta: L
     commitSnapshot();
     updateCrop(patch);
   };
-  const options = CROP_ASPECT_OPTIONS.map((o) => ({ value: o.value, label: ASPECT_LABELS[o.value] ?? o.label }));
+  // Shapes follow the photo (standing photo → standing shapes) until the person turns them.
+  const [portraitPick, setPortraitPick] = useState<boolean | null>(null);
+  const photoPortrait = out ? out.outHeight > out.outWidth : false;
+  const portrait = isPortraitAspect(crop.aspect) ?? portraitPick ?? photoPortrait;
+  const options = [
+    { value: 'original' as const, label: 'Original' },
+    { value: '1:1' as const, label: '1:1' },
+    ...CROP_ASPECT_PAIRS.map(([p, l]) => {
+      const value = portrait ? p : l;
+      return { value, label: value.replace('.', ',') };
+    }),
+  ];
+  const turnShapes = () => {
+    setPortraitPick(!portrait);
+    const turned = turnAspect(crop.aspect);
+    if (turned !== crop.aspect) change({ aspect: turned, panX: 0, panY: 0 });
+  };
 
   const actions = (
     <div className="flex h-11 items-center gap-1 px-3">
       <IconButton icon={RotateCw} label="Girar 90°" onClick={() => change({ quarterTurns: (crop.quarterTurns + 1) % 4 })} />
       <IconButton icon={FlipHorizontal2} label="Espelhar na horizontal" active={crop.flipH} aria-pressed={crop.flipH} onClick={() => change({ flipH: !crop.flipH })} />
       <IconButton icon={FlipVertical2} label="Espelhar na vertical" active={crop.flipV} aria-pressed={crop.flipV} onClick={() => change({ flipV: !crop.flipV })} />
+      <IconButton
+        icon={portrait ? RectangleHorizontal : RectangleVertical}
+        label={portrait ? 'Proporções deitadas' : 'Proporções em pé'}
+        onClick={turnShapes}
+      />
       <span className="font-mono-num ml-auto text-xs text-[var(--ink-3)]">{out ? `${out.outWidth} × ${out.outHeight} px` : ''}</span>
       <IconButton
         icon={RotateCcw}
@@ -414,6 +430,8 @@ function LayersPanel({
       toggleLayerEnabled: st.toggleLayerEnabled,
       toggleSoloLayer: st.toggleSoloLayer,
       moveLayer: st.moveLayer,
+      reorderLayer: st.reorderLayer,
+      renameLayer: st.renameLayer,
       duplicateLayer: st.duplicateLayer,
       removeLayer: st.removeLayer,
       updateLayer: st.updateLayer,
@@ -424,6 +442,10 @@ function LayersPanel({
     }))
   );
   const [detail, setDetail] = useState(false);
+  const [renaming, setRenaming] = useState<EffectLayer | null>(null);
+  const [draftName, setDraftName] = useState('');
+  // Drag to reorder: the row follows the finger, the others make room, one undo step on drop.
+  const [drag, setDrag] = useState<{ id: string; from: number; startY: number; dy: number; rowH: number } | null>(null);
   const selected = getSelectedLayer(s.layers, s.selectedLayerId);
   const full = s.layers.length >= MAX_LAYERS;
 
@@ -439,12 +461,58 @@ function LayersPanel({
     toast(`Camada "${getLayerDisplayName(layer)}" removida.`, { label: 'Desfazer', run: s.undo });
   };
 
+  const openRename = (layer: EffectLayer) => {
+    setDraftName(layer.name ?? '');
+    setRenaming(layer);
+  };
+  const saveRename = () => {
+    if (renaming) s.renameLayer(renaming.id, draftName);
+    setRenaming(null);
+  };
+  const renameDialog = (
+    <StudioDialog
+      open={Boolean(renaming)}
+      onClose={() => setRenaming(null)}
+      title="Renomear camada"
+      footer={
+        <div className="flex gap-2">
+          <Button variant="secondary" block onClick={() => setRenaming(null)}>
+            Cancelar
+          </Button>
+          <Button variant="primary" block onClick={saveRename}>
+            Salvar
+          </Button>
+        </div>
+      }
+    >
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          saveRename();
+        }}
+        className="space-y-2"
+      >
+        <input
+          autoFocus
+          value={draftName}
+          maxLength={40}
+          onChange={(e) => setDraftName(e.target.value)}
+          placeholder={renaming ? getLayerDisplayName({ ...renaming, name: undefined }) : ''}
+          aria-label="Nome da camada"
+          className="h-11 w-full rounded-[var(--radius-control)] bg-[var(--surface-2)] px-3 text-base text-[var(--ink-1)] outline-none placeholder:text-[var(--ink-3)] focus:ring-2 focus:ring-[var(--accent)] lg:text-sm"
+        />
+        <p className="text-xs text-[var(--ink-3)]">Deixe vazio para usar o nome do look.</p>
+      </form>
+    </StudioDialog>
+  );
+
   const layerTools = (layer: EffectLayer): ToolItem[] => {
     const idx = s.layers.findIndex((l) => l.id === layer.id);
     return buildLayerTools(layer, s, {
       moveUp: idx < s.layers.length - 1 ? () => s.moveLayer(layer.id, 'up') : undefined,
       moveDown: idx > 0 ? () => s.moveLayer(layer.id, 'down') : undefined,
       duplicate: full ? undefined : () => s.duplicateLayer(layer.id),
+      rename: () => openRename(layer),
       toggleSolo: () => s.toggleSoloLayer(layer.id),
       isSolo: s.soloLayerId === layer.id,
       remove: () => removeLayer(layer),
@@ -469,20 +537,36 @@ function LayersPanel({
 
   if (variant === 'mobile' && detail && selected) {
     return (
-      <ToolPanel
-        variant="mobile"
-        tools={layerTools(selected)}
-        scopeKey={selected.id}
-        exit={{ label: 'Camadas', onExit: () => setDetail(false) }}
-      />
+      <>
+        <ToolPanel
+          variant="mobile"
+          tools={layerTools(selected)}
+          scopeKey={selected.id}
+          exit={{ label: 'Camadas', onExit: () => setDetail(false) }}
+        />
+        {renameDialog}
+      </>
     );
   }
 
   const ordered = [...s.layers].reverse();
+  const canDrag = ordered.length > 1;
+  // Where the dragged row would land (in list order, top = 0) and how far each row shifts.
+  const dragTarget = drag
+    ? Math.max(0, Math.min(ordered.length - 1, drag.from + Math.round(drag.dy / drag.rowH)))
+    : -1;
+  const rowShift = (pos: number): number => {
+    if (!drag) return 0;
+    if (pos === drag.from) return drag.dy;
+    if (drag.from < dragTarget && pos > drag.from && pos <= dragTarget) return -drag.rowH;
+    if (drag.from > dragTarget && pos < drag.from && pos >= dragTarget) return drag.rowH;
+    return 0;
+  };
   const list = (
     <ul className="space-y-1" aria-label="Camadas, a de cima primeiro">
-      {ordered.map((layer) => {
+      {ordered.map((layer, pos) => {
         const idx = s.layers.findIndex((l) => l.id === layer.id);
+        const dragging = drag?.id === layer.id;
         const sel = selected?.id === layer.id;
         const thumbKey =
           layer.kind === 'film' && layer.film
@@ -494,19 +578,64 @@ function LayersPanel({
                 : '';
         const kindLabel = layer.kind === 'film' ? 'Filme' : layer.kind === 'effect' ? 'Efeito' : 'LUT';
         return (
-          <li key={layer.id}>
+          <li
+            key={layer.id}
+            style={drag ? { transform: `translateY(${rowShift(pos)}px)` } : undefined}
+            className={`relative ${
+              dragging
+                ? 'z-10'
+                : drag
+                  ? 'transition-transform duration-[var(--dur-fast,160ms)] [transition-timing-function:var(--ease-out,cubic-bezier(0.22,1,0.36,1))] motion-reduce:transition-none'
+                  : ''
+            }`}
+          >
             <div
-              className={`flex items-center gap-2 rounded-[var(--radius-control)] pr-1 ${
-                sel ? 'bg-[var(--surface-3)]' : 'hover:bg-[var(--pill-bg)]'
-              }`}
+              className={`flex items-center gap-1 rounded-[var(--radius-control)] pr-1 ${
+                sel || dragging ? 'bg-[var(--surface-3)]' : 'hover:bg-[var(--pill-bg)]'
+              } ${canDrag ? '' : 'pl-1.5'}`}
             >
+              {canDrag && (
+                <span
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`Mover ${getLayerDisplayName(layer)}: arraste, ou use as setas`}
+                  className="flex h-11 w-8 shrink-0 cursor-grab touch-none items-center justify-center text-[var(--ink-3)] active:cursor-grabbing"
+                  onPointerDown={(e) => {
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                    const row = e.currentTarget.closest('li');
+                    setDrag({ id: layer.id, from: pos, startY: e.clientY, dy: 0, rowH: (row?.offsetHeight ?? 52) + 4 });
+                  }}
+                  onPointerMove={(e) => {
+                    if (!drag || drag.id !== layer.id) return;
+                    setDrag({ ...drag, dy: e.clientY - drag.startY });
+                  }}
+                  onPointerUp={() => {
+                    if (drag && drag.id === layer.id && dragTarget !== drag.from) {
+                      s.reorderLayer(layer.id, ordered.length - 1 - dragTarget);
+                    }
+                    setDrag(null);
+                  }}
+                  onPointerCancel={() => setDrag(null)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'ArrowUp' && idx < s.layers.length - 1) {
+                      e.preventDefault();
+                      s.moveLayer(layer.id, 'up');
+                    } else if (e.key === 'ArrowDown' && idx > 0) {
+                      e.preventDefault();
+                      s.moveLayer(layer.id, 'down');
+                    }
+                  }}
+                >
+                  <GripVertical className="h-5 w-5" strokeWidth={1.75} aria-hidden="true" />
+                </span>
+              )}
               <button
                 type="button"
                 onClick={() => {
                   s.selectLayer(layer.id);
                   setDetail(true);
                 }}
-                className="flex min-w-0 flex-1 items-center gap-3 p-1.5 text-left"
+                className="flex min-w-0 flex-1 items-center gap-3 py-1.5 pr-1.5 text-left"
                 aria-current={sel}
               >
                 <span className="block h-10 w-10 shrink-0 overflow-hidden rounded-lg bg-[var(--surface-2)]">
@@ -570,6 +699,7 @@ function LayersPanel({
   if (variant === 'desktop') {
     return (
       <div className="space-y-4">
+        {renameDialog}
         {header}
         {list}
         {selected && (
@@ -590,7 +720,8 @@ function LayersPanel({
   return (
     <div className="flex h-full flex-col gap-2 px-3 pt-2">
       {header}
-      <div className="studio-scroll min-h-0 flex-1 overflow-y-auto">{list}</div>
+      <div className={`studio-scroll min-h-0 flex-1 ${drag ? 'overflow-hidden' : 'overflow-y-auto'}`}>{list}</div>
+      {renameDialog}
     </div>
   );
 }
