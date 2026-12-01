@@ -252,40 +252,10 @@ function ActiveControl({
     );
   }
   if (tool.kind === 'choice' && tool.options) {
-    const hasColors = tool.options.some((o) => Boolean(o.color));
     return (
       <div className="flex w-full flex-col gap-2">
         <span className="px-4 text-sm font-semibold text-[var(--ink-1)]">{tool.label}</span>
-        {hasColors ? (
-          <div role="radiogroup" aria-label={tool.label} className="dock-scroll flex items-center gap-1.5 overflow-x-auto px-4 [@media(pointer:coarse)]:-my-1">
-            {tool.options.map((o) => {
-              const sel = o.value === (tool.selected ?? '');
-              return (
-                <button
-                  key={o.value}
-                  type="button"
-                  role="radio"
-                  aria-checked={sel}
-                  onClick={() => onDiscrete(tool, o.value)}
-                  className="flex h-9 shrink-0 touch-manipulation items-center justify-center rounded-full select-none [@media(pointer:coarse)]:h-11"
-                >
-                  <span
-                    className={`flex h-9 items-center gap-1.5 rounded-full px-3 text-[13px] font-semibold transition-colors ${
-                      sel ? 'bg-[var(--ink-1)] text-[var(--surface-0)]' : 'bg-[var(--surface-2)] text-[var(--ink-2)] hover:text-[var(--ink-1)]'
-                    }`}
-                  >
-                    {o.color && (
-                      <span aria-hidden="true" className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: o.color }} />
-                    )}
-                    <span>{o.label}</span>
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        ) : (
-          <ChoiceChips label={tool.label} value={tool.selected ?? ''} options={tool.options} onChange={(v) => onDiscrete(tool, v)} />
-        )}
+        <ChoiceChips label={tool.label} value={tool.selected ?? ''} options={tool.options} onChange={(v) => onDiscrete(tool, v)} />
       </div>
     );
   }
@@ -363,28 +333,15 @@ function DesktopToolList({
         return (
           <div key={t.id} className="space-y-1.5">
             <span className="block text-[13px] font-medium text-[var(--ink-2)]">{t.label}</span>
-            <div role="radiogroup" aria-label={t.label} className="flex flex-wrap gap-1.5">
-              {t.options.map((o) => {
-                const sel = o.value === (t.selected ?? '');
-                return (
-                  <button
-                    key={o.value}
-                    type="button"
-                    role="radio"
-                    aria-checked={sel}
-                    onClick={() => onDiscrete(t, o.value)}
-                    className={`inline-flex h-8 touch-manipulation items-center gap-1.5 rounded-full px-2.5 text-xs font-semibold transition-colors ${
-                      sel ? 'bg-[var(--ink-1)] text-[var(--surface-0)]' : 'bg-[var(--surface-2)] text-[var(--ink-2)] hover:text-[var(--ink-1)]'
-                    }`}
-                  >
-                    {o.color && (
-                      <span aria-hidden="true" className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: o.color }} />
-                    )}
-                    <span>{o.label}</span>
-                  </button>
-                );
-              })}
-            </div>
+            <ChoiceChips
+              label={t.label}
+              value={t.selected ?? ''}
+              options={t.options}
+              onChange={(v) => onDiscrete(t, v)}
+              size="sm"
+              wrap
+              className=""
+            />
           </div>
         );
       }

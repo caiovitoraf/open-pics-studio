@@ -369,11 +369,7 @@ function ExportModalInner({ imageSource, luts, previewThumbUrl, onToast }: Expor
   const handleBatchFiles = async (files: FileList | null) => {
     if (!files || files.length === 0 || busy) return;
     const arr = Array.from(files);
-    const isIOS =
-      typeof navigator !== 'undefined' &&
-      (/iPad|iPhone|iPod/.test(navigator.userAgent) ||
-        (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
-    if (isIOS && arr.length > 10) {
+    if (isIOSDevice() && arr.length > 10) {
       const msg = 'No iPhone, lotes acima de 10 fotos podem fechar a aba por falta de memória.';
       setBatchIosWarning(msg);
       setPendingBatchFiles(arr);

@@ -20,28 +20,20 @@ import type { StoredLutRecord } from '../engine/lutStorage';
 import type { ThumbnailMap } from '../engine/ThumbnailGenerator';
 import { getSelectedLayer, MAX_LAYERS, useEditorStore } from '../store/useEditorStore';
 import { buildLookTools, type ToolItem } from '../tools/tools';
-import type { EffectCategory, EffectLayer, FilmStockId, SavedPreset } from '../types/editor';
-import { Button, SegmentedControl } from '../ui/primitives';
+import type { EffectLayer, FilmStockId, SavedPreset } from '../types/editor';
+import { FadeThumbImg } from '../ui/FadeThumbImg';
+import { Button, ChoiceChips, SegmentedControl } from '../ui/primitives';
 import { toast } from '../ui/toast';
-import { EffectsCatalogPanel } from './EffectsCatalogPanel';
-import { useLooksUiStore, type EffectFilterCategory, type LookSource } from './looksUiState';
+import {
+  EFFECT_CATEGORY_LABELS,
+  EFFECT_FILTER_OPTIONS,
+  useLooksUiStore,
+  type EffectFilterCategory,
+  type LookSource,
+} from './looksUiState';
 import { ToolPanel, type PanelVariant } from './ToolPanel';
 
 
-export const EFFECT_CATEGORY_LABELS: Record<Exclude<EffectCategory, 'all' | 'film'>, string> = {
-  glitch: 'Glitch',
-  retro: 'Retrô',
-  geometry: 'Geometria',
-  tactile: 'Impressão',
-};
-
-const EFFECT_FILTER_OPTIONS: { value: EffectFilterCategory; label: string }[] = [
-  { value: 'all', label: 'Todos' },
-  { value: 'glitch', label: 'Glitch' },
-  { value: 'retro', label: 'Retrô' },
-  { value: 'geometry', label: 'Geometria' },
-  { value: 'tactile', label: 'Impressão' },
-];
 
 interface LooksPanelProps {
   variant: PanelVariant;
@@ -60,24 +52,6 @@ function lookMatches(layer: EffectLayer | null, kind: 'film' | 'effect' | 'lut',
   if (kind === 'film') return layer.kind === 'film' && layer.film?.stock === id;
   if (kind === 'effect') return layer.kind === 'effect' && layer.effectId === id;
   return layer.kind === 'lut' && layer.lutId === id;
-}
-
-function FadeThumbImg({ src }: { src: string }) {
-  const [loaded, setLoaded] = useState(false);
-  return (
-    <img
-      src={src}
-      alt=""
-      draggable={false}
-      ref={(el) => {
-        if (el?.complete && !loaded) setLoaded(true);
-      }}
-      onLoad={() => setLoaded(true)}
-      className={`h-full w-full object-cover transition-opacity duration-150 motion-reduce:transition-none ${
-        loaded ? 'opacity-100' : 'opacity-0'
-      }`}
-    />
-  );
 }
 
 export function LooksPanel({
@@ -116,16 +90,11 @@ export function LooksPanel({
   );
   const { source, setSource, effectCategory, setEffectCategory } = useLooksUiStore();
   const stripRef = useRef<HTMLDivElement>(null);
-  const [effectsCatalogOpen, setEffectsCatalogOpen] = useState(false);
   const [showControls, setShowControls] = useState(false);
   const [pendingDeleteLut, setPendingDeleteLut] = useState<StoredLutRecord | null>(null);
 
   useEffect(() => {
-    if (source === 'effects') {
-      onRequestThumbScope?.('effects');
-    } else {
-      setEffectsCatalogOpen(false);
-    }
+    if (source === 'effects') onRequestThumbScope?.('effects');
   }, [source, onRequestThumbScope]);
 
   const selected = s.addingLayer ? null : getSelectedLayer(s.layers, s.selectedLayerId);
@@ -214,18 +183,6 @@ export function LooksPanel({
       ]
     : [];
 
-  // ── Inline Effects Catalog ──
-  if (effectsCatalogOpen && source === 'effects') {
-    return (
-      <EffectsCatalogPanel
-        variant={variant}
-        thumbnails={thumbnails}
-        onClose={() => setEffectsCatalogOpen(false)}
-        onRequestThumbScope={onRequestThumbScope}
-      />
-    );
-  }
-
   // ── Mobile: look controls replace the browser (same fixed height) ──
   if (variant === 'mobile' && showControls && selected) {
     return (
@@ -270,7 +227,7 @@ export function LooksPanel({
         label="Ver todos"
         icon={Grid2x2}
         compact={compactCard}
-        onClick={() => (onOpenEffectsCatalog ? onOpenEffectsCatalog() : setEffectsCatalogOpen(true))}
+        onClick={() => onOpenEffectsCatalog?.()}
       />
     );
   }
@@ -430,37 +387,14 @@ export function LooksPanel({
   );
 
   const effectCategoryChips = source === 'effects' && (
-    <div
-      role="radiogroup"
-      aria-label="Categoria de efeito"
-      className={`dock-scroll dock-fade-right flex shrink-0 items-center gap-1.5 overflow-x-auto ${
-        variant === 'mobile' ? '-mx-3 h-7 px-3' : ''
-      }`}
-    >
-      {EFFECT_FILTER_OPTIONS.map((opt) => {
-        const sel = effectCategory === opt.value;
-        return (
-          <button
-            key={opt.value}
-            type="button"
-            role="radio"
-            aria-checked={sel}
-            onClick={() => setEffectCategory(opt.value)}
-            className="flex h-7 shrink-0 items-center justify-center rounded-full [@media(pointer:coarse)]:-my-2 [@media(pointer:coarse)]:h-11"
-          >
-            <span
-              className={`flex h-7 items-center rounded-full px-3 text-xs font-semibold transition-colors ${
-                sel
-                  ? 'bg-[var(--ink-1)] text-[var(--surface-0)]'
-                  : 'bg-[var(--surface-2)] text-[var(--ink-2)] hover:text-[var(--ink-1)]'
-              }`}
-            >
-              {opt.label}
-            </span>
-          </button>
-        );
-      })}
-    </div>
+    <ChoiceChips
+      label="Categoria de efeito"
+      value={effectCategory}
+      options={EFFECT_FILTER_OPTIONS}
+      onChange={(v) => setEffectCategory(v as EffectFilterCategory)}
+      size={variant === 'mobile' ? 'sm' : 'md'}
+      className={`dock-fade-right shrink-0 ${variant === 'mobile' ? '-mx-3 px-3' : ''}`}
+    />
   );
 
   const deleteLutDialog = (
@@ -587,7 +521,7 @@ export function LookCard({
         } ${active ? 'ring-2 ring-[var(--accent)] ring-offset-2 ring-offset-[var(--surface-1)]' : ''}`}
       >
         {thumb ? (
-          <FadeThumbImg key={thumb} src={thumb} />
+          <FadeThumbImg key={thumb} src={thumb} lazy={false} />
         ) : Icon ? (
           <span className="flex h-full w-full items-center justify-center text-[var(--ink-2)]">
             <Icon className={compact ? 'h-5 w-5' : 'h-6 w-6'} strokeWidth={1.75} aria-hidden="true" />

@@ -13,7 +13,7 @@ import {
   isIdentityCurveChannel,
 } from '../effects/controlSchemas';
 import type { ToneCurveChannel, ToneCurvePoint, ToneCurveSettings } from '../types/editor';
-import { Button, SegmentedControl } from '../ui/primitives';
+import { Button, ChoiceChips, SegmentedControl } from '../ui/primitives';
 
 export interface CurveEditorProps {
   toneCurve?: ToneCurveSettings;
@@ -351,43 +351,25 @@ export function CurveEditor({
           {plotSvg}
         </div>
         <div className="flex h-[92px] min-w-0 flex-1 flex-col justify-between">
-          <div role="radiogroup" aria-label="Canal da curva" className="dock-scroll flex h-[44px] items-center gap-1 overflow-x-auto">
-            {CHANNEL_META.map((c) => {
-              const sel = c.id === channel;
-              const chDirty = !isIdentityCurveChannel(toneCurve?.[c.id]);
-              return (
-                <button
-                  key={c.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={sel}
-                  onClick={() => {
-                    setChannel(c.id);
-                    setSelectedIdx(null);
-                  }}
-                  className="flex h-11 shrink-0 touch-manipulation items-center justify-center rounded-full"
-                >
-                  <span
-                    className={`relative flex h-8 items-center gap-1.5 rounded-full px-2.5 text-xs font-semibold transition-colors ${
-                      sel
-                        ? 'bg-[var(--ink-1)] text-[var(--surface-0)]'
-                        : 'bg-[var(--surface-2)] text-[var(--ink-2)] hover:text-[var(--ink-1)]'
-                    }`}
-                  >
-                    <span
-                      aria-hidden="true"
-                      className="h-2 w-2 rounded-full"
-                      style={{ backgroundColor: c.stroke }}
-                    />
-                    <span>{c.label}</span>
-                    {chDirty && !sel && (
-                      <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[var(--accent)]" />
-                    )}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+          <ChoiceChips
+            label="Canal da curva"
+            value={channel}
+            options={CHANNEL_META.map((c) => ({
+              value: c.id,
+              label: c.label,
+              color: c.stroke,
+              badge:
+                c.id !== channel && !isIdentityCurveChannel(toneCurve?.[c.id]) ? (
+                  <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-[var(--accent)]" />
+                ) : undefined,
+            }))}
+            onChange={(v) => {
+              setChannel(v as typeof channel);
+              setSelectedIdx(null);
+            }}
+            size="sm"
+            className="h-[44px]"
+          />
           <div className="dock-scroll flex h-[44px] items-center gap-1 overflow-x-auto">
             {CURVE_PRESETS.filter((p) => p.id !== 'linear').map((preset) => (
               <button

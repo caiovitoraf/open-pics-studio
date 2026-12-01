@@ -1,5 +1,6 @@
 import { X } from 'lucide-react';
 import { useEffect, useId, useRef, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { prefersReducedMotion } from '../ui/motion';
 
 interface StudioDialogProps {
   open: boolean;
@@ -13,14 +14,6 @@ interface StudioDialogProps {
    * button is hidden. Use while a long task (e.g. an export) is running, so a stray tap can't cancel it.
    */
   dismissible?: boolean;
-}
-
-function prefersReducedMotion(): boolean {
-  return (
-    typeof window !== 'undefined' &&
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  );
 }
 
 /**

@@ -1,3 +1,4 @@
+import { createDbOpener } from './idb';
 import type { ParsedLut3D } from './LutLoader';
 
 export interface StoredLutRecord {
@@ -18,41 +19,7 @@ export interface StoredLutRecord {
 const DB_NAME = 'openpics_luts_v1';
 const STORE_NAME = 'luts';
 
-let dbPromise: Promise<IDBDatabase> | null = null;
-
-function openDb(): Promise<IDBDatabase> {
-  if (dbPromise) return dbPromise;
-  dbPromise = new Promise<IDBDatabase>((resolve, reject) => {
-    if (typeof indexedDB === 'undefined') {
-      reject(new Error('IndexedDB indisponível'));
-      return;
-    }
-    const req = indexedDB.open(DB_NAME, 1);
-    req.onupgradeneeded = () => {
-      const db = req.result;
-      if (!db.objectStoreNames.contains(STORE_NAME)) {
-        db.createObjectStore(STORE_NAME, { keyPath: 'id' });
-      }
-    };
-    req.onsuccess = () => {
-      const db = req.result;
-      db.onversionchange = () => {
-        db.close();
-        dbPromise = null;
-      };
-      resolve(db);
-    };
-    req.onblocked = () => {
-      dbPromise = null;
-      reject(new Error('Banco local de LUTs bloqueado por outra aba.'));
-    };
-    req.onerror = () => {
-      dbPromise = null;
-      reject(req.error ?? new Error('Erro ao abrir banco local de LUTs.'));
-    };
-  });
-  return dbPromise;
-}
+const openDb = createDbOpener({ name: DB_NAME, store: STORE_NAME, keyPath: 'id', label: 'local de LUTs' });
 
 export async function listStoredLuts(): Promise<StoredLutRecord[]> {
   try {

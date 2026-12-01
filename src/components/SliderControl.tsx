@@ -19,14 +19,7 @@ import {
   stepDecimals,
   visibleTicks,
 } from './rulerMath';
-
-function prefersReducedMotion(): boolean {
-  return (
-    typeof window !== 'undefined' &&
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  );
-}
+import { prefersReducedMotion } from '../ui/motion';
 
 interface SliderRowProps {
   label: string;

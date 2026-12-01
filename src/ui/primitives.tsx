@@ -110,17 +110,43 @@ export function SegmentedControl<T extends string>({ value, options, onChange, l
   );
 }
 
-interface ChoiceChipsProps {
+export interface ChoiceChipOption {
   value: string;
-  options: { value: string; label: string }[];
-  onChange: (value: string) => void;
   label: string;
+  /** Small colour dot before the label (e.g. HSL bands, curve channels). */
+  color?: string;
+  /** Trailing content: a count, a "changed" dot… */
+  badge?: ReactNode;
 }
 
-/** Horizontally scrollable exclusive chips: the one place where pill shape is right. */
-export function ChoiceChips({ value, options, onChange, label }: ChoiceChipsProps) {
+interface ChoiceChipsProps {
+  value: string;
+  options: ChoiceChipOption[];
+  onChange: (value: string) => void;
+  label: string;
+  /** `sm` fits the 184 px mobile panel next to other rows. */
+  size?: 'sm' | 'md';
+  /** Wrap onto several lines instead of scrolling sideways (desktop sidebar). */
+  wrap?: boolean;
+  /** Replaces the default horizontal padding of the row (`px-4`). */
+  className?: string;
+}
+
+// Touch: the hit area grows past the pill and the row pulls it back with -my-1, so the
+// row keeps its visual height (an overflow-x row would clip a bigger negative margin).
+const CHIP_SIZE = {
+  sm: { pill: 'h-7 px-3 text-xs', hit: 'h-7 [@media(pointer:coarse)]:h-9' },
+  md: { pill: 'h-9 px-3.5 text-[13px]', hit: 'h-9 [@media(pointer:coarse)]:h-11' },
+} as const;
+
+/** Exclusive chips: the one place where pill shape is right. Every chip row uses this. */
+export function ChoiceChips({ value, options, onChange, label, size = 'md', wrap = false, className }: ChoiceChipsProps) {
+  const sz = CHIP_SIZE[size];
+  const layout = wrap
+    ? 'flex flex-wrap gap-1.5'
+    : 'dock-scroll flex items-center gap-1.5 overflow-x-auto [@media(pointer:coarse)]:-my-1';
   return (
-    <div role="radiogroup" aria-label={label} className="dock-scroll flex items-center gap-1.5 overflow-x-auto px-4 [@media(pointer:coarse)]:-my-1">
+    <div role="radiogroup" aria-label={label} className={`${layout} ${className ?? 'px-4'}`}>
       {options.map((o) => {
         const sel = o.value === value;
         return (
@@ -130,14 +156,18 @@ export function ChoiceChips({ value, options, onChange, label }: ChoiceChipsProp
             role="radio"
             aria-checked={sel}
             onClick={() => onChange(o.value)}
-            className="flex h-9 shrink-0 select-none touch-manipulation items-center justify-center rounded-full [@media(pointer:coarse)]:h-11"
+            className={`flex ${sz.hit} shrink-0 select-none touch-manipulation items-center justify-center rounded-full`}
           >
             <span
-              className={`flex h-9 items-center rounded-full px-3.5 text-[13px] font-semibold transition-colors ${
+              className={`flex ${sz.pill} items-center gap-1.5 rounded-full font-semibold transition-colors ${
                 sel ? 'bg-[var(--ink-1)] text-[var(--surface-0)]' : 'bg-[var(--surface-2)] text-[var(--ink-2)] hover:text-[var(--ink-1)]'
               }`}
             >
-              {o.label}
+              {o.color && (
+                <span aria-hidden="true" className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: o.color }} />
+              )}
+              <span>{o.label}</span>
+              {o.badge}
             </span>
           </button>
         );

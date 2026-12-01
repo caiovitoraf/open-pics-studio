@@ -1,4 +1,5 @@
 import { createDefaultRecipe } from '../effects/registry';
+import { createDbOpener } from '../engine/idb';
 import type { EditorRecipe, SavedPreset } from '../types/editor';
 import { normalizeRecipe } from './recipeCodec';
 import { useEditorStore } from './useEditorStore';
@@ -45,39 +46,7 @@ export interface SessionMetaPreview {
   customPresets: SavedPreset[];
 }
 
-let dbPromise: Promise<IDBDatabase> | null = null;
-
-function openDb(): Promise<IDBDatabase> {
-  if (dbPromise) return dbPromise;
-  dbPromise = new Promise<IDBDatabase>((resolve, reject) => {
-    if (typeof indexedDB === 'undefined') {
-      reject(new Error('IndexedDB indisponível'));
-      return;
-    }
-    const req = indexedDB.open(DB_NAME, 1);
-    req.onupgradeneeded = () => {
-      const db = req.result;
-      if (!db.objectStoreNames.contains(STORE_NAME)) db.createObjectStore(STORE_NAME);
-    };
-    req.onsuccess = () => {
-      const db = req.result;
-      db.onversionchange = () => {
-        db.close();
-        dbPromise = null;
-      };
-      resolve(db);
-    };
-    req.onblocked = () => {
-      dbPromise = null;
-      reject(new Error('Banco de sessão bloqueado por outra aba.'));
-    };
-    req.onerror = () => {
-      dbPromise = null;
-      reject(req.error ?? new Error('Erro ao abrir banco de sessão.'));
-    };
-  });
-  return dbPromise;
-}
+const openDb = createDbOpener({ name: DB_NAME, store: STORE_NAME, label: 'de sessão' });
 
 async function put(key: string, value: unknown): Promise<void> {
   const db = await openDb();
