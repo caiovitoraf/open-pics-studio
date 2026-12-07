@@ -1,7 +1,7 @@
 import { Star } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { FILM_FAMILIES, FILM_STOCKS, filterFilmStocks, getFilmStockById } from '../effects/filmStocks';
+import { FILM_FAMILIES, filterFilmStocks, getFilmStockById, PICKABLE_FILMS } from '../effects/filmStocks';
 import type { ThumbnailMap } from '../engine/ThumbnailGenerator';
 import { getSelectedLayer, MAX_LAYERS, useEditorStore } from '../store/useEditorStore';
 import type { FilmFamilyId } from '../types/editor';
@@ -15,7 +15,7 @@ interface FilmCatalogPanelProps {
   onClose: () => void;
 }
 
-/** All 68 films. Stays open until "Voltar" so each tap is judged on the photo. */
+/** Every film you can pick. Stays open until "Voltar" so each tap is judged on the photo. */
 export function FilmCatalogPanel({ variant, thumbnails, onClose }: FilmCatalogPanelProps) {
   const s = useEditorStore(
     useShallow((st) => ({
@@ -32,8 +32,8 @@ export function FilmCatalogPanel({ variant, thumbnails, onClose }: FilmCatalogPa
   const [query, setQuery] = useState('');
 
   const counts = useMemo(() => {
-    const c: Record<string, number> = { all: FILM_STOCKS.length - 1, favorites: s.favoriteFilms.length };
-    for (const st of FILM_STOCKS) if (st.id !== 'none') c[st.family] = (c[st.family] ?? 0) + 1;
+    const c: Record<string, number> = { all: PICKABLE_FILMS.length, favorites: s.favoriteFilms.length };
+    for (const st of PICKABLE_FILMS) c[st.family] = (c[st.family] ?? 0) + 1;
     return c;
   }, [s.favoriteFilms.length]);
 

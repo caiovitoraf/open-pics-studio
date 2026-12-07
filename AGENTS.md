@@ -4,7 +4,7 @@ Instruções para agentes (Antigravity, Claude Code, Codex, etc.). Este arquivo 
 
 ## O que é
 
-App de estilos para fotos (na linha do Grainrad, **não** um Lightroom): 68 filmes e efeitos gráficos lado a lado, acabamento curto, camadas com máscara. Roda 100% no navegador e funciona como PWA. A foto nunca sai do aparelho. **Mobile first**: o uso principal é no celular, com uma mão.
+App de estilos para fotos (na linha do Grainrad, **não** um Lightroom): 58 filmes e 35 efeitos gráficos lado a lado, acabamento curto, camadas com máscara. Roda 100% no navegador e funciona como PWA. A foto nunca sai do aparelho. **Mobile first**: o uso principal é no celular, com uma mão.
 
 ## Comandos
 
@@ -26,7 +26,7 @@ src/
     TopBar.tsx            Abrir · Desfazer · Refazer · Comparar · Explorar · Limpar tudo · ⋯ · Exportar; AppMenu; ToastHost
     EditorPanels.tsx      abas (EditorTabBar) + painéis Acabamento, Cortar, Camadas
     LooksPanel.tsx        Estilos: Filmes · Efeitos · Prontos · Meus (salvos + favoritos) e ajustes do estilo
-    FilmCatalogPanel.tsx  catálogo dos 68 filmes, embutido no painel (nunca por cima da foto)
+    FilmCatalogPanel.tsx  catálogo dos filmes, embutido no painel (nunca por cima da foto)
     ToolPanel.tsx         renderiza uma lista de ToolItem (mobile: régua + uma faixa; desktop: lista)
   tools/tools.ts          FONTE ÚNICA das ferramentas (rótulo, ícone, faixa, valor, apply)
   ui/                     primitivos (Button, IconButton, SegmentedControl, ChoiceChips, ToolButton) e toast
@@ -35,7 +35,7 @@ src/
   components/             CanvasViewport (palco, gestos, overlays), SliderControl (régua TickDial + SliderRow),
                           StudioEngineController (liga store → WebGL fora do React), ExportModal, PresetModal, StudioDialog
   engine/                 WebGL2, shaders, worker de CPU, export em blocos, LUTs, miniaturas
-  effects/                catálogo de filmes, efeitos (registry), presets, limites dos controles
+  effects/                catálogo de filmes (`PICKABLE_FILMS` = os que aparecem; `retired` = repetidos escondidos, mantidos para edições antigas), efeitos (registry), Prontos (presets), limites dos controles
 ```
 
 ## Modelo do editor (não quebrar)

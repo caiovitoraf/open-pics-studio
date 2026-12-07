@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { FILM_STOCKS, getFilmStockById } from '../effects/filmStocks';
+import { getFilmStockById, PICKABLE_FILMS, type FilmStockDefinition } from '../effects/filmStocks';
 import { BUILTIN_PRESETS } from '../effects/presets';
 import { EFFECTS, getLayerDisplayName } from '../effects/registry';
 import type { ThumbnailMap } from '../engine/ThumbnailGenerator';
@@ -94,7 +94,7 @@ export function LooksPanel({
 
   // Every film is in the strip: the popular ones first, then the rest of the catalog.
   const stripFilms = useMemo(() => {
-    const films = FILM_STOCKS.filter((st) => st.id !== 'none');
+    const films = PICKABLE_FILMS;
     return [...films.filter((st) => st.featured), ...films.filter((st) => !st.featured)];
   }, []);
 
@@ -233,7 +233,7 @@ export function LooksPanel({
     const thumb = thumbnails[`preset:${p.id}`] ?? (firstFilm ? thumbnails[`film:${firstFilm}`] : undefined);
     return <LookCard large={large} key={p.id} label={p.name} thumb={thumb} onClick={() => applyPreset(p)} />;
   };
-  const filmCard = (st: (typeof FILM_STOCKS)[number]) => (
+  const filmCard = (st: FilmStockDefinition) => (
     <LookCard
       large={large}
       key={st.id}

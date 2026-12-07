@@ -4,7 +4,7 @@ import { CanvasViewport } from './components/CanvasViewport';
 import { StudioEngineController } from './components/StudioEngineController';
 import { EditorPanels, EditorTabBar } from './editor/EditorPanels';
 import { AppMenu, ToastHost, TopBar } from './editor/TopBar';
-import { FILM_STOCKS } from './effects/filmStocks';
+import { PICKABLE_FILMS } from './effects/filmStocks';
 import { BUILTIN_PRESETS } from './effects/presets';
 import { EFFECTS } from './effects/registry';
 import {
@@ -184,7 +184,7 @@ export function App() {
     if (!thumbGenRef.current) {
       thumbGenRef.current = new ThumbnailGenerator();
     }
-    const essentialIds = FILM_STOCKS.filter((s) => s.featured).map((s) => s.id);
+    const essentialIds = PICKABLE_FILMS.filter((s) => s.featured).map((s) => s.id);
     void thumbGenRef.current.generateEssentials(next.thumbBitmap, essentialIds, (partial) => {
       setThumbnails((curr) => ({ ...curr, ...partial }));
     });
@@ -203,7 +203,7 @@ export function App() {
   useEffect(() => {
     if (!imageSource || !catalogOpen || editorTab !== 'looks') return;
     if (!thumbGenRef.current) thumbGenRef.current = new ThumbnailGenerator();
-    const allFilmIds = FILM_STOCKS.map((s) => s.id);
+    const allFilmIds = PICKABLE_FILMS.map((s) => s.id);
     void thumbGenRef.current.generateFilmList(imageSource.thumbBitmap, allFilmIds, (partial) => {
       setThumbnails((curr) => ({ ...curr, ...partial }));
     });
@@ -281,7 +281,7 @@ export function App() {
       } else {
         void thumbGenRef.current.generateFilmList(
           src.thumbBitmap,
-          FILM_STOCKS.map((s) => s.id),
+          PICKABLE_FILMS.map((s) => s.id),
           (partial) => setThumbnails((curr) => ({ ...curr, ...partial }))
         );
       }

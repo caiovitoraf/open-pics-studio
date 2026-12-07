@@ -73,6 +73,11 @@ export interface FilmStockDefinition {
   defaultCcdBloom?: number;
   /** Shown in the quick-access "TODOS" strip */
   featured?: boolean;
+  /**
+   * Taken out of the pickers because it looked the same as another film (scan of 07/12/2026).
+   * Still defined so old sessions, saved styles and links keep rendering exactly as before.
+   */
+  retired?: boolean;
   /** Subtle badge swatch colors */
   swatch: [string, string, string];
 }
@@ -176,6 +181,7 @@ export const FILM_STOCKS: FilmStockDefinition[] = [
   },
   {
     id: 'portra-800',
+    retired: true,
     name: 'Kodak Portra 800',
     shortName: 'Portra 800',
     family: 'negative',
@@ -201,6 +207,7 @@ export const FILM_STOCKS: FilmStockDefinition[] = [
   },
   {
     id: 'ektar-100',
+    retired: true,
     name: 'Kodak Ektar 100',
     shortName: 'Ektar 100',
     family: 'negative',
@@ -223,11 +230,11 @@ export const FILM_STOCKS: FilmStockDefinition[] = [
     toe: 0.04,
     shoulder: 0.32,
     grainHint: { intensity: 0.12, size: 0.85, color: 0.35 },
-    featured: true,
     swatch: ['#162642', '#d63a2a', '#2ea8c4'],
   },
   {
     id: 'ultramax-400',
+    retired: true,
     name: 'Kodak UltraMax 400',
     shortName: 'UltraMax',
     family: 'negative',
@@ -525,6 +532,7 @@ export const FILM_STOCKS: FilmStockDefinition[] = [
   },
   {
     id: 'fuji-reala-ace',
+    retired: true,
     name: 'Fujifilm Reala Ace',
     shortName: 'Reala Ace',
     family: 'fuji-cult',
@@ -773,6 +781,7 @@ export const FILM_STOCKS: FilmStockDefinition[] = [
   },
   {
     id: 'vision3-50d',
+    retired: true,
     name: 'Kodak Vision3 50D',
     shortName: 'V3 50D',
     family: 'cinema',
@@ -921,6 +930,7 @@ export const FILM_STOCKS: FilmStockDefinition[] = [
     shoulder: 0.3,
     grainHint: { intensity: 0.14, size: 0.85, color: 0.3 },
     swatch: ['#3d1111', '#c73828', '#3c6e91'],
+    featured: true,
   },
   {
     id: 'velvia-50',
@@ -1023,6 +1033,7 @@ export const FILM_STOCKS: FilmStockDefinition[] = [
   },
   {
     id: 'agfa-precisa-100',
+    retired: true,
     name: 'Agfa Precisa CT 100',
     shortName: 'Precisa 100',
     family: 'slide',
@@ -1098,6 +1109,7 @@ export const FILM_STOCKS: FilmStockDefinition[] = [
   },
   {
     id: 'fp4-plus',
+    retired: true,
     name: 'Ilford FP4 Plus 125',
     shortName: 'FP4 125',
     family: 'bw',
@@ -1145,6 +1157,7 @@ export const FILM_STOCKS: FilmStockDefinition[] = [
   },
   {
     id: 'double-x-5222',
+    retired: true,
     name: 'Eastman Double-X 5222',
     shortName: 'Double-X',
     family: 'bw',
@@ -1191,6 +1204,7 @@ export const FILM_STOCKS: FilmStockDefinition[] = [
   },
   {
     id: 'acros-red-25a',
+    retired: true,
     name: 'Acros + Filtro Vermelho 25A',
     shortName: 'Acros +R',
     family: 'bw',
@@ -1243,6 +1257,7 @@ export const FILM_STOCKS: FilmStockDefinition[] = [
   },
   {
     id: 'rollei-ir-bw',
+    retired: true,
     name: 'Rollei Infrared 400',
     shortName: 'Rollei IR',
     family: 'bw',
@@ -1775,6 +1790,9 @@ export const FILM_STOCKS: FilmStockDefinition[] = [
   },
 ];
 
+/** Every film the user can pick: no "Original", no retired duplicates. */
+export const PICKABLE_FILMS: FilmStockDefinition[] = FILM_STOCKS.filter((s) => s.id !== 'none' && !s.retired);
+
 const FILM_STOCK_MAP = new Map<FilmStockId, FilmStockDefinition>(
   FILM_STOCKS.map((s) => [s.id, s])
 );
@@ -1790,7 +1808,7 @@ export function filterFilmStocks(
   searchQuery = ''
 ): FilmStockDefinition[] {
   const original = FILM_STOCKS[0];
-  const stocks = FILM_STOCKS.slice(1);
+  const stocks = PICKABLE_FILMS;
   const q = searchQuery.trim().toLowerCase();
 
   if (q) {

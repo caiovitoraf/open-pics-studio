@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { FILM_STOCKS } from '../effects/filmStocks';
+import { PICKABLE_FILMS } from '../effects/filmStocks';
 import {
   hasNonDefaultHsl,
   hasNonDefaultToneCurve,
@@ -52,9 +52,8 @@ const MAX_HISTORY = 45;
 const MAX_CUSTOM_PRESETS = 100;
 export const MAX_LAYERS = 8;
 
-const VALID_FAVORITE_FILM_IDS = new Set<string>(
-  FILM_STOCKS.filter((s) => s.id !== 'none').map((s) => s.id)
-);
+// Retired films drop out of favourites: they are no longer in any picker.
+const VALID_FAVORITE_FILM_IDS = new Set<string>(PICKABLE_FILMS.map((s) => s.id));
 
 function loadFavoriteFilms(): FilmStockId[] {
   try {
@@ -841,7 +840,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
       }
 
       const layers: EffectLayer[] = [];
-      const filmChoices = FILM_STOCKS.filter((f) => f.id !== 'none' && f.id !== 'split-tone');
+      const filmChoices = PICKABLE_FILMS.filter((f) => f.id !== 'split-tone');
       const featuredChoices = filmChoices.filter((f) => f.featured);
       const filmPool = featuredChoices.length > 0 && Math.random() < 0.7 ? featuredChoices : filmChoices;
       const pickedFilm = filmPool[Math.floor(Math.random() * filmPool.length)];

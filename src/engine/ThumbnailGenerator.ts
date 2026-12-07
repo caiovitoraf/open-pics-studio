@@ -1,4 +1,4 @@
-import { FILM_STOCKS } from '../effects/filmStocks';
+import { FILM_STOCKS, PICKABLE_FILMS } from '../effects/filmStocks';
 import {
   createDefaultRecipe,
   createEffectLayer,
@@ -422,7 +422,7 @@ export class ThumbnailGenerator {
   }
 
   /**
-   * Generates all standard thumbnails (original, all 68 films prioritized by featured, and all effects).
+   * Generates all standard thumbnails (original, every pickable film prioritized by featured, and all effects).
    */
   async generateAll(
     thumbBitmap: ImageBitmap,
@@ -433,8 +433,9 @@ export class ThumbnailGenerator {
     this.generatedKeys.clear();
 
     const prioritizedFilmIds = [
-      ...FILM_STOCKS.filter((s) => s.id === 'none' || s.featured).map((s) => s.id),
-      ...FILM_STOCKS.filter((s) => s.id !== 'none' && !s.featured).map((s) => s.id),
+      'none',
+      ...PICKABLE_FILMS.filter((s) => s.featured).map((s) => s.id),
+      ...PICKABLE_FILMS.filter((s) => !s.featured).map((s) => s.id),
     ];
     const allEffectIds = EFFECTS.map((e) => e.id);
 

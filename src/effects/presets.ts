@@ -35,33 +35,6 @@ function buildPreset(
 
 export const BUILTIN_PRESETS: SavedPreset[] = [
   buildPreset(
-    'cinestill-night',
-    'Meia-noite 800T',
-    'Filme retrô',
-    [createFilmLayer('cinestill-800t', { halation: 0.72 }, { id: 'p-800t' })],
-    {
-      post: { grainEnabled: true, grainIntensity: 0.18, grainSize: 1.2, vignetteEnabled: true, vignetteIntensity: 0.28 },
-    }
-  ),
-  buildPreset(
-    'golden-35mm',
-    'Hora dourada 200',
-    'Filme retrô',
-    [createFilmLayer('gold-200', { warmth: 0.12 }, { id: 'p-gold' })],
-    {
-      post: { grainEnabled: true, grainIntensity: 0.18, grainSize: 1.1, grainColor: true, vignetteEnabled: true, vignetteIntensity: 0.22 },
-    }
-  ),
-  buildPreset(
-    'aerochrome-dream',
-    'Aerochrome carmesim',
-    'Infravermelho',
-    [createFilmLayer('aerochrome-ir', { halation: 0.45 }, { id: 'p-aero' })],
-    {
-      post: { grainEnabled: true, grainIntensity: 0.2, grainSize: 1.25 },
-    }
-  ),
-  buildPreset(
     'y2k-cybershot',
     'Compacta 2004',
     'Digital antiga',
@@ -174,70 +147,6 @@ export const BUILTIN_PRESETS: SavedPreset[] = [
         { id: 'p-riso' }
       ),
     ]
-  ),
-  buildPreset(
-    'trix-silver',
-    'Tri-X de rua',
-    'Preto e branco',
-    [createFilmLayer('trix-400', { contrast: 0.34 }, { id: 'p-trix' })],
-    {
-      post: { grainEnabled: true, grainIntensity: 0.3, grainSize: 1.4, grainColor: false, vignetteEnabled: true, vignetteIntensity: 0.32 },
-    }
-  ),
-  buildPreset(
-    'tokyo-classic-neg',
-    'Classic Neg Tóquio',
-    'Fuji e cult',
-    [createFilmLayer('fuji-classic-neg', {}, { id: 'p-cneg' })],
-    {
-      post: { grainEnabled: true, grainIntensity: 0.2, grainSize: 1.15, grainColor: true, vignetteEnabled: true, vignetteIntensity: 0.2 },
-    }
-  ),
-  buildPreset(
-    'hollywood-2383',
-    'Cinema 2383',
-    'Cinema 35mm',
-    [createFilmLayer('kodak-2383', { halation: 0.3 }, { id: 'p-2383' })],
-    {
-      post: { grainEnabled: true, grainIntensity: 0.16, grainSize: 1.05, vignetteEnabled: true, vignetteIntensity: 0.26 },
-    }
-  ),
-  buildPreset(
-    'pastel-400h',
-    'Pro 400H arejado',
-    'Negativo pastel',
-    [createFilmLayer('pro-400h', {}, { id: 'p-400h' })],
-    {
-      pre: { exposure: 0.2 },
-      post: { grainEnabled: true, grainIntensity: 0.14, grainSize: 1.0, grainColor: true },
-    }
-  ),
-  buildPreset(
-    'rollei-wood-ir',
-    'Rollei infravermelho',
-    'Infravermelho P&B',
-    [createFilmLayer('rollei-ir-bw', { halation: 0.25 }, { id: 'p-irbw' })],
-    {
-      post: { bloomEnabled: true, bloomIntensity: 0.32, bloomThreshold: 0.72, grainEnabled: true, grainIntensity: 0.24, grainSize: 1.2 },
-    }
-  ),
-  buildPreset(
-    'lomochrome-dream',
-    'LomoChrome roxo',
-    'Falsa cor',
-    [createFilmLayer('lomochrome-purple', {}, { id: 'p-lpurp' })],
-    {
-      post: { grainEnabled: true, grainIntensity: 0.22, grainSize: 1.2, grainColor: true, vignetteEnabled: true, vignetteIntensity: 0.24 },
-    }
-  ),
-  buildPreset(
-    'se7en-bleach',
-    'Retenção de prata',
-    'Laboratório',
-    [createFilmLayer('bleach-bypass', {}, { id: 'p-bleach' })],
-    {
-      post: { grainEnabled: true, grainIntensity: 0.28, grainSize: 1.35, vignetteEnabled: true, vignetteIntensity: 0.38 },
-    }
   ),
   // ─── RECEITAS HÍBRIDAS COM MÁSCARA (FX-03) ─────────────────────────────────
   buildPreset(

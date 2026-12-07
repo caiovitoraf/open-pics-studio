@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FILM_FAMILIES, FILM_STOCKS, filterFilmStocks } from '../../effects/filmStocks';
+import { FILM_FAMILIES, FILM_STOCKS, filterFilmStocks, PICKABLE_FILMS } from '../../effects/filmStocks';
 import { BUILTIN_PRESETS } from '../../effects/presets';
 import { createDefaultRecipe, createFilmLayer, DEFAULT_CROP } from '../../effects/registry';
 import {
@@ -137,7 +137,7 @@ describe('OpenPics Studio Core Engine (Code Compliance Verified)', () => {
   });
 
   it('delta-encodes compact recipes, preserves LUT layers in normalizeRecipe, and avoids NaN on v1 migration', () => {
-    const recipe = BUILTIN_PRESETS[5].recipe;
+    const recipe = BUILTIN_PRESETS.find((p) => p.recipe.layers.length === 2)!.recipe;
     const token = encodeRecipeToToken(recipe);
     expect(token.length).toBeLessThan(450);
 
@@ -236,7 +236,7 @@ describe('OpenPics Studio Core Engine (Code Compliance Verified)', () => {
     expect(dithered[3]).toBe(255);
   });
 
-  it('validates all 68 film stocks, family filtering, favorites, and URL recipe round-trips', () => {
+  it('validates every film stock (incl. retired), family filtering, favorites, and URL recipe round-trips', () => {
     const ids = new Set(FILM_STOCKS.map((s) => s.id));
     expect(ids.size).toBe(FILM_STOCKS.length);
     expect(FILM_STOCKS.length).toBeGreaterThanOrEqual(68);
@@ -260,7 +260,15 @@ describe('OpenPics Studio Core Engine (Code Compliance Verified)', () => {
 
     // Family filtering & favorites
     const bwStocks = filterFilmStocks('bw', [], false);
-    expect(bwStocks.length).toBeGreaterThanOrEqual(10);
+    expect(bwStocks.length).toBeGreaterThanOrEqual(6);
+    // Duplicates found in the 07/12 scan stay defined (old edits) but never show up in a picker.
+    const retired = FILM_STOCKS.filter((s) => s.retired).map((s) => s.id);
+    expect(retired).toHaveLength(10);
+    expect(PICKABLE_FILMS.some((s) => s.retired || s.id === 'none')).toBe(false);
+    expect(filterFilmStocks('all', [], false).some((s) => s.retired)).toBe(false);
+    expect(filterFilmStocks('all', [], false, 'acros').map((s) => s.id)).toEqual(['acros-100']);
+    // No built-in "Pronto" is just a film: that one already lives in Filmes.
+    expect(BUILTIN_PRESETS.some((p) => p.recipe.layers.length === 1 && p.recipe.layers[0].kind === 'film')).toBe(false);
     expect(bwStocks.every((s) => s.family === 'bw')).toBe(true);
 
     const store = useEditorStore.getState();
