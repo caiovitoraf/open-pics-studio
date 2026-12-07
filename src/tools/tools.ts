@@ -108,14 +108,36 @@ const QUICK_ADJUST: { key: 'exposure' | 'contrast' | 'saturation' | 'temperature
   { key: 'temperature', label: 'Temperatura', icon: Thermometer },
 ];
 
+/**
+ * Brilho is stored as exposure in EV (−2…2) but shown on the same −100…100 scale as the
+ * other quick adjustments, so nobody has to read "0.35 EV".
+ */
+const BRIGHTNESS_SCALE = 50;
+
 export function buildQuickAdjustTools(
   pre: PreAdjustments,
   updatePre: (patch: Partial<PreAdjustments>) => void
 ): ToolItem[] {
   return QUICK_ADJUST.map(({ key, label, icon }) => {
     const spec = PRE_SLIDER_SPECS.find((sp) => sp.key === key)!;
-    const value = pre[key];
     const def = DEFAULT_PRE[key];
+    if (key === 'exposure') {
+      const shown = Math.round(pre.exposure * BRIGHTNESS_SCALE);
+      return {
+        id: 'pre.exposure',
+        label,
+        icon,
+        kind: 'range' as const,
+        value: shown,
+        min: Math.round(spec.min * BRIGHTNESS_SCALE),
+        max: Math.round(spec.max * BRIGHTNESS_SCALE),
+        step: 1,
+        defaultValue: Math.round(def * BRIGHTNESS_SCALE),
+        dirty: shown !== Math.round(def * BRIGHTNESS_SCALE),
+        apply: (v?: ToolValue) => updatePre({ exposure: Number(v) / BRIGHTNESS_SCALE }),
+      };
+    }
+    const value = pre[key];
     return {
       id: `pre.${key}`,
       label,

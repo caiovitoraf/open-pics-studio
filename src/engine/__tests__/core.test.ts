@@ -420,6 +420,13 @@ describe('OpenPics Studio Core Engine (Code Compliance Verified)', () => {
     expect(tools.slice(0, 4).map((t) => t.label)).toEqual(['Brilho', 'Contraste', 'Saturação', 'Temperatura']);
     expect(tools.some((t) => t.id === 'adjust.curve' || t.id === 'adjust.hsl' || t.id === 'pre.shadows')).toBe(false);
 
+    // Brilho reads −100…100 like the others, and writes exposure in EV.
+    let written: number | undefined;
+    const brilho = buildFinishTools(st().recipe.pre, st().recipe.post, (p) => (written = p.exposure), () => {})[0];
+    expect([brilho.min, brilho.max, brilho.step, brilho.value]).toEqual([-100, 100, 1, 0]);
+    brilho.apply(50);
+    expect(written).toBe(1);
+
     st().commitSnapshot();
     // An older session may still carry a value that is no longer shown (e.g. Sombras).
     st().updatePre({ exposure: 0.5, shadows: 40 });
