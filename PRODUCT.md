@@ -12,22 +12,22 @@ People who want their photos to look like film, edited on the phone they took th
 
 ## Product Purpose
 
-OpenPics Studio is a photo editor that runs entirely in the browser. It offers 68 film looks, creative effects, `.cube` LUTs, layers with masks, and full-resolution export. Photos never leave the device.
+OpenPics Studio is a style app for photos, in the spirit of Grainrad: you pick a style and finish it, you don't do raw photo editing. It offers 68 film styles and graphic effects (ASCII, dithering, halftone, VHS, pixel sort…) side by side, a short finishing step, layers with masks, and full-resolution export. Everything runs in the browser and photos never leave the device.
 
 ## Positioning
 
-The film looks of a pro app, with the simplicity of a phone's built-in editor, and private by design: no account, no upload, works offline.
+Simple, direct and with character: tap a style, tweak a couple of things, export. Not a Lightroom. Private by design: no account, no upload, works offline.
 
 ## Operating Context
 
 - Phones held in one hand, portrait, 360–430 px wide, often outdoors or in dim light. Desktop browsers from 1024 px.
-- Core loop: open a photo → tap a look → adjust → export to the gallery.
+- Core loop: open a photo → tap a style → finish (grain, vignette, four quick adjustments) → export to the gallery.
 - Edits survive reloads, app updates and accidental closes (IndexedDB session).
 
 ## Capabilities and Constraints
 
 - Stack: React 19, TypeScript, Vite 6, Tailwind CSS v4, Zustand, WebGL2 + Web Worker, `vite-plugin-pwa`.
-- Language: Brazilian Portuguese, plain words. Technical terms only where a photographer expects them (LUT, JPEG, EV).
+- Language: Brazilian Portuguese, plain words. No technical terms in the interface (no LUT, EV, HSL, curves).
 - Everything is processed on the device. No backend.
 
 ## Brand Commitments
@@ -39,10 +39,11 @@ The film looks of a pro app, with the simplicity of a phone's built-in editor, a
 ## Product Principles
 
 1. **The photo comes first.** It gets most of the screen and nothing tints or frames it. Controls sit in one fixed panel below it.
-2. **One way to do each thing.** A look is applied by tapping it; it replaces the current one. Stacking looks is a separate, explicit action ("Adicionar camada").
-3. **Same tools everywhere.** Phone and desktop render the same tool definitions (`src/tools`), only laid out differently.
-4. **Nothing is lost by accident.** Every destructive action can be undone from the toast that confirms it, and the session is saved continuously.
-5. **Say it plainly.** Labels are full words in sentence case; no jargon, no English badges, no ALL CAPS.
+2. **Styles, not raw editing.** A style is applied by tapping it; it replaces the current one. Stacking styles is a separate, explicit action ("Adicionar camada"). Global adjustments stop at four: Brilho, Contraste, Saturação, Temperatura. Pro tools (curves, colour by band, white-balance picker, LUT import) are out on purpose.
+3. **One way to do each thing.** Every action lives in one place.
+4. **Same tools everywhere.** Phone and desktop render the same tool definitions (`src/tools`), only laid out differently.
+5. **Nothing is lost by accident.** Every destructive action can be undone from the toast that confirms it, and the session is saved continuously.
+6. **Say it plainly.** Labels are full words in sentence case; no jargon, no English badges, no ALL CAPS.
 
 ## Accessibility & Inclusion
 

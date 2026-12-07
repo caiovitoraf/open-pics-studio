@@ -30,7 +30,6 @@ interface CanvasViewportProps {
   onRetryEngine?: () => void;
   onOpenPhoto?: () => void;
   /** Samples neutral white-balance RGB at normalized canvas coordinates (0..1, top-down). */
-  onSampleWhiteBalance?: (uvX: number, uvY: number) => void;
 }
 
 function isDroppedImageFile(file: File): boolean {
@@ -49,7 +48,6 @@ export const CanvasViewport = memo(function CanvasViewport({
   onFileDrop,
   onRetryEngine,
   onOpenPhoto,
-  onSampleWhiteBalance,
 }: CanvasViewportProps) {
   const {
     layers,
@@ -57,7 +55,6 @@ export const CanvasViewport = memo(function CanvasViewport({
     selectedLayerId,
     editorTab,
     maskEditingActive,
-    eyedropperActive,
     lastTransitionTs,
     isComparingHold,
     splitCompareEnabled,
@@ -65,7 +62,6 @@ export const CanvasViewport = memo(function CanvasViewport({
     splitAxis,
     showHistogram,
     setComparingHold,
-    setEyedropperActive,
     setStageZoom,
     toggleSplitCompare,
     setSplitComparePos,
@@ -80,7 +76,6 @@ export const CanvasViewport = memo(function CanvasViewport({
       selectedLayerId: s.selectedLayerId,
       editorTab: s.editorTab,
       maskEditingActive: s.maskEditingActive,
-      eyedropperActive: s.eyedropperActive,
       lastTransitionTs: s.lastTransitionTs,
       isComparingHold: s.isComparingHold,
       splitCompareEnabled: s.splitCompareEnabled,
@@ -88,7 +83,6 @@ export const CanvasViewport = memo(function CanvasViewport({
       splitAxis: s.splitAxis,
       showHistogram: s.showHistogram,
       setComparingHold: s.setComparingHold,
-      setEyedropperActive: s.setEyedropperActive,
       setStageZoom: s.setStageZoom,
       toggleSplitCompare: s.toggleSplitCompare,
       setSplitComparePos: s.setSplitComparePos,
@@ -305,9 +299,8 @@ export const CanvasViewport = memo(function CanvasViewport({
     };
   }, [cancelHoldTimer, setComparingHold, toggleHistogram, toggleSplitCompare]);
 
-  const isEyedropper = eyedropperActive && editorTab === 'adjust' && Boolean(imageMeta);
   const canDirectCropPan =
-    !isEyedropper && editorTab === 'crop' && Boolean(cropOverlayMetrics?.hasSlack) && zoom <= 1.02;
+    editorTab === 'crop' && Boolean(cropOverlayMetrics?.hasSlack) && zoom <= 1.02;
 
   const handlePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if ((e.target as HTMLElement).closest('button, input, a, select, [role="slider"]')) return;
@@ -319,10 +312,6 @@ export const CanvasViewport = memo(function CanvasViewport({
 
     if (pointers.current.size === 1) {
       downOriginRef.current = { x: e.clientX, y: e.clientY };
-      if (isEyedropper) {
-        cancelHoldTimer();
-        return;
-      }
       const now = Date.now();
       const distFromLast = Math.hypot(e.clientX - lastTap.current.x, e.clientY - lastTap.current.y);
       if (now - lastTap.current.time < 280 && distFromLast < 28) {
@@ -445,13 +434,6 @@ export const CanvasViewport = memo(function CanvasViewport({
   };
 
   const handlePointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
-    const wasSingleTap =
-      isEyedropper &&
-      e.type === 'pointerup' &&
-      pointers.current.size === 1 &&
-      downOriginRef.current !== null &&
-      Math.hypot(e.clientX - downOriginRef.current.x, e.clientY - downOriginRef.current.y) <= 8;
-
     pointers.current.delete(e.pointerId);
     cancelHoldTimer();
     if (pointers.current.size < 2) {
@@ -463,14 +445,6 @@ export const CanvasViewport = memo(function CanvasViewport({
       const remaining = Array.from(pointers.current.values())[0];
       panAnchor.current = { x: remaining.x, y: remaining.y, px: panRef.current.x, py: panRef.current.y };
     } else if (pointers.current.size === 0) {
-      if (wasSingleTap && canvasRef.current) {
-        const rect = canvasRef.current.getBoundingClientRect();
-        const uvX = (e.clientX - rect.left) / Math.max(1, rect.width);
-        const uvY = (e.clientY - rect.top) / Math.max(1, rect.height);
-        if (uvX >= 0 && uvX <= 1 && uvY >= 0 && uvY <= 1) {
-          onSampleWhiteBalance?.(uvX, uvY);
-        }
-      }
       panAnchor.current = null;
       cropPanAnchor.current = null;
       downOriginRef.current = null;
@@ -511,25 +485,8 @@ export const CanvasViewport = memo(function CanvasViewport({
           const file = e.dataTransfer.files?.[0];
           if (file && isDroppedImageFile(file)) onFileDrop(file);
         }}
-        className={`relative flex min-h-0 flex-1 touch-none items-center justify-center overflow-hidden p-2 select-none [-webkit-touch-callout:none] sm:p-4 ${
-          isEyedropper ? 'cursor-crosshair' : ''
-        }`}
+        className={`relative flex min-h-0 flex-1 touch-none items-center justify-center overflow-hidden p-2 select-none [-webkit-touch-callout:none] sm:p-4`}
       >
-        {isEyedropper && (
-          <div
-            onPointerDown={(e) => e.stopPropagation()}
-            className="absolute top-3 left-1/2 z-30 flex max-w-[92vw] -translate-x-1/2 items-center gap-2 rounded-full border border-[var(--border-strong)] bg-[var(--surface-1)] py-1 pr-1.5 pl-3.5 text-xs text-[var(--ink-1)] shadow-lg"
-          >
-            <span className="truncate font-medium">Toque em uma área neutra (cinza/branco)</span>
-            <button
-              type="button"
-              onClick={() => setEyedropperActive(false)}
-              className="flex h-8 shrink-0 touch-manipulation items-center rounded-full bg-[var(--surface-3)] px-3 text-xs font-semibold text-[var(--accent)] hover:brightness-110 [@media(pointer:coarse)]:min-h-[44px]"
-            >
-              Cancelar
-            </button>
-          </div>
-        )}
         {isDragOver && (
           <div className="pointer-events-none absolute inset-3 z-30 flex items-center justify-center rounded-3xl border-2 border-dashed border-[var(--accent)] bg-[var(--overlay-scrim)]">
             <span className="rounded-full border border-[var(--accent)] bg-[var(--surface-1)] px-5 py-2.5 text-xs font-bold text-[var(--accent)]">

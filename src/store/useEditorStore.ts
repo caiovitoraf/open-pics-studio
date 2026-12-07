@@ -43,7 +43,7 @@ import type {
 import { normalizeRecipe } from './recipeCodec';
 
 /** The five editor sections (bottom tab bar on mobile, sidebar tabs on desktop). */
-export type EditorTab = 'looks' | 'adjust' | 'texture' | 'crop' | 'layers';
+export type EditorTab = 'looks' | 'texture' | 'crop' | 'layers';
 
 const CUSTOM_PRESETS_KEY = 'openpics_custom_presets_v1';
 const EXPORT_FORMAT_KEY = 'openpics_export_format_v1';
@@ -101,7 +101,7 @@ function loadCustomPresets(): SavedPreset[] {
       .slice(0, MAX_CUSTOM_PRESETS)
       .map((p, idx) => ({
         id: typeof p.id === 'string' && p.id.trim() ? p.id : `user-legacy-${idx}`,
-        name: p.name.trim().slice(0, 80) || 'Receita',
+        name: p.name.trim().slice(0, 80) || 'Meu estilo',
         tag: typeof p.tag === 'string' && p.tag.trim() ? p.tag.trim().slice(0, 32) : 'Custom',
         builtIn: false,
         recipe: normalizeRecipe(p.recipe),
@@ -224,10 +224,12 @@ interface EditorState {
   updateCrop: (patch: Partial<CropSettings>) => void;
   resetPre: () => void;
   resetPost: () => void;
+  /** Acabamento's "Tirar tudo": quick adjustments (and any hidden legacy ones) + finishing, one undo step. */
+  resetFinish: () => void;
   resetCrop: () => void;
   resetAll: () => void;
 
-  // Clipboard & A/B Snapshots & Eyedropper
+  // Clipboard & A/B Snapshots
   copiedRecipe: EditorRecipe | null;
   copyRecipe: () => void;
   pasteRecipe: () => boolean;
@@ -242,8 +244,6 @@ interface EditorState {
    */
   toggleAB: () => 'A' | 'B';
   clearSnapshots: () => void;
-  eyedropperActive: boolean;
-  setEyedropperActive: (active: boolean) => void;
   stageZoom: number;
   setStageZoom: (zoom: number) => void;
 
@@ -384,7 +384,6 @@ export const useEditorStore = create<EditorState>((set, get) => {
     snapshotA: null,
     snapshotB: null,
     activeSnapshot: null,
-    eyedropperActive: false,
     stageZoom: 1,
 
     commitSnapshot: () => set(pushHistory(get().recipe)),
@@ -441,7 +440,6 @@ export const useEditorStore = create<EditorState>((set, get) => {
         editorTab,
         lastTabViaKeyboard: viaKeyboard,
         maskEditingActive: editorTab === 'layers' ? s.maskEditingActive : false,
-        eyedropperActive: editorTab === 'adjust' ? s.eyedropperActive : false,
         addingLayer: editorTab === 'looks' ? s.addingLayer : false,
       })),
     setMaskEditingActive: (maskEditingActive) => set({ maskEditingActive }),
@@ -803,11 +801,12 @@ export const useEditorStore = create<EditorState>((set, get) => {
       return true;
     },
 
-    setEyedropperActive: (eyedropperActive) => set({ eyedropperActive }),
     setStageZoom: (stageZoom) => set({ stageZoom }),
 
     resetPre: () => set((s) => ({ ...pushHistory(s.recipe), recipe: { ...s.recipe, pre: { ...DEFAULT_PRE } } })),
     resetPost: () => set((s) => ({ ...pushHistory(s.recipe), recipe: { ...s.recipe, post: { ...DEFAULT_POST } } })),
+    resetFinish: () =>
+      set((s) => ({ ...pushHistory(s.recipe), recipe: { ...s.recipe, pre: { ...DEFAULT_PRE }, post: { ...DEFAULT_POST } } })),
     resetCrop: () => set((s) => ({ ...pushHistory(s.recipe), recipe: { ...s.recipe, crop: { ...DEFAULT_CROP } } })),
 
     resetAll: () => {

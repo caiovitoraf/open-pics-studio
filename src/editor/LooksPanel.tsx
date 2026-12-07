@@ -1,30 +1,26 @@
 import {
   Bookmark,
-  FileUp,
   Grid2x2,
   Layers,
   Plus,
   RotateCcw,
   SlidersHorizontal,
   Star,
-  Trash2,
   X,
   type LucideIcon,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { StudioDialog } from '../components/StudioDialog';
 import { FILM_STOCKS, getFilmStockById } from '../effects/filmStocks';
 import { BUILTIN_PRESETS } from '../effects/presets';
 import { EFFECTS, getLayerDisplayName } from '../effects/registry';
-import type { StoredLutRecord } from '../engine/lutStorage';
 import type { ThumbnailMap } from '../engine/ThumbnailGenerator';
 import { getSelectedLayer, MAX_LAYERS, useEditorStore } from '../store/useEditorStore';
 import { buildLookTools, type ToolItem } from '../tools/tools';
 import type { EffectLayer, FilmStockId, SavedPreset } from '../types/editor';
 import { FadeThumbImg } from '../ui/FadeThumbImg';
 import { PinnedStrip } from '../ui/PinnedStrip';
-import { Button, ChoiceChips, SegmentedControl } from '../ui/primitives';
+import { ChoiceChips, SegmentedControl } from '../ui/primitives';
 import { toast } from '../ui/toast';
 import {
   EFFECT_CATEGORY_LABELS,
@@ -40,30 +36,23 @@ import { ToolPanel, type PanelVariant } from './ToolPanel';
 interface LooksPanelProps {
   variant: PanelVariant;
   thumbnails: ThumbnailMap;
-  luts: StoredLutRecord[];
   onOpenCatalog: () => void;
   onOpenRecipes: () => void;
-  onImportLut: () => void;
-  onDeleteLut?: (id: string) => void;
   onRequestThumbScope?: (scope: 'effects' | 'all-films') => void;
   onOpenEffectsCatalog?: () => void;
 }
 
-function lookMatches(layer: EffectLayer | null, kind: 'film' | 'effect' | 'lut', id: string): boolean {
+function lookMatches(layer: EffectLayer | null, kind: 'film' | 'effect', id: string): boolean {
   if (!layer) return false;
   if (kind === 'film') return layer.kind === 'film' && layer.film?.stock === id;
-  if (kind === 'effect') return layer.kind === 'effect' && layer.effectId === id;
-  return layer.kind === 'lut' && layer.lutId === id;
+  return layer.kind === 'effect' && layer.effectId === id;
 }
 
 export function LooksPanel({
   variant,
   thumbnails,
-  luts,
   onOpenCatalog,
   onOpenRecipes,
-  onImportLut,
-  onDeleteLut,
   onRequestThumbScope,
   onOpenEffectsCatalog,
 }: LooksPanelProps) {
@@ -76,7 +65,6 @@ export function LooksPanel({
       customPresets: st.customPresets,
       applyFilmLook: st.applyFilmLook,
       applyEffectLook: st.applyEffectLook,
-      applyLutLook: st.applyLutLook,
       removeSelectedLook: st.removeSelectedLook,
       applyRecipe: st.applyRecipe,
       setAddingLayer: st.setAddingLayer,
@@ -93,7 +81,6 @@ export function LooksPanel({
   const { source, setSource, effectCategory, setEffectCategory } = useLooksUiStore();
   const stripRef = useRef<HTMLDivElement>(null);
   const [showControls, setShowControls] = useState(false);
-  const [pendingDeleteLut, setPendingDeleteLut] = useState<StoredLutRecord | null>(null);
 
   useEffect(() => {
     if (source === 'effects') onRequestThumbScope?.('effects');
@@ -134,28 +121,23 @@ export function LooksPanel({
     else if (result === 'added' && s.layers.length >= 1) toast(`${name} adicionado como nova camada.`);
   };
 
-  const pick = (kind: 'film' | 'effect' | 'lut', id: string, name: string, lutName?: string) => {
+  const pick = (kind: 'film' | 'effect', id: string, name: string) => {
     if (lookMatches(selected, kind, id)) {
       setShowControls(true);
       return;
     }
-    const result =
-      kind === 'film'
-        ? s.applyFilmLook(id as FilmStockId)
-        : kind === 'effect'
-          ? s.applyEffectLook(id as never)
-          : s.applyLutLook(id, lutName ?? name);
+    const result = kind === 'film' ? s.applyFilmLook(id as FilmStockId) : s.applyEffectLook(id as never);
     report(result, name);
   };
 
   const pickOriginal = () => {
     const r = s.removeSelectedLook();
-    if (r === 'removed') toast('Look removido.', { label: 'Desfazer', run: s.undo });
+    if (r === 'removed') toast('Estilo removido.', { label: 'Desfazer', run: s.undo });
   };
 
   const applyPreset = (p: SavedPreset) => {
     s.applyRecipe(p.recipe);
-    toast(`Receita "${p.name}" aplicada.`, { label: 'Desfazer', run: s.undo });
+    toast(`"${p.name}" aplicado.`, { label: 'Desfazer', run: s.undo });
   };
 
   const lookTools: ToolItem[] = selected ? buildLookTools(selected, s) : [];
@@ -175,7 +157,7 @@ export function LooksPanel({
           : []),
         {
           id: 'look.reset',
-          label: 'Redefinir look',
+          label: 'Redefinir estilo',
           icon: RotateCcw,
           kind: 'action' as const,
           dirty: false,
@@ -192,7 +174,7 @@ export function LooksPanel({
         tools={lookTools}
         trailing={trailing}
         scopeKey={selected.id + (selected.film?.stock ?? selected.effectId ?? selected.lutId ?? '')}
-        exit={{ label: 'Looks', onExit: () => setShowControls(false) }}
+        exit={{ label: 'Estilos', onExit: () => setShowControls(false) }}
       />
     );
   }
@@ -200,15 +182,14 @@ export function LooksPanel({
   const sources: { value: LookSource; label: string; ariaLabel?: string }[] = [
     { value: 'films', label: 'Filmes' },
     { value: 'effects', label: 'Efeitos' },
-    { value: 'recipes', label: 'Receitas' },
-    { value: 'luts', label: 'LUTs' },
-    { value: 'favorites', label: '★', ariaLabel: 'Favoritos' },
+    { value: 'ready', label: 'Prontos' },
+    { value: 'mine', label: 'Meus' },
   ];
 
   const large = variant === 'mobile';
   const originalActive = !s.addingLayer && s.layers.length === 0;
   const cards: React.ReactNode[] = [];
-  // The action card of each source (Ver todos, Importar, Salvar receita) is pinned at the
+  // The action card of each source (Ver todos, Salvar) is pinned at the
   // start of the strip, so it never needs a scroll back.
   const lead: React.ReactNode =
     source === 'films' ? (
@@ -231,12 +212,10 @@ export function LooksPanel({
         icon={Grid2x2}
         onClick={() => onOpenEffectsCatalog?.()}
       />
-    ) : source === 'luts' ? (
-      <LookCard large={large} key="import" label="Importar" caption=".cube" icon={FileUp} onClick={onImportLut} />
-    ) : source === 'recipes' ? (
-      <LookCard large={large} key="save" label="Salvar receita" icon={Bookmark} onClick={onOpenRecipes} />
+    ) : source === 'mine' ? (
+      <LookCard large={large} key="save" label="Salvar o meu" icon={Bookmark} onClick={onOpenRecipes} />
     ) : null;
-  if (source !== 'recipes') {
+  if (source !== 'ready') {
     cards.push(
       <LookCard
         large={large}
@@ -249,24 +228,24 @@ export function LooksPanel({
       />
     );
   }
-  if (source === 'films' || source === 'favorites') {
-    const list =
-      source === 'films'
-        ? stripFilms
-        : s.favoriteFilms.map(getFilmStockById).filter((f) => f.id !== 'none');
-    for (const st of list) {
-      cards.push(
-        <LookCard
-          large={large}
-          key={st.id}
-          label={st.shortName}
-          thumb={thumbnails[`film:${st.id}`]}
-          active={lookMatches(selected, 'film', st.id)}
-          favorite={s.favoriteFilms.includes(st.id)}
-          onClick={() => pick('film', st.id, st.shortName)}
-        />
-      );
-    }
+  const presetCard = (p: SavedPreset) => {
+    const firstFilm = p.recipe.layers.find((l) => l.kind === 'film' && l.film)?.film?.stock;
+    const thumb = thumbnails[`preset:${p.id}`] ?? (firstFilm ? thumbnails[`film:${firstFilm}`] : undefined);
+    return <LookCard large={large} key={p.id} label={p.name} thumb={thumb} onClick={() => applyPreset(p)} />;
+  };
+  const filmCard = (st: (typeof FILM_STOCKS)[number]) => (
+    <LookCard
+      large={large}
+      key={st.id}
+      label={st.shortName}
+      thumb={thumbnails[`film:${st.id}`]}
+      active={lookMatches(selected, 'film', st.id)}
+      favorite={s.favoriteFilms.includes(st.id)}
+      onClick={() => pick('film', st.id, st.shortName)}
+    />
+  );
+  if (source === 'films') {
+    for (const st of stripFilms) cards.push(filmCard(st));
   } else if (source === 'effects') {
     for (const fx of filteredEffects) {
       cards.push(
@@ -277,54 +256,25 @@ export function LooksPanel({
           caption={EFFECT_CATEGORY_LABELS[fx.category]}
           thumb={thumbnails[`effect:${fx.id}`]}
           active={lookMatches(selected, 'effect', fx.id)}
-            onClick={() => pick('effect', fx.id, fx.shortName)}
+          onClick={() => pick('effect', fx.id, fx.shortName)}
         />
       );
     }
-  } else if (source === 'luts') {
-    for (const l of luts) {
-      const active = lookMatches(selected, 'lut', l.id);
-      cards.push(
-        <LookCard
-          large={large}
-          key={l.id}
-          label={l.name}
-          caption={`${l.size}³`}
-          thumb={thumbnails[`lut:${l.id}`]}
-          active={active}
-          onClick={() => pick('lut', l.id, l.name, l.name)}
-        />
-      );
-      // "Apagar" sits right next to the LUT in use, not at the end of the strip.
-      if (active && onDeleteLut) {
-        cards.push(
-          <LookCard large={large} key="delete" label="Apagar LUT" icon={Trash2} onClick={() => setPendingDeleteLut(l)} />
-        );
-      }
-    }
+  } else if (source === 'ready') {
+    for (const p of BUILTIN_PRESETS) cards.push(presetCard(p));
   } else {
-    for (const p of [...s.customPresets, ...BUILTIN_PRESETS]) {
-      const firstFilm = p.recipe.layers.find((l) => l.kind === 'film' && l.film)?.film?.stock;
-      const thumb = thumbnails[`preset:${p.id}`] ?? (firstFilm ? thumbnails[`film:${firstFilm}`] : undefined);
-      cards.push(
-        <LookCard
-          large={large}
-          key={p.id}
-          label={p.name}
-          caption={p.builtIn ? undefined : 'Sua'}
-          thumb={thumb}
-          onClick={() => applyPreset(p)}
-        />
-      );
-    }
+    // "Meus": what you saved and the films you starred, in one place.
+    for (const p of s.customPresets) cards.push(presetCard(p));
+    for (const st of s.favoriteFilms.map(getFilmStockById).filter((f) => f.id !== 'none')) cards.push(filmCard(st));
   }
+  const mineEmpty = source === 'mine' && s.customPresets.length === 0 && s.favoriteFilms.length === 0;
 
   const canAddLayer = !s.addingLayer && s.layers.length > 0 && s.layers.length < MAX_LAYERS;
 
   const contextLine = s.addingLayer ? (
     <div className="flex h-6 items-center justify-between gap-2 rounded-[var(--radius-control)] bg-[var(--accent-soft)] px-2.5">
       <span className="truncate text-[13px] font-semibold text-[var(--ink-1)]">
-        Nova camada {s.layers.length + 1}: escolha um look
+        Nova camada {s.layers.length + 1}: escolha um estilo
       </span>
       <button
         type="button"
@@ -362,8 +312,8 @@ export function LooksPanel({
         {activeStockDef
           ? `${activeStockDef.era} · ${activeStockDef.description}`
           : selected
-            ? 'Toque de novo no look aplicado para ajustar.'
-            : 'Escolha um look para sua foto.'}
+            ? 'Toque de novo no estilo aplicado para ajustar.'
+            : 'Escolha um estilo para sua foto.'}
       </p>
     </div>
   );
@@ -378,48 +328,17 @@ export function LooksPanel({
     />
   );
 
-  const deleteLutDialog = (
-    <StudioDialog
-      open={Boolean(pendingDeleteLut)}
-      onClose={() => setPendingDeleteLut(null)}
-      title="Apagar LUT?"
-      footer={
-        <div className="flex gap-2">
-          <Button variant="secondary" block onClick={() => setPendingDeleteLut(null)}>
-            Cancelar
-          </Button>
-          <Button
-            variant="danger"
-            block
-            onClick={() => {
-              if (pendingDeleteLut) {
-                onDeleteLut?.(pendingDeleteLut.id);
-                setPendingDeleteLut(null);
-              }
-            }}
-          >
-            Apagar LUT
-          </Button>
-        </div>
-      }
-    >
-      <p className="text-sm text-[var(--ink-2)]">
-        A LUT <span className="font-semibold text-[var(--ink-1)]">{pendingDeleteLut?.name}</span> será removida deste
-        aparelho e as camadas que a usam serão tiradas da edição.
-      </p>
-    </StudioDialog>
-  );
-
   if (variant === 'desktop') {
     return (
       <div className="space-y-4">
         {contextLine}
-        <SegmentedControl label="Tipo de look" value={source} options={sources} onChange={setSource} />
+        <SegmentedControl label="Tipo de estilo" value={source} options={sources} onChange={setSource} />
         {effectCategoryChips}
         <div className="grid grid-cols-4 gap-x-2 gap-y-3">
           {lead}
           {cards}
         </div>
+        {mineEmpty && <p className="text-[13px] text-[var(--ink-3)]">{MINE_EMPTY_HINT}</p>}
         {selected && (
           <section className="space-y-3 border-t border-[var(--border-subtle)] pt-4">
             <div className="space-y-0.5">
@@ -441,10 +360,9 @@ export function LooksPanel({
             onClick={() => s.setAddingLayer(true)}
             className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[var(--accent)]"
           >
-            <Plus className="h-4 w-4" aria-hidden="true" /> Empilhar outro look como nova camada
+            <Plus className="h-4 w-4" aria-hidden="true" /> Empilhar outro estilo como nova camada
           </button>
         )}
-        {deleteLutDialog}
       </div>
     );
   }
@@ -453,12 +371,12 @@ export function LooksPanel({
     <div className="flex h-full flex-col gap-1 overflow-hidden px-3 pt-1.5">
       {contextLine && <div className="shrink-0">{contextLine}</div>}
       <div className="flex shrink-0 items-center gap-1">
-        <SegmentedControl label="Tipo de look" value={source} options={sources} onChange={setSource} className="min-w-0 flex-1" fit />
+        <SegmentedControl label="Tipo de estilo" value={source} options={sources} onChange={setSource} className="min-w-0 flex-1" fit />
         {canAddLayer && (
           <button
             type="button"
             onClick={() => s.setAddingLayer(true)}
-            aria-label="Adicionar camada com outro look"
+            aria-label="Adicionar camada com outro estilo"
             title="Adicionar camada"
             className="relative flex h-11 w-11 shrink-0 touch-manipulation items-center justify-center rounded-full text-[var(--accent)] active:bg-[var(--surface-2)]"
           >
@@ -473,11 +391,17 @@ export function LooksPanel({
       </div>
       <PinnedStrip ref={stripRef} lead={lead} gap="gap-2" inset="px-3" className="-mx-3 pt-1">
         {cards}
+        {mineEmpty && (
+          <p className="flex w-44 shrink-0 items-center self-start pt-6 text-[13px] leading-snug text-[var(--ink-3)]">
+            {MINE_EMPTY_HINT}
+          </p>
+        )}
       </PinnedStrip>
-      {deleteLutDialog}
     </div>
   );
 }
+
+const MINE_EMPTY_HINT = 'Salve a edição atual ou marque filmes com a estrela para vê-los aqui.';
 
 interface LookCardProps {
   label: string;

@@ -3,7 +3,6 @@ import {
   Crop,
   Eye,
   EyeOff,
-  FileUp,
   FlipHorizontal2,
   FlipVertical2,
   GripVertical,
@@ -13,7 +12,6 @@ import {
   RectangleHorizontal,
   RectangleVertical,
   RotateCw,
-  SlidersHorizontal,
   Sparkles,
   Trash2,
   type LucideIcon,
@@ -25,7 +23,6 @@ import { StudioDialog } from '../components/StudioDialog';
 import { CROP_ASPECT_PAIRS, isPortraitAspect, turnAspect } from '../effects/controlSchemas';
 import { getLayerDisplayName } from '../effects/registry';
 import { computeCropGeometry } from '../engine/cropMath';
-import type { StoredLutRecord } from '../engine/lutStorage';
 import type { ThumbnailMap } from '../engine/ThumbnailGenerator';
 import {
   getSelectedLayer,
@@ -36,8 +33,8 @@ import {
   useEditorStore,
   type EditorTab,
 } from '../store/useEditorStore';
-import { buildAdjustTools, buildLayerTools, buildTextureTools, STRAIGHTEN, type ToolItem } from '../tools/tools';
-import type { CropSettings, EffectLayer, HslChannelId, LoadedImageMeta } from '../types/editor';
+import { buildFinishTools, buildLayerTools, STRAIGHTEN, type ToolItem } from '../tools/tools';
+import type { CropSettings, EffectLayer, LoadedImageMeta } from '../types/editor';
 import { Button, ChoiceChips, IconButton, SegmentedControl } from '../ui/primitives';
 import { toast } from '../ui/toast';
 import { EffectsCatalogPanel } from './EffectsCatalogPanel';
@@ -46,9 +43,8 @@ import { LooksPanel } from './LooksPanel';
 import { ToolPanel, type PanelVariant } from './ToolPanel';
 
 export const EDITOR_TABS: { id: EditorTab; label: string; icon: LucideIcon }[] = [
-  { id: 'looks', label: 'Looks', icon: Sparkles },
-  { id: 'adjust', label: 'Ajustar', icon: SlidersHorizontal },
-  { id: 'texture', label: 'Textura', icon: Sparkles },
+  { id: 'looks', label: 'Estilos', icon: Sparkles },
+  { id: 'texture', label: 'Acabamento', icon: Sparkles },
   { id: 'crop', label: 'Cortar', icon: Crop },
   { id: 'layers', label: 'Camadas', icon: Layers },
 ];
@@ -68,8 +64,7 @@ export function EditorTabBar({ orientation = 'bottom' }: { orientation?: 'bottom
   );
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const changed: Partial<Record<EditorTab, boolean>> = {
-    adjust: hasNonDefaultPre(pre),
-    texture: hasActivePost(post),
+    texture: hasActivePost(post) || hasNonDefaultPre(pre),
     crop: hasNonDefaultCrop(crop),
   };
   const activeIdx = Math.max(
@@ -171,12 +166,9 @@ function TextureIcon(props: React.SVGProps<SVGSVGElement> & { strokeWidth?: numb
 export interface EditorPanelsProps {
   variant: PanelVariant;
   thumbnails: ThumbnailMap;
-  luts: StoredLutRecord[];
   imageMeta: LoadedImageMeta | null;
   onOpenCatalog: () => void;
   onOpenRecipes: () => void;
-  onImportLut: () => void;
-  onDeleteLut?: (id: string) => void;
   onRequestThumbScope?: (scope: 'effects' | 'all-films') => void;
   catalogOpen?: boolean;
   onCloseCatalog?: () => void;
@@ -208,23 +200,18 @@ export function EditorPanels(props: EditorPanelsProps) {
         <LooksPanel
           variant={props.variant}
           thumbnails={props.thumbnails}
-          luts={props.luts}
           onOpenCatalog={props.onOpenCatalog}
           onOpenRecipes={props.onOpenRecipes}
-          onImportLut={props.onImportLut}
-          onDeleteLut={props.onDeleteLut}
           onRequestThumbScope={props.onRequestThumbScope}
           onOpenEffectsCatalog={props.onOpenEffectsCatalog}
         />
       );
-    case 'adjust':
-      return <AdjustPanel variant={props.variant} />;
     case 'texture':
-      return <TexturePanel variant={props.variant} />;
+      return <FinishPanel variant={props.variant} />;
     case 'crop':
       return <CropPanel variant={props.variant} imageMeta={props.imageMeta} />;
     case 'layers':
-      return <LayersPanel variant={props.variant} thumbnails={props.thumbnails} onImportLut={props.onImportLut} />;
+      return <LayersPanel variant={props.variant} thumbnails={props.thumbnails} />;
   }
 }
 
@@ -242,69 +229,30 @@ function resetTool(label: string, run: () => void, undo: () => void): ToolItem {
   };
 }
 
-function AdjustPanel({ variant }: { variant: PanelVariant }) {
-  const {
-    pre,
-    updatePre,
-    resetPre,
-    undo,
-    eyedropperActive,
-    setEyedropperActive,
-    setHslChannel,
-    resetHsl,
-    setToneCurve,
-    resetToneCurve,
-  } = useEditorStore(
+/**
+ * Acabamento: four quick adjustments (Brilho, Contraste, Saturação, Temperatura) and the
+ * finishing effects on top of every look. The rest of the old "Ajustar" tab is gone from the UI;
+ * values saved by older sessions still render and "Tirar tudo" clears them too.
+ */
+function FinishPanel({ variant }: { variant: PanelVariant }) {
+  const { pre, post, filmHasHalation, updatePre, updatePost, resetFinish, undo } = useEditorStore(
     useShallow((s) => ({
       pre: s.recipe.pre,
-      updatePre: s.updatePre,
-      resetPre: s.resetPre,
-      undo: s.undo,
-      eyedropperActive: s.eyedropperActive,
-      setEyedropperActive: s.setEyedropperActive,
-      setHslChannel: s.setHslChannel,
-      resetHsl: s.resetHsl,
-      setToneCurve: s.setToneCurve,
-      resetToneCurve: s.resetToneCurve,
-    }))
-  );
-  const [activeHslChannel, setActiveHslChannel] = useState<HslChannelId>('red');
-
-  return (
-    <ToolPanel
-      variant={variant}
-      tools={buildAdjustTools(pre, updatePre, {
-        eyedropperActive,
-        setEyedropperActive,
-        activeHslChannel,
-        setActiveHslChannel,
-        setHslChannel,
-        resetHsl,
-        setToneCurve,
-        resetToneCurve,
-      })}
-      trailing={hasNonDefaultPre(pre) ? [resetTool('Redefinir tudo', resetPre, undo)] : []}
-    />
-  );
-}
-
-function TexturePanel({ variant }: { variant: PanelVariant }) {
-  const { post, filmHasHalation, updatePost, resetPost, undo } = useEditorStore(
-    useShallow((s) => ({
       post: s.recipe.post,
       filmHasHalation: s.recipe.layers.some(
         (l) => l.enabled && l.kind === 'film' && l.film && l.film.halation > 0 && !l.film.colorOnly
       ),
+      updatePre: s.updatePre,
       updatePost: s.updatePost,
-      resetPost: s.resetPost,
+      resetFinish: s.resetFinish,
       undo: s.undo,
     }))
   );
   return (
     <ToolPanel
       variant={variant}
-      tools={buildTextureTools(post, updatePost, filmHasHalation)}
-      trailing={hasActivePost(post) ? [resetTool('Tirar tudo', resetPost, undo)] : []}
+      tools={buildFinishTools(pre, post, updatePre, updatePost, filmHasHalation)}
+      trailing={hasActivePost(post) || hasNonDefaultPre(pre) ? [resetTool('Tirar tudo', resetFinish, undo)] : []}
     />
   );
 }
@@ -413,11 +361,9 @@ function CropPanel({ variant, imageMeta }: { variant: PanelVariant; imageMeta: L
 function LayersPanel({
   variant,
   thumbnails,
-  onImportLut,
 }: {
   variant: PanelVariant;
   thumbnails: ThumbnailMap;
-  onImportLut: () => void;
 }) {
   const s = useEditorStore(
     useShallow((st) => ({
@@ -501,7 +447,7 @@ function LayersPanel({
           aria-label="Nome da camada"
           className="h-11 w-full rounded-[var(--radius-control)] bg-[var(--surface-2)] px-3 text-base text-[var(--ink-1)] outline-none placeholder:text-[var(--ink-3)] focus:ring-2 focus:ring-[var(--accent)] lg:text-sm"
         />
-        <p className="text-xs text-[var(--ink-3)]">Deixe vazio para usar o nome do look.</p>
+        <p className="text-xs text-[var(--ink-3)]">Deixe vazio para usar o nome do estilo.</p>
       </form>
     </StudioDialog>
   );
@@ -522,15 +468,10 @@ function LayersPanel({
   if (s.layers.length === 0) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
-        <p className="text-[13px] text-[var(--ink-2)]">Sua foto ainda não tem camadas. Adicione um look para começar.</p>
-        <div className="flex gap-2">
-          <Button variant="primary" size="sm" icon={Plus} onClick={addLayer}>
-            Adicionar look
-          </Button>
-          <Button variant="secondary" size="sm" icon={FileUp} onClick={onImportLut}>
-            Importar LUT
-          </Button>
-        </div>
+        <p className="text-[13px] text-[var(--ink-2)]">Sua foto ainda não tem camadas. Escolha um estilo para começar.</p>
+        <Button variant="primary" size="sm" icon={Plus} onClick={addLayer}>
+          Escolher estilo
+        </Button>
       </div>
     );
   }
@@ -576,7 +517,7 @@ function LayersPanel({
               : layer.kind === 'lut' && layer.lutId
                 ? `lut:${layer.lutId}`
                 : '';
-        const kindLabel = layer.kind === 'film' ? 'Filme' : layer.kind === 'effect' ? 'Efeito' : 'LUT';
+        const kindLabel = layer.kind === 'film' ? 'Filme' : layer.kind === 'effect' ? 'Efeito' : 'Cor importada';
         return (
           <li
             key={layer.id}
@@ -687,12 +628,9 @@ function LayersPanel({
       <span className="text-[13px] text-[var(--ink-2)]">
         {s.layers.length} de {MAX_LAYERS} camadas
       </span>
-      <div className="flex gap-1">
-        <IconButton icon={FileUp} label="Importar LUT .cube" size="sm" onClick={onImportLut} disabled={full} />
-        <Button variant="primary" size="sm" icon={Plus} onClick={addLayer} disabled={full}>
-          Adicionar
-        </Button>
-      </div>
+      <Button variant="primary" size="sm" icon={Plus} onClick={addLayer} disabled={full}>
+        Adicionar
+      </Button>
     </div>
   );
 

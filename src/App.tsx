@@ -19,11 +19,8 @@ import {
   isIOSDevice,
   markStageDone,
 } from './engine/iosDiagnostics';
-import { MAX_CUBE_TEXT_BYTES, parseCubeLut } from './engine/LutLoader';
 import {
-  deleteLutRecord,
   listStoredLuts,
-  saveLutRecord,
   type StoredLutRecord,
 } from './engine/lutStorage';
 import { ThumbnailGenerator, type ThumbnailMap } from './engine/ThumbnailGenerator';
@@ -38,7 +35,7 @@ import {
   saveSessionImageFile,
   startRecipeAutosave,
 } from './store/sessionPersistence';
-import { isUntouchedDemoRecipe, MAX_LAYERS, useEditorStore } from './store/useEditorStore';
+import { isUntouchedDemoRecipe, useEditorStore } from './store/useEditorStore';
 import { toast, useToast } from './ui/toast';
 
 const ExportModal = lazy(() => import('./components/ExportModal'));
@@ -82,8 +79,6 @@ export function App() {
   const redo = useEditorStore((s) => s.redo);
   const setExportModalOpen = useEditorStore((s) => s.setExportModalOpen);
   const setPresetModalOpen = useEditorStore((s) => s.setPresetModalOpen);
-  const addLutLayer = useEditorStore((s) => s.addLutLayer);
-  const removeLayersByLutId = useEditorStore((s) => s.removeLayersByLutId);
   const applyRecipe = useEditorStore((s) => s.applyRecipe);
 
   const editorTab = useEditorStore((s) => s.editorTab);
@@ -95,7 +90,6 @@ export function App() {
   const sampleLoadSeqRef = useRef(0);
   const thumbGenRef = useRef<ThumbnailGenerator | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const lutInputRef = useRef<HTMLInputElement>(null);
   const currentImageRef = useRef<LoadedImageSource | null>(null);
 
   const [imageSource, setImageSource] = useState<LoadedImageSource | null>(null);
@@ -155,9 +149,9 @@ export function App() {
       if (!found) return;
       if (fromUrl) {
         applyRecipe(fromUrl);
-        showToast('Receita do link aplicada.');
+        showToast('Estilo do link aplicado.');
       } else {
-        showToast('Esse link de receita não abriu. Sua edição continua igual.');
+        showToast('Esse link de estilo não abriu. Sua edição continua igual.');
       }
     };
 
@@ -460,42 +454,6 @@ export function App() {
     [installImageSource, showToast]
   );
 
-  const handleImportLut = useCallback(
-    async (file: File) => {
-      if (file.size > MAX_CUBE_TEXT_BYTES) {
-        showToast('Esse arquivo .cube passa de 24 MB.');
-        return;
-      }
-      try {
-        const text = await file.text();
-        const parsed = parseCubeLut(text, file.name);
-        const record = await saveLutRecord(parsed);
-        setLuts((prev) => [record, ...prev]);
-        const added = addLutLayer(record.id, record.name);
-        if (!added) {
-          showToast(`LUT "${record.name}" salva. A foto já tem ${MAX_LAYERS} camadas, tire uma para aplicar.`);
-        } else if (record.persisted === false) {
-          showToast(`LUT "${record.name}" aplicada só nesta sessão: o armazenamento está cheio.`);
-        } else {
-          showToast(`LUT "${record.name}" aplicada.`);
-        }
-      } catch (err) {
-        showToast(err instanceof Error ? err.message : 'Erro ao importar arquivo .cube.');
-      }
-    },
-    [addLutLayer, showToast]
-  );
-
-  const handleDeleteLut = useCallback(
-    async (id: string) => {
-      await deleteLutRecord(id);
-      setLuts((prev) => prev.filter((l) => l.id !== id));
-      removeLayersByLutId(id);
-      showToast('LUT apagada deste aparelho.');
-    },
-    [removeLayersByLutId, showToast]
-  );
-
   const handleOpenExport = useCallback(() => {
     // Release thumbnail WebGL VRAM before full-res export (crucial on iOS).
     thumbGenRef.current?.releaseContext();
@@ -543,8 +501,8 @@ export function App() {
       } else if (e.key === '?' && !e.ctrlKey && !e.metaKey) {
         e.preventDefault();
         setShortcutsOpen(true);
-      } else if (!e.ctrlKey && !e.metaKey && !e.altKey && /^[1-5]$/.test(e.key)) {
-        const tabs = ['looks', 'adjust', 'texture', 'crop', 'layers'] as const;
+      } else if (!e.ctrlKey && !e.metaKey && !e.altKey && /^[1-4]$/.test(e.key)) {
+        const tabs = ['looks', 'texture', 'crop', 'layers'] as const;
         useEditorStore.getState().setEditorTab(tabs[Number(e.key) - 1], true);
       }
     };
@@ -568,48 +526,15 @@ export function App() {
     };
   }, [undo, redo, handleFileLoad]);
 
-  const openLutPicker = useCallback(() => lutInputRef.current?.click(), []);
-  const handleSampleWhiteBalance = useCallback(
-    (uvX: number, uvY: number) => {
-      const sampler = sampleRgbApiRef.current;
-      if (!sampler) return;
-      const rgb = sampler(uvX, 1 - uvY);
-      if (!rgb) {
-        showToast('Toque dentro da foto para amostrar.');
-        return;
-      }
-      const [r, g, b] = rgb;
-      const lum = r * 0.2126 + g * 0.7152 + b * 0.0722;
-      if (lum < 0.02 || lum > 0.99) {
-        showToast('Escolha um ponto neutro com mais detalhe.');
-        return;
-      }
-      const temperature = Math.max(-100, Math.min(100, Math.round((b - r) * 200)));
-      const tint = Math.max(-100, Math.min(100, Math.round(((g - (r + b) * 0.5) * 400) / 1.5)));
-      const st = useEditorStore.getState();
-      st.commitSnapshot();
-      st.updatePre({ temperature, tint });
-      st.setEyedropperActive(false);
-      showToast('Balanço de branco ajustado.', {
-        label: 'Desfazer',
-        run: () => useEditorStore.getState().undo(),
-      });
-    },
-    [showToast]
-  );
-
   const openRecipes = useCallback(() => setPresetModalOpen(true), [setPresetModalOpen]);
 
   const panels = (variant: 'mobile' | 'desktop') => (
     <EditorPanels
       variant={variant}
       thumbnails={thumbnails}
-      luts={luts}
       imageMeta={imageSource?.meta ?? null}
       onOpenCatalog={() => setCatalogOpen(true)}
       onOpenRecipes={openRecipes}
-      onImportLut={openLutPicker}
-      onDeleteLut={handleDeleteLut}
       catalogOpen={catalogOpen}
       onCloseCatalog={() => setCatalogOpen(false)}
       effectsCatalogOpen={effectsCatalogOpen}
@@ -645,18 +570,6 @@ export function App() {
           e.target.value = '';
         }}
       />
-      <input
-        ref={lutInputRef}
-        type="file"
-        accept=".cube"
-        className="hidden"
-        onChange={(e) => {
-          const f = e.target.files?.[0];
-          if (f) handleImportLut(f);
-          e.target.value = '';
-        }}
-      />
-
       <TopBar
         onOpenPhoto={() => fileInputRef.current?.click()}
         onOpenMenu={() => setMenuOpen(true)}
@@ -677,7 +590,6 @@ export function App() {
             onFileDrop={handleFileLoad}
             onRetryEngine={handleRetryEngine}
             onOpenPhoto={() => fileInputRef.current?.click()}
-            onSampleWhiteBalance={handleSampleWhiteBalance}
           />
           {interruptedBanner && !hasImage && (
             <div

@@ -81,9 +81,9 @@ export function ToolPanel({ tools, variant, exit, trailing = [], emptyHint, scop
 
   useEffect(() => () => setMaskEditingActive(false), [setMaskEditingActive]);
 
-  // Actions record their own history; UI-only modes (eyedropper / HSL channel focus) don't push history.
+  // Actions record their own history.
   const discrete = (tool: ToolItem, v?: ToolValue) => {
-    if (tool.kind !== 'action' && tool.id !== 'adjust.eyedropper' && tool.id !== 'adjust.hsl') {
+    if (tool.kind !== 'action') {
       commitSnapshot();
     }
     if (editorTab === 'layers') {
@@ -121,8 +121,8 @@ export function ToolPanel({ tools, variant, exit, trailing = [], emptyHint, scop
     }
     const hasKids = Boolean(tool.children && tool.children.length > 0);
     if (!parent && hasKids) {
-      // UX-10: mask & HSL open sub-controls immediately; UX-15: 1st tap selects, 2nd tap opens sub-controls
-      if (tool.id === 'layer.mask' || tool.id === 'adjust.hsl' || selected?.id === tool.id) {
+      // UX-10: mask opens sub-controls immediately; UX-15: 1st tap selects, 2nd tap opens sub-controls
+      if (tool.id === 'layer.mask' || selected?.id === tool.id) {
         setParentId(tool.id);
         setSelectedId(tool.id);
         return;
@@ -131,11 +131,6 @@ export function ToolPanel({ tools, variant, exit, trailing = [], emptyHint, scop
       return;
     }
     if (tool.kind === 'toggle') {
-      if (tool.id === 'adjust.eyedropper') {
-        setSelectedId(tool.id);
-        discrete(tool, !tool.checked);
-        return;
-      }
       if (selected?.id === tool.id) {
         discrete(tool, !tool.checked);
         return;

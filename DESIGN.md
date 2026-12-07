@@ -35,7 +35,7 @@ Schibsted Grotesk for UI, IBM Plex Mono for numbers (`.font-mono-num`). Minimum 
 
 ## Layout
 
-- **Phone (portrait):** top bar 56 px (Abrir · Desfazer · Refazer · Comparar · ⋯ · Exportar) → photo → tool panel, fixed 184 px → tab bar 56 px (Looks, Ajustar, Textura, Cortar, Camadas). The photo never resizes when switching tabs.
+- **Phone (portrait):** top bar 56 px (Abrir · Desfazer · Refazer · Comparar · ⋯ · Exportar) → photo → tool panel, fixed 184 px → tab bar 56 px (Estilos, Acabamento, Cortar, Camadas). The photo never resizes when switching tabs.
 - **Desktop / short landscape:** same top bar; 340–360 px sidebar on the right with the tab bar on top and the panels as a vertical list.
 - Toasts sit just above the tool panel (phone) or at the bottom of the stage (desktop).
 

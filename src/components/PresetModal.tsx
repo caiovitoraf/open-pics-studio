@@ -101,8 +101,8 @@ function PresetModalInner({ onToast }: PresetModalProps) {
     setCollection('custom');
     onToast(
       persisted
-        ? 'Receita salva.'
-        : 'Receita salva só nesta sessão: o armazenamento está cheio.'
+        ? 'Estilo salvo em Meus.'
+        : 'Estilo salvo só nesta sessão: o armazenamento está cheio.'
     );
   };
 
@@ -113,7 +113,7 @@ function PresetModalInner({ onToast }: PresetModalProps) {
       setCopied(true);
       onToast(
         hasLocalLut
-          ? 'Link copiado. LUTs importadas não vão junto no link.'
+          ? 'Link copiado. Cores importadas não vão junto no link.'
           : 'Link copiado. Abra em outro aparelho para usar a mesma edição.'
       );
       if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
@@ -127,7 +127,7 @@ function PresetModalInner({ onToast }: PresetModalProps) {
     if (customPresets.length === 0) return;
     const blob = new Blob([JSON.stringify(customPresets, null, 2)], { type: 'application/json' });
     triggerBlobDownload(blob, 'openpics-presets.json');
-    onToast(`${customPresets.length} receita(s) salva(s) em arquivo.`);
+    onToast(`${customPresets.length} estilo(s) salvo(s) em arquivo.`);
   };
 
   const handleImportJson = async (file: File | undefined) => {
@@ -140,9 +140,9 @@ function PresetModalInner({ onToast }: PresetModalProps) {
       const text = await file.text();
       const count = importPresetsJson(text);
       if (count > 0) setCollection('custom');
-      onToast(count > 0 ? `${count} receita(s) importada(s).` : 'Nenhuma receita encontrada nesse arquivo.');
+      onToast(count > 0 ? `${count} estilo(s) importado(s).` : 'Nenhum estilo encontrado nesse arquivo.');
     } catch {
-      onToast('Esse arquivo não é de receitas do OpenPics.');
+      onToast('Esse arquivo não é de estilos do OpenPics.');
     }
   };
 
@@ -150,7 +150,7 @@ function PresetModalInner({ onToast }: PresetModalProps) {
     <StudioDialog
       open={open}
       onClose={handleClose}
-      title="Receitas"
+      title="Meus estilos"
       subtitle="Salve sua edição para usar de novo, ou leve para outro aparelho por link ou QR."
     >
       <div className="space-y-4">
@@ -158,10 +158,10 @@ function PresetModalInner({ onToast }: PresetModalProps) {
         <form onSubmit={handleSave} className="flex gap-2">
           <input
             type="text"
-            aria-label="Nome da receita para salvar"
+            aria-label="Nome do estilo para salvar"
             value={nameInput}
             onChange={(e) => setNameInput(e.target.value)}
-            placeholder="Nome da receita (ex: Noite 800T)"
+            placeholder="Nome do estilo (ex.: Noite 800T)"
             className="min-h-[44px] flex-1 rounded-[var(--radius-control)] border border-[var(--border-strong)] bg-[var(--surface-2)] px-3.5 text-base text-[var(--ink-1)] placeholder:text-[var(--ink-3)] sm:text-sm"
           />
           <Button type="submit" variant="primary" icon={BookmarkPlus} disabled={!nameInput.trim()}>
@@ -201,7 +201,7 @@ function PresetModalInner({ onToast }: PresetModalProps) {
 
           {hasLocalLut && (
             <p className="rounded-[var(--radius-control)] bg-[var(--warning-soft)] px-3 py-2 text-xs text-[var(--warning-tone)]">
-              Esta edição usa LUT importada, que fica só neste aparelho e não vai junto no link.
+              Esta edição usa uma cor importada, que fica só neste aparelho e não vai junto no link.
             </p>
           )}
 
@@ -210,18 +210,18 @@ function PresetModalInner({ onToast }: PresetModalProps) {
               {qrDataUrl ? (
                 <img
                   src={qrDataUrl}
-                  alt="QR Code para abrir esta receita em outro dispositivo"
+                  alt="QR Code para abrir este estilo em outro aparelho"
                   className="h-52 w-52 rounded-[var(--radius-card)] bg-[var(--ink-1)] p-2"
                 />
               ) : qrError ? (
                 <p className="text-center text-xs text-[var(--danger-tone)]">
-                  Receita grande demais para QR Code — use o botão Link acima.
+                  Estilo grande demais para QR Code. Use o botão Link acima.
                 </p>
               ) : (
                 <p className="text-xs text-[var(--ink-3)]">Gerando QR Code…</p>
               )}
               <p className="text-center text-xs text-[var(--ink-3)]">
-                Escaneie com a câmera do celular para carregar a receita na hora.
+                Escaneie com a câmera do celular para carregar o estilo na hora.
               </p>
             </div>
           )}
@@ -229,7 +229,7 @@ function PresetModalInner({ onToast }: PresetModalProps) {
 
         {/* Collection switcher */}
         <SegmentedControl
-          label="Coleção de receitas"
+          label="Coleção de estilos"
           value={collection}
           options={[
             { value: 'custom', label: `Suas (${customPresets.length})` },
@@ -242,7 +242,7 @@ function PresetModalInner({ onToast }: PresetModalProps) {
           <section className="space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-[13px] font-medium text-[var(--ink-2)]">
-                Arquivo de receitas
+                Arquivo de estilos
               </h3>
               <div className="flex items-center gap-1.5">
                 <input
@@ -277,7 +277,7 @@ function PresetModalInner({ onToast }: PresetModalProps) {
 
             {customPresets.length === 0 ? (
               <div className="rounded-[var(--radius-card)] bg-[var(--surface-2)] px-4 py-5 text-center text-xs text-[var(--ink-3)]">
-                Nenhuma receita salva ainda. Digite um nome acima para guardar sua edição atual.
+                Nenhum estilo salvo ainda. Digite um nome acima para guardar sua edição atual.
               </div>
             ) : (
               <div className="space-y-2">
@@ -291,7 +291,7 @@ function PresetModalInner({ onToast }: PresetModalProps) {
                       onClick={() => {
                         applyRecipe(p.recipe);
                         handleClose();
-                        onToast(`Receita "${p.name}" aplicada.`);
+                        onToast(`"${p.name}" aplicado.`);
                       }}
                       className="min-h-[44px] min-w-0 flex-1 py-1 text-left"
                     >
@@ -300,11 +300,11 @@ function PresetModalInner({ onToast }: PresetModalProps) {
                     </button>
                     <IconButton
                       icon={Trash2}
-                      label={`Apagar receita ${p.name}`}
+                      label={`Apagar estilo ${p.name}`}
                       onClick={() => {
                         const deleted = p;
                         deleteCustomPreset(p.id);
-                        toast(`Receita "${deleted.name}" apagada.`, {
+                        toast(`"${deleted.name}" apagado.`, {
                           label: 'Desfazer',
                           run: () => restoreCustomPreset(deleted),
                         });
@@ -321,7 +321,7 @@ function PresetModalInner({ onToast }: PresetModalProps) {
             <div className="flex items-center gap-1.5">
               <Sparkles className="h-3.5 w-3.5 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
               <h3 className="text-[13px] font-medium text-[var(--ink-2)]">
-                Receitas prontas
+                Prontos
               </h3>
             </div>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -332,7 +332,7 @@ function PresetModalInner({ onToast }: PresetModalProps) {
                   onClick={() => {
                     applyRecipe(p.recipe);
                     handleClose();
-                    onToast(`Receita "${p.name}" aplicada.`);
+                    onToast(`"${p.name}" aplicado.`);
                   }}
                   className="flex min-h-[52px] flex-col items-start justify-center rounded-[var(--radius-card)] bg-[var(--surface-2)] px-3.5 py-2.5 text-left transition-[background-color,transform] duration-[var(--dur-fast,160ms)] hover:bg-[var(--surface-3)] active:duration-[var(--dur-press,100ms)] active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100"
                 >

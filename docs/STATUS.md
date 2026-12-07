@@ -1,6 +1,6 @@
 # Status do redesign — OpenPics
 
-Atualizado em 30/11/2026. Os IDs vêm de `docs/AUDITORIA-OPENPICS-2026-11-29.md`, `docs/AUDITORIA-FINAL-2026-11-30.md` e `docs/AUDITORIA-EVOLUCAO-2026-11-30.md`.
+Atualizado em 07/12/2026. Os IDs vêm de `docs/AUDITORIA-OPENPICS-2026-11-29.md`, `docs/AUDITORIA-FINAL-2026-11-30.md` e `docs/AUDITORIA-EVOLUCAO-2026-11-30.md`.
 
 ## Feito
 
@@ -23,6 +23,7 @@ Atualizado em 30/11/2026. Os IDs vêm de `docs/AUDITORIA-OPENPICS-2026-11-29.md`
 | Evolução Fase 4 · `4ba543e` | **FT-02/03/04/05/06/07/12** · **UX-14** · **PF-04** (`exifHelper` mantendo EXIF em JPEG com remoção de GPS por padrão, HSL 8 faixas, `CurveEditor` cúbica monótona em GPU LUT 1D, conta-gotas de balanço de branco, corte vendo entorno com scrim 60% e passo `0,1°`, Copiar/Colar edição, versões A/B, re-render nítido em zoom > 1,8×) |
 | Correções pós-deploy · 01/12 | Export com teto de memória também no Android e "Baixar foto" como principal lá · prévia da moldura igual ao export + fonte/tamanho da legenda · catálogo de efeitos abre o painel · fila e catálogo com filtro comum e "Ver todos" no início · **base única**: `CatalogPanel` (filmes e efeitos), `ChoiceChips` com cor/contador/tamanho em todo grupo de chips, `FadeThumbImg`, `prefersReducedMotion` (`src/ui/motion.ts`), `createDbOpener` (`src/engine/idb.ts`) |
 | Atritos de uso · 01/12 | `PinnedStrip`: Voltar/Ver todos fixos no início das filas · Looks sem linha de título no celular, filtro de efeitos dentro do Ver todos, miniaturas de 80 px, fila com os 68 filmes · menu ⋯ enxuto · botão A/B na barra (`toggleAB`) · Cortar com proporções em pé/deitadas · dica da régua (`hintOnce`) · miniatura no Exportar · camadas: arrastar para reordenar (`reorderLayer`) e renomear (`name`, `renameLayer`) · catálogo cresce ao buscar · molduras Instantânea e Negativo 35 mm (`frameStyle`, `drawFrameBase`) · botões `block` dividem a linha |
+| Foco em estilos · 07/12 | Novo rumo: app de estilos (linha do Grainrad), não um Lightroom · abas **Estilos · Acabamento · Cortar · Camadas** (saiu Ajustar) · Acabamento = 4 ajustes rápidos (Brilho, Contraste, Saturação, Temperatura) + grão/halo/bloom/vinheta/aberração/linhas de TV, "Tirar tudo" num passo de desfazer · fila de estilos **Filmes · Efeitos · Prontos · Meus** (salvos + favoritos) · saíram da tela Curva de tons, Cor por faixa, Conta-gotas, Sombras/Altas luzes/Gama/Tom/Vibrância/Matiz/Nitidez/Desfoque/Negativo e **importação de LUT** (o motor ainda lê sessões antigas) · "receita" e "look" viram "estilo" |
 
 ## Concluído recentemente no backlog (Evolução Fase 5)
 
@@ -45,6 +46,7 @@ Atualizado em 30/11/2026. Os IDs vêm de `docs/AUDITORIA-OPENPICS-2026-11-29.md`
 - [ ] **IOS-09 / IOS-11 / IOS-12 / ARC-07 E2E** — chamar `navigator.storage.persist()`, medir tempo de compilação dos shaders no primeiro toque em aparelho físico e adicionar smoke test E2E em WebKit (Playwright).
 - [ ] **ARC-01 / ARC-03 / ARC-05** — extrair `useImageSource`/`useLutLibrary` de `App.tsx`, separar estado de UI do documento e avaliar layout por CSS puro para preservar estado da sub-ferramenta ao girar o aparelho.
 - [ ] **ARC-06 (`screenshots` no manifest)** — adicionar capturas oficiais no `manifest` do PWA e aviso amigável em erro de chunk após atualização.
+- [ ] **Vídeo, GIF e webcam** — aplicar os estilos em vídeo curto/GIF e na câmera ao vivo, exportando animado (pedido do dono para depois do foco em estilos).
 - [ ] **FT-13 · Dupla exposição** — segunda foto como camada com modos de mistura, máscara e alinhamento.
 - [x] **Molduras analógicas extras** — negativos 35 mm com perfurações e moldura Polaroid clássica na exportação.
 - [ ] **FL-08 · Nomes próprios antes de publicação aberta** — substituir marcas comerciais nos títulos (`Kodak`, `Fujifilm`, `Polaroid`, `CineStill`, etc.) caso o app seja distribuído publicamente em lojas/diretórios.

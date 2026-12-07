@@ -16,6 +16,7 @@ import {
 } from '../cropMath';
 import { computeExportDimensions, willRecipeUseTiling } from '../ExportPipeline';
 import { parseCubeLut } from '../LutLoader';
+import { buildFinishTools } from '../../tools/tools';
 
 describe('OpenPics Studio Core Engine (Code Compliance Verified)', () => {
   it('computes exact 90deg / 270deg rotation fitScale and zero pan slack under straighten-only rotation', () => {
@@ -201,7 +202,7 @@ describe('OpenPics Studio Core Engine (Code Compliance Verified)', () => {
 
     // Leaving the Looks tab cancels a pending "add"
     st().setAddingLayer(true);
-    st().setEditorTab('adjust');
+    st().setEditorTab('texture');
     expect(st().addingLayer).toBe(false);
 
     // Undo restores the previous look
@@ -411,5 +412,24 @@ describe('OpenPics Studio Core Engine (Code Compliance Verified)', () => {
       ],
     };
     expect(willRecipeUseTiling(6000, 4000, vhsRecipe, 3072)).toBe(false);
+  });
+
+  it('Acabamento shows only four quick adjustments and "Tirar tudo" clears hidden ones in one undo step', () => {
+    const st = () => useEditorStore.getState();
+    const tools = buildFinishTools(st().recipe.pre, st().recipe.post, () => {}, () => {});
+    expect(tools.slice(0, 4).map((t) => t.label)).toEqual(['Brilho', 'Contraste', 'Saturação', 'Temperatura']);
+    expect(tools.some((t) => t.id === 'adjust.curve' || t.id === 'adjust.hsl' || t.id === 'pre.shadows')).toBe(false);
+
+    st().commitSnapshot();
+    // An older session may still carry a value that is no longer shown (e.g. Sombras).
+    st().updatePre({ exposure: 0.5, shadows: 40 });
+    st().updatePost({ grainEnabled: true, grainIntensity: 30 });
+    st().resetFinish();
+    expect(st().recipe.pre.exposure).toBe(0);
+    expect(st().recipe.pre.shadows).toBe(0);
+    expect(st().recipe.post.grainEnabled).toBe(false);
+    st().undo();
+    expect(st().recipe.pre.shadows).toBe(40);
+    expect(st().recipe.post.grainEnabled).toBe(true);
   });
 });

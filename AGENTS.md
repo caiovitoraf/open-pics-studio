@@ -4,7 +4,7 @@ Instruções para agentes (Antigravity, Claude Code, Codex, etc.). Este arquivo 
 
 ## O que é
 
-Editor de fotos com looks de filme (68 filmes, efeitos, LUTs `.cube`, camadas com máscara) que roda 100% no navegador e funciona como PWA. A foto nunca sai do aparelho. **Mobile first**: o uso principal é no celular, com uma mão.
+App de estilos para fotos (na linha do Grainrad, **não** um Lightroom): 68 filmes e efeitos gráficos lado a lado, acabamento curto, camadas com máscara. Roda 100% no navegador e funciona como PWA. A foto nunca sai do aparelho. **Mobile first**: o uso principal é no celular, com uma mão.
 
 ## Comandos
 
@@ -21,11 +21,11 @@ Uma tarefa só está pronta quando **tipos, testes e build passam** e a mudança
 
 ```
 src/
-  App.tsx                 layout (barra de cima, palco, painel/lateral), arquivos, LUTs, sessão, atalhos
+  App.tsx                 layout (barra de cima, palco, painel/lateral), arquivos, sessão, atalhos
   editor/                 a interface do editor
     TopBar.tsx            Abrir · Desfazer · Refazer · Comparar · Explorar · Limpar tudo · ⋯ · Exportar; AppMenu; ToastHost
-    EditorPanels.tsx      abas (EditorTabBar) + painéis Ajustar, Textura, Cortar, Camadas
-    LooksPanel.tsx        Looks (filmes, efeitos, receitas, LUTs, favoritos) e ajustes do look
+    EditorPanels.tsx      abas (EditorTabBar) + painéis Acabamento, Cortar, Camadas
+    LooksPanel.tsx        Estilos: Filmes · Efeitos · Prontos · Meus (salvos + favoritos) e ajustes do estilo
     FilmCatalogPanel.tsx  catálogo dos 68 filmes, embutido no painel (nunca por cima da foto)
     ToolPanel.tsx         renderiza uma lista de ToolItem (mobile: régua + uma faixa; desktop: lista)
   tools/tools.ts          FONTE ÚNICA das ferramentas (rótulo, ícone, faixa, valor, apply)
@@ -40,8 +40,9 @@ src/
 
 ## Modelo do editor (não quebrar)
 
-- **Abas:** `editorTab` = `looks | adjust | texture | crop | layers`. Trocar de aba nunca muda o tamanho da foto.
-- **Looks:** tocar num look **substitui** o look da camada selecionada (`applyFilmLook`, `applyEffectLook`, `applyLutLook`; retornam `applied | added | same | removed | limit`). Empilhar só acontece com `setAddingLayer(true)` ("Adicionar camada"). Não existe mais modo "1×/Pilha", prévia pendente nem botão "+".
+- **Abas:** `editorTab` = `looks | texture | crop | layers` (na tela: Estilos, Acabamento, Cortar, Camadas). Trocar de aba nunca muda o tamanho da foto.
+- **Foco em estilos:** ajustes globais na tela são só Brilho, Contraste, Saturação e Temperatura (`buildQuickAdjustTools`). Não traga de volta Curva, Cor por faixa, Conta-gotas, Sombras/Altas luzes nem importação de LUT sem o dono pedir. O motor ainda lê esses valores e camadas LUT de sessões antigas.
+- **Looks:** tocar num look **substitui** o look da camada selecionada (`applyFilmLook`, `applyEffectLook`; retornam `applied | added | same | removed | limit`). Empilhar só acontece com `setAddingLayer(true)` ("Adicionar camada"). Não existe mais modo "1×/Pilha", prévia pendente nem botão "+".
 - **Histórico:** chame `commitSnapshot()` **uma vez por gesto** (início do arrasto da régua, troca discreta). Ações como `resetPre`, `resetAll`, `removeLayer`, `applyFilmLook` já registram sozinhas.
 - **Ferramentas:** para criar ou mudar um controle, edite `src/tools/tools.ts`. Mobile e desktop usam a mesma definição; não crie controles soltos em componentes (skill `nova-ferramenta`).
 - **Ação destrutiva = toast com "Desfazer"** (`toast(msg, { label: 'Desfazer', run: undo })`).

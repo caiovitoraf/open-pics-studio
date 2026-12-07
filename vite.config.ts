@@ -15,7 +15,7 @@ export default defineConfig({
         short_name: 'OpenPics',
         lang: 'pt-BR',
         description:
-          'Editor de fotos local com looks de filme, efeitos, LUTs e camadas com máscara — sem sair do aparelho.',
+          'Estilos de filme e efeitos para suas fotos, direto no aparelho.',
         theme_color: '#0b0b0c',
         background_color: '#0b0b0c',
         display: 'standalone',

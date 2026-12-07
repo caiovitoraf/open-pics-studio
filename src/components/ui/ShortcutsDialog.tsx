@@ -15,7 +15,7 @@ const TOUCH_GESTURES = [
 
 const KEYBOARD_SHORTCUTS = [
   { key: 'Espaço (segurar)', desc: 'Ver a foto original' },
-  { key: '1 a 5', desc: 'Looks, Ajustar, Textura, Cortar, Camadas' },
+  { key: '1 a 4', desc: 'Estilos, Acabamento, Cortar, Camadas' },
   { key: '\\', desc: 'Antes e depois lado a lado' },
   { key: 'H', desc: 'Mostrar ou esconder o histograma' },
   { key: 'Ctrl/⌘ + Z', desc: 'Desfazer' },

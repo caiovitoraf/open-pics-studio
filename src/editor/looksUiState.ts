@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import type { EffectCategory } from '../types/editor';
 
-export type LookSource = 'films' | 'effects' | 'recipes' | 'luts' | 'favorites';
+export type LookSource = 'films' | 'effects' | 'ready' | 'mine';
 export type EffectFilterCategory = Exclude<EffectCategory, 'film'>;
 
 interface LooksUiState {

@@ -255,11 +255,11 @@ export function AppMenu({ open, onClose, onOpenRecipes, onShowShortcuts, hasImag
               }
             })}
           />
-          <MenuItem icon={Bookmark} label="Receitas" hint="Salvar e compartilhar por link ou QR" onClick={run(onOpenRecipes)} />
+          <MenuItem icon={Bookmark} label="Meus estilos" hint="Salvar e compartilhar por link ou QR" onClick={run(onOpenRecipes)} />
           <MenuItem
             icon={Dices}
             label="Explorar"
-            hint="Uma combinação aleatória de looks"
+            hint="Uma combinação aleatória de estilos"
             disabled={!hasImage}
             onClick={run(() => {
               s.randomizeCreative();
