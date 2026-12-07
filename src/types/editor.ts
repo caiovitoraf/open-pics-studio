@@ -171,6 +171,11 @@ export interface EffectDefinition {
   description: string;
   badge?: string;
   params: ParamDefinition[];
+  /**
+   * Taken out of the pickers (repeated another effect, scan of 07/12/2026). Still defined so
+   * old sessions, saved styles and links keep rendering exactly as before.
+   */
+  retired?: boolean;
 }
 
 export type HslChannelId =

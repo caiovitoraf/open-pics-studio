@@ -6,7 +6,7 @@ import { EditorPanels, EditorTabBar } from './editor/EditorPanels';
 import { AppMenu, ToastHost, TopBar } from './editor/TopBar';
 import { PICKABLE_FILMS } from './effects/filmStocks';
 import { BUILTIN_PRESETS } from './effects/presets';
-import { EFFECTS } from './effects/registry';
+import { PICKABLE_EFFECTS } from './effects/registry';
 import {
   disposeImageSource,
   loadImageFile,
@@ -189,7 +189,7 @@ export function App() {
       setThumbnails((curr) => ({ ...curr, ...partial }));
     });
     if (!isIOSDevice()) {
-      const effectIds = EFFECTS.map((e) => e.id);
+      const effectIds = PICKABLE_EFFECTS.map((e) => e.id);
       window.setTimeout(() => {
         if (currentImageRef.current !== next || !thumbGenRef.current) return;
         void thumbGenRef.current.generateEffects(next.thumbBitmap, effectIds, (partial) => {
@@ -275,7 +275,7 @@ export function App() {
       if (scope === 'effects') {
         void thumbGenRef.current.generateEffects(
           src.thumbBitmap,
-          EFFECTS.map((e) => e.id),
+          PICKABLE_EFFECTS.map((e) => e.id),
           (partial) => setThumbnails((curr) => ({ ...curr, ...partial }))
         );
       } else {

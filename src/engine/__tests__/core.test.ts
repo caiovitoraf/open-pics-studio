@@ -1,7 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { FILM_FAMILIES, FILM_STOCKS, filterFilmStocks, PICKABLE_FILMS } from '../../effects/filmStocks';
 import { BUILTIN_PRESETS } from '../../effects/presets';
-import { createDefaultRecipe, createFilmLayer, DEFAULT_CROP } from '../../effects/registry';
+import {
+  createDefaultRecipe,
+  createEffectLayer,
+  createFilmLayer,
+  DEFAULT_CROP,
+  EFFECTS,
+  getEffectById,
+  PICKABLE_EFFECTS,
+} from '../../effects/registry';
 import {
   decodeRecipeFromToken,
   encodeRecipeToToken,
@@ -446,5 +454,29 @@ describe('OpenPics Studio Core Engine (Code Compliance Verified)', () => {
     st().undo();
     expect(st().recipe.pre.shadows).toBe(40);
     expect(st().recipe.post.grainEnabled).toBe(true);
+  });
+
+  it('hides repeated effects, keeps their ramps in Duotone and reads old links with the old defaults', () => {
+    // Gradiente moved into Duotone; Grão mineral repeated Cianotipia. Both stay for old edits.
+    expect(EFFECTS.filter((e) => e.retired).map((e) => e.id).sort()).toEqual(['cobalt-grain', 'gradient-map']);
+    expect(PICKABLE_EFFECTS.some((e) => e.retired)).toBe(false);
+    const palette = getEffectById('duotone')!.params.find((p) => p.key === 'palette')!;
+    expect(palette.options).toHaveLength(9);
+
+    // A v2 link of a default Pontilhado carried no params: it must still open in palette mode.
+    const v2 = btoa(JSON.stringify({ v: 2, l: [{ k: 'e', id: 'dithering' }, { k: 'e', id: 'kuwahara', p: { radius: 5 } }] }))
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/, '');
+    const old = decodeRecipeFromToken(v2)!;
+    expect(old.layers[0].effectParams?.colorMode).toBe('palette');
+    expect(old.layers[1].effectParams).toMatchObject({ radius: 5, posterize: 0 });
+
+    // New links (v3) round-trip with the new defaults.
+    const r = createDefaultRecipe();
+    r.layers = [createEffectLayer('dithering'), createEffectLayer('duotone', { palette: 7 })];
+    const back = decodeRecipeFromToken(encodeRecipeToToken(r))!;
+    expect(back.layers[0].effectParams?.colorMode).toBe('original');
+    expect(back.layers[1].effectParams?.palette).toBe(7);
   });
 });

@@ -319,8 +319,22 @@ interface CompactLayer {
   fp?: Record<string, number | string | boolean>;
 }
 
+/**
+ * Effect defaults as they were when v2 links were made. Links only carry values that differ
+ * from the default, so a v2 link must be read against these, not the current ones
+ * (defaults got stronger on 07/12/2026).
+ */
+const V2_EFFECT_DEFAULTS: Partial<Record<EffectId, Record<string, number | string | boolean>>> = {
+  dithering: { colorMode: 'palette' },
+  'pixel-sort': { threshold: 0.28, streakLength: 140 },
+  'motion-trail': { strength: 0.06 },
+  'wave-warp': { amplitude: 0.032 },
+  'glass-refraction': { density: 26, refraction: 0.55 },
+  kuwahara: { radius: 4, posterize: 0 },
+};
+
 interface CompactRecipe {
-  v: 2;
+  v: 2 | 3;
   l: CompactLayer[];
   pre?: Partial<PreAdjustments>;
   post?: Partial<PostSettings>;
@@ -480,7 +494,7 @@ export function encodeRecipeToToken(recipe: EditorRecipe): string {
     }
   }
 
-  const payload: CompactRecipe = { v: 2, l: compactLayers };
+  const payload: CompactRecipe = { v: 3, l: compactLayers };
   let preDiff = diffObject(recipe.pre, DEFAULT_PRE);
   if (hasNonDefaultHsl(recipe.pre.hsl)) {
     preDiff = { ...(preDiff ?? {}), hsl: recipe.pre.hsl };
@@ -520,7 +534,8 @@ export function decodeRecipeFromToken(token: string): EditorRecipe | null {
       return null;
     }
 
-    if (parsed.v === 2 && Array.isArray(parsed.l)) {
+    if ((parsed.v === 2 || parsed.v === 3) && Array.isArray(parsed.l)) {
+      const legacy = parsed.v === 2;
       const layers: EffectLayer[] = [];
       for (const cl of parsed.l) {
         if (layers.length >= MAX_LAYERS) break;
@@ -534,7 +549,11 @@ export function decodeRecipeFromToken(token: string): EditorRecipe | null {
         if (cl.k === 'f' && cl.s && VALID_FILM_IDS.has(cl.s) && cl.s !== 'none') {
           layers.push(createFilmLayer(cl.s, sanitizeFilmParams(cl.s, cl.fp), common));
         } else if (cl.k === 'e' && cl.id && VALID_EFFECT_IDS.has(cl.id)) {
-          layers.push(createEffectLayer(cl.id, sanitizeEffectParams(cl.id, cl.p), common));
+          const incoming =
+            legacy && V2_EFFECT_DEFAULTS[cl.id] && cl.p !== null && (cl.p === undefined || typeof cl.p === 'object')
+              ? { ...V2_EFFECT_DEFAULTS[cl.id], ...(cl.p ?? {}) }
+              : cl.p;
+          layers.push(createEffectLayer(cl.id, sanitizeEffectParams(cl.id, incoming), common));
         }
       }
       return {

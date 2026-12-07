@@ -17,7 +17,7 @@ import type { HistogramData } from '../engine/WebGLRenderer';
 import { getSelectedLayer, useEditorStore } from '../store/useEditorStore';
 import type { LoadedImageMeta } from '../types/editor';
 import { PICKABLE_FILMS } from '../effects/filmStocks';
-import { EFFECTS } from '../effects/registry';
+import { PICKABLE_EFFECTS } from '../effects/registry';
 
 interface CanvasViewportProps {
   canvasRef: React.RefObject<HTMLCanvasElement | null>;
@@ -540,7 +540,7 @@ export const CanvasViewport = memo(function CanvasViewport({
                 <div className="space-y-1.5">
                   <p className="text-base font-semibold text-[var(--ink-1)]">Abra uma foto para começar</p>
                   <p className="text-[13px] text-[var(--ink-2)]">
-                    {PICKABLE_FILMS.length} filmes e {EFFECTS.length} efeitos. Tudo no seu aparelho, sem enviar nada.
+                    {PICKABLE_FILMS.length} filmes e {PICKABLE_EFFECTS.length} efeitos. Tudo no seu aparelho, sem enviar nada.
                   </p>
                   <p className="hidden text-xs text-[var(--ink-3)] lg:block">
                     Você também pode arrastar ou colar uma foto aqui.

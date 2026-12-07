@@ -12,7 +12,7 @@ People who want their photos to look like film, edited on the phone they took th
 
 ## Product Purpose
 
-OpenPics Studio is a style app for photos, in the spirit of Grainrad: you pick a style and finish it, you don't do raw photo editing. It offers 58 film styles and 35 graphic effects (ASCII, dithering, halftone, VHS, pixel sort…) side by side, a short finishing step, layers with masks, and full-resolution export. Everything runs in the browser and photos never leave the device.
+OpenPics Studio is a style app for photos, in the spirit of Grainrad: you pick a style and finish it, you don't do raw photo editing. It offers 58 film styles and 33 graphic effects (ASCII, dithering, halftone, VHS, pixel sort…) side by side, a short finishing step, layers with masks, and full-resolution export. Everything runs in the browser and photos never leave the device.
 
 ## Positioning
 

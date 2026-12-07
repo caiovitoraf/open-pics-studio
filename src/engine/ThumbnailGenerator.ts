@@ -5,6 +5,7 @@ import {
   createFilmLayer,
   createLutLayer,
   EFFECTS,
+  PICKABLE_EFFECTS,
 } from '../effects/registry';
 import type { EditorRecipe, EffectId, FilmStockId } from '../types/editor';
 import type { StoredLutRecord } from './lutStorage';
@@ -437,7 +438,7 @@ export class ThumbnailGenerator {
       ...PICKABLE_FILMS.filter((s) => s.featured).map((s) => s.id),
       ...PICKABLE_FILMS.filter((s) => !s.featured).map((s) => s.id),
     ];
-    const allEffectIds = EFFECTS.map((e) => e.id);
+    const allEffectIds = PICKABLE_EFFECTS.map((e) => e.id);
 
     await this.generateEssentials(thumbBitmap, prioritizedFilmIds, onBatch);
     await this.generateEffects(thumbBitmap, allEffectIds, onBatch);

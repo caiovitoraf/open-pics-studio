@@ -1,7 +1,7 @@
 import { Plus, SlidersHorizontal } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { EFFECTS, getEffectById } from '../effects/registry';
+import { getEffectById, PICKABLE_EFFECTS } from '../effects/registry';
 import type { ThumbnailMap } from '../engine/ThumbnailGenerator';
 import { getSelectedLayer, MAX_LAYERS, useEditorStore } from '../store/useEditorStore';
 import type { EffectId } from '../types/editor';
@@ -55,7 +55,7 @@ export function EffectsCatalogPanel({
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return EFFECTS.filter((fx) => {
+    return PICKABLE_EFFECTS.filter((fx) => {
       if (q) {
         return (
           fx.name.toLowerCase().includes(q) ||

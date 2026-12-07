@@ -16,7 +16,7 @@ import {
   DEFAULT_MASK,
   DEFAULT_POST,
   DEFAULT_PRE,
-  EFFECTS,
+  PICKABLE_EFFECTS,
   genLayerId,
   getDefaultParamsForEffect,
   getLayerDisplayName,
@@ -823,8 +823,8 @@ export const useEditorStore = create<EditorState>((set, get) => {
     randomizeCreative: () => {
       const { recipe: prev } = get();
       // Exclude heavy CPU passes from quick explore mixes so iOS stays responsive
-      const gpuEffects = EFFECTS.filter((e) => e.id !== 'pixel-sort' && e.id !== 'dithering');
-      const fxPool = gpuEffects.length > 0 ? gpuEffects : EFFECTS;
+      const gpuEffects = PICKABLE_EFFECTS.filter((e) => e.id !== 'pixel-sort' && e.id !== 'dithering');
+      const fxPool = gpuEffects.length > 0 ? gpuEffects : PICKABLE_EFFECTS;
       const fxDef = fxPool[Math.floor(Math.random() * fxPool.length)];
       const params = getDefaultParamsForEffect(fxDef.id);
       for (const p of fxDef.params) {

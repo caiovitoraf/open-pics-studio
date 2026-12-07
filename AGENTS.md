@@ -4,7 +4,7 @@ Instruções para agentes (Antigravity, Claude Code, Codex, etc.). Este arquivo 
 
 ## O que é
 
-App de estilos para fotos (na linha do Grainrad, **não** um Lightroom): 58 filmes e 35 efeitos gráficos lado a lado, acabamento curto, camadas com máscara. Roda 100% no navegador e funciona como PWA. A foto nunca sai do aparelho. **Mobile first**: o uso principal é no celular, com uma mão.
+App de estilos para fotos (na linha do Grainrad, **não** um Lightroom): 58 filmes e 33 efeitos gráficos lado a lado, acabamento curto, camadas com máscara. Roda 100% no navegador e funciona como PWA. A foto nunca sai do aparelho. **Mobile first**: o uso principal é no celular, com uma mão.
 
 ## Comandos
 
@@ -35,7 +35,7 @@ src/
   components/             CanvasViewport (palco, gestos, overlays), SliderControl (régua TickDial + SliderRow),
                           StudioEngineController (liga store → WebGL fora do React), ExportModal, PresetModal, StudioDialog
   engine/                 WebGL2, shaders, worker de CPU, export em blocos, LUTs, miniaturas
-  effects/                catálogo de filmes (`PICKABLE_FILMS` = os que aparecem; `retired` = repetidos escondidos, mantidos para edições antigas), efeitos (registry), Prontos (presets), limites dos controles
+  effects/                catálogo de filmes (`PICKABLE_FILMS` = os que aparecem; `retired` = repetidos escondidos, mantidos para edições antigas), efeitos (registry; `PICKABLE_EFFECTS` e `retired` como nos filmes), Prontos (presets). Mudou o padrão de um efeito? Registre o antigo em `V2_EFFECT_DEFAULTS` (`recipeCodec.ts`), senão links antigos abrem diferentes, limites dos controles
 ```
 
 ## Modelo do editor (não quebrar)

@@ -56,7 +56,7 @@ export const EFFECTS: EffectDefinition[] = [
         key: 'colorMode',
         label: 'Modo de cor',
         type: 'select',
-        defaultValue: 'palette',
+        defaultValue: 'original',
         options: [
           { value: 'palette', label: 'Paleta' },
           { value: 'original', label: 'Cores originais' },
@@ -129,9 +129,9 @@ export const EFFECTS: EffectDefinition[] = [
           { value: 'saturation', label: 'Saturação' },
         ],
       },
-      { key: 'threshold', label: 'Limiar mínimo', type: 'slider', min: 0.05, max: 0.85, step: 0.01, defaultValue: 0.28, randomRange: [0.15, 0.55] },
+      { key: 'threshold', label: 'Limiar mínimo', type: 'slider', min: 0.05, max: 0.85, step: 0.01, defaultValue: 0.2, randomRange: [0.15, 0.55] },
       { key: 'upperThreshold', label: 'Limiar máximo', type: 'slider', min: 0.2, max: 1.0, step: 0.01, defaultValue: 0.88, randomRange: [0.65, 0.96] },
-      { key: 'streakLength', label: 'Extensão', type: 'slider', min: 15, max: 400, step: 5, defaultValue: 140, randomRange: [60, 280] },
+      { key: 'streakLength', label: 'Extensão', type: 'slider', min: 15, max: 400, step: 5, defaultValue: 260, randomRange: [60, 280] },
       { key: 'randomness', label: 'Aleatoriedade', type: 'slider', min: 0, max: 1, step: 0.05, defaultValue: 0.25, randomRange: [0.1, 0.6] },
       { key: 'reverse', label: 'Inverter ordem', type: 'toggle', defaultValue: false },
     ],
@@ -189,7 +189,7 @@ export const EFFECTS: EffectDefinition[] = [
     category: 'glitch',
     description: 'Eco luminoso direcional inspirado em longa exposição de cinema.',
     params: [
-      { key: 'strength', label: 'Extensão do arrasto', type: 'slider', min: 0.01, max: 0.16, step: 0.005, defaultValue: 0.06, randomRange: [0.03, 0.11] },
+      { key: 'strength', label: 'Extensão do arrasto', type: 'slider', min: 0.01, max: 0.16, step: 0.005, defaultValue: 0.1, randomRange: [0.03, 0.11] },
       { key: 'angle', label: 'Direção', type: 'slider', min: 0, max: 360, step: 5, unit: '°', defaultValue: 15, randomRange: [0, 360] },
       { key: 'highlightBias', label: 'Peso nas luzes', type: 'slider', min: 0, max: 1, step: 0.05, defaultValue: 0.65, randomRange: [0.3, 0.9] },
       { key: 'chromaEcho', label: 'Eco colorido', type: 'slider', min: 0, max: 1, step: 0.05, defaultValue: 0.45, randomRange: [0.15, 0.75] },
@@ -262,7 +262,7 @@ export const EFFECTS: EffectDefinition[] = [
           { value: 'both', label: 'Malha líquida' },
         ],
       },
-      { key: 'amplitude', label: 'Amplitude', type: 'slider', min: 0.002, max: 0.15, step: 0.002, defaultValue: 0.032, randomRange: [0.01, 0.07] },
+      { key: 'amplitude', label: 'Amplitude', type: 'slider', min: 0.002, max: 0.15, step: 0.002, defaultValue: 0.06, randomRange: [0.01, 0.07] },
       { key: 'frequency', label: 'Frequência', type: 'slider', min: 2, max: 120, step: 1, defaultValue: 28, randomRange: [10, 70] },
       { key: 'chaos', label: 'Ruído de fase', type: 'slider', min: 0, max: 1, step: 0.02, defaultValue: 0.35, randomRange: [0.1, 0.7] },
       { key: 'chroma', label: 'Eco colorido', type: 'slider', min: 0, max: 1, step: 0.02, defaultValue: 0.4, randomRange: [0.15, 0.8] },
@@ -317,8 +317,8 @@ export const EFFECTS: EffectDefinition[] = [
           { value: 'ripple', label: 'Lente concêntrica' },
         ],
       },
-      { key: 'density', label: 'Frequência', type: 'slider', min: 4, max: 80, step: 1, defaultValue: 26, randomRange: [12, 48] },
-      { key: 'refraction', label: 'Refração', type: 'slider', min: 0.05, max: 1.5, step: 0.02, defaultValue: 0.55, randomRange: [0.25, 0.95] },
+      { key: 'density', label: 'Frequência', type: 'slider', min: 4, max: 80, step: 1, defaultValue: 16, randomRange: [12, 48] },
+      { key: 'refraction', label: 'Refração', type: 'slider', min: 0.05, max: 1.5, step: 0.02, defaultValue: 0.95, randomRange: [0.25, 0.95] },
       { key: 'dispersion', label: 'Dispersão de cor', type: 'slider', min: 0, max: 1, step: 0.02, defaultValue: 0.45, randomRange: [0.15, 0.8] },
       { key: 'frost', label: 'Jateado', type: 'slider', min: 0, max: 1, step: 0.02, defaultValue: 0.18, randomRange: [0.05, 0.4] },
       {
@@ -555,7 +555,7 @@ export const EFFECTS: EffectDefinition[] = [
     name: 'Duotone',
     shortName: 'Duotone',
     category: 'retro',
-    description: 'Mapeia sombras e luzes para duas tintas de impressão',
+    description: 'Recolore sombras e luzes com duas tintas ou um degradê de cores',
     params: [
       {
         key: 'palette',
@@ -563,11 +563,16 @@ export const EFFECTS: EffectDefinition[] = [
         type: 'select',
         defaultValue: 0,
         options: [
-          { value: 0, label: 'Sépia e creme' },
-          { value: 1, label: 'Azul e papel' },
-          { value: 2, label: 'Verde e rosa' },
-          { value: 3, label: 'Carvão e âmbar' },
-          { value: 4, label: 'Ciano e coral' },
+          { value: 0, label: 'Marinho e creme' },
+          { value: 1, label: 'Petróleo e âmbar' },
+          { value: 2, label: 'Vinho e rosa' },
+          { value: 3, label: 'Verde e menta' },
+          { value: 4, label: 'Carvão e âmbar' },
+          // From the old "Mapa de gradiente": four-colour ramps.
+          { value: 5, label: 'Cobalto e âmbar' },
+          { value: 6, label: 'Roxo e coral' },
+          { value: 7, label: 'Sépia' },
+          { value: 8, label: 'Oceano' },
         ],
       },
       { key: 'contrast', label: 'Contraste', type: 'slider', min: -0.4, max: 0.8, step: 0.02, defaultValue: 0.15, randomRange: [-0.1, 0.45] },
@@ -742,13 +747,14 @@ export const EFFECTS: EffectDefinition[] = [
     category: 'geometry',
     description: 'Simplifica texturas em pinceladas limpas preservando os contornos.',
     params: [
-      { key: 'radius', label: 'Tamanho da pincelada', type: 'slider', min: 2, max: 6, step: 1, defaultValue: 4, randomRange: [3, 6] },
+      { key: 'radius', label: 'Tamanho da pincelada', type: 'slider', min: 2, max: 6, step: 1, defaultValue: 6, randomRange: [3, 6] },
       { key: 'sharpness', label: 'Definição de bordas', type: 'slider', min: 0, max: 1, step: 0.05, defaultValue: 0.45, randomRange: [0.2, 0.8] },
-      { key: 'posterize', label: 'Níveis (0 = desligado)', type: 'slider', min: 0, max: 16, step: 1, defaultValue: 0, randomRange: [0, 10] },
+      { key: 'posterize', label: 'Níveis (0 = desligado)', type: 'slider', min: 0, max: 16, step: 1, defaultValue: 6, randomRange: [0, 10] },
     ],
   },
   {
     id: 'gradient-map',
+    retired: true,
     name: 'Mapa de gradiente',
     shortName: 'Gradiente',
     category: 'geometry',
@@ -760,10 +766,10 @@ export const EFFECTS: EffectDefinition[] = [
         type: 'select',
         defaultValue: 0,
         options: [
-          { value: 0, label: 'Âmbar e cobalto' },
-          { value: 1, label: 'Infravermelho quente' },
-          { value: 2, label: 'Crepúsculo roxo' },
-          { value: 3, label: 'Pôr do sol' },
+          { value: 0, label: 'Cobalto e âmbar' },
+          { value: 1, label: 'Roxo e coral' },
+          { value: 2, label: 'Sépia' },
+          { value: 3, label: 'Oceano' },
         ],
       },
       { key: 'contrast', label: 'Contraste', type: 'slider', min: -0.5, max: 0.8, step: 0.02, defaultValue: 0.1, randomRange: [-0.2, 0.45] },
@@ -812,6 +818,7 @@ export const EFFECTS: EffectDefinition[] = [
   },
   {
     id: 'cobalt-grain',
+    retired: true,
     name: 'Grão mineral',
     shortName: 'Mineral',
     category: 'tactile',
@@ -918,6 +925,9 @@ export const EFFECTS: EffectDefinition[] = [
     ],
   },
 ];
+
+/** Every effect the user can pick (retired duplicates stay defined for old edits). */
+export const PICKABLE_EFFECTS: EffectDefinition[] = EFFECTS.filter((e) => !e.retired);
 
 const EFFECT_MAP = new Map<EffectId, EffectDefinition>(EFFECTS.map((e) => [e.id, e]));
 

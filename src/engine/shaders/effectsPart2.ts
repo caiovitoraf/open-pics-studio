@@ -885,6 +885,33 @@ void main() {
   float t = clamp(fadeLift + lum * (1.0 - fadeLift), 0.0, 1.0);
   vec3 fx = mix(dark, light, t);
 
+  // 5..8: the four-colour ramps that used to be the separate "Mapa de gradiente" effect.
+  if (u_paletteIdx >= 5) {
+    vec3 c0 = vec3(0.04, 0.09, 0.16);
+    vec3 c1 = vec3(0.12, 0.36, 0.42);
+    vec3 c2 = vec3(0.85, 0.56, 0.26);
+    vec3 c3 = vec3(0.99, 0.94, 0.82);
+    if (u_paletteIdx == 6) {
+      c0 = vec3(0.06, 0.03, 0.14);
+      c1 = vec3(0.42, 0.12, 0.48);
+      c2 = vec3(0.92, 0.36, 0.32);
+      c3 = vec3(1.00, 0.90, 0.78);
+    } else if (u_paletteIdx == 7) {
+      c0 = vec3(0.05, 0.04, 0.04);
+      c1 = vec3(0.28, 0.20, 0.15);
+      c2 = vec3(0.68, 0.58, 0.46);
+      c3 = vec3(0.97, 0.95, 0.90);
+    } else if (u_paletteIdx == 8) {
+      c0 = vec3(0.03, 0.04, 0.12);
+      c1 = vec3(0.08, 0.28, 0.76);
+      c2 = vec3(0.18, 0.82, 0.78);
+      c3 = vec3(0.98, 0.98, 0.92);
+    }
+    if (t < 0.33) fx = mix(c0, c1, t / 0.33);
+    else if (t < 0.68) fx = mix(c1, c2, (t - 0.33) / 0.35);
+    else fx = mix(c2, c3, (t - 0.68) / 0.32);
+  }
+
   fragColor = finishEffect(base, fx, fullUv, u_fullRes);
 }
 `;

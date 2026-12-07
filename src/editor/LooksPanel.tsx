@@ -13,7 +13,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { getFilmStockById, PICKABLE_FILMS, type FilmStockDefinition } from '../effects/filmStocks';
 import { BUILTIN_PRESETS } from '../effects/presets';
-import { EFFECTS, getLayerDisplayName } from '../effects/registry';
+import { getEffectById, getLayerDisplayName, PICKABLE_EFFECTS } from '../effects/registry';
 import type { ThumbnailMap } from '../engine/ThumbnailGenerator';
 import { getSelectedLayer, MAX_LAYERS, useEditorStore } from '../store/useEditorStore';
 import { buildLookTools, type ToolItem } from '../tools/tools';
@@ -100,9 +100,10 @@ export function LooksPanel({
 
   const activeEffectId = selected?.kind === 'effect' ? selected.effectId ?? null : null;
   const filteredEffects = useMemo(() => {
-    const list = effectCategory === 'all' ? EFFECTS : EFFECTS.filter((e) => e.category === effectCategory);
+    const list =
+      effectCategory === 'all' ? PICKABLE_EFFECTS : PICKABLE_EFFECTS.filter((e) => e.category === effectCategory);
     // The look you picked always stays in the strip, even under another category.
-    const active = activeEffectId ? EFFECTS.find((e) => e.id === activeEffectId) : undefined;
+    const active = activeEffectId ? getEffectById(activeEffectId) : undefined;
     return active && !list.includes(active) ? [active, ...list] : list;
   }, [effectCategory, activeEffectId]);
 
