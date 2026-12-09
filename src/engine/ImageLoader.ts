@@ -92,8 +92,12 @@ function aspectMatches(w1: number, h1: number, w2: number, h2: number): boolean 
   return Math.abs(r1 - r2) <= 0.05;
 }
 
-function parseExifOrientation(view: DataView, bytes: Uint8Array, payloadStart: number, segEnd: number): number {
-  if (payloadStart + 14 > segEnd) return 1;
+/**
+ * EXIF orientation (1–8) from an APP1 payload, or null when the segment is not EXIF
+ * (phones also write XMP in APP1, often after the EXIF one; it must not reset the value).
+ */
+function parseExifOrientation(view: DataView, bytes: Uint8Array, payloadStart: number, segEnd: number): number | null {
+  if (payloadStart + 14 > segEnd) return null;
   // Check "Exif\0\0"
   if (
     bytes[payloadStart] !== 0x45 ||
@@ -103,7 +107,7 @@ function parseExifOrientation(view: DataView, bytes: Uint8Array, payloadStart: n
     bytes[payloadStart + 4] !== 0x00 ||
     bytes[payloadStart + 5] !== 0x00
   ) {
-    return 1;
+    return null;
   }
 
   const tiffStart = payloadStart + 6;
@@ -133,11 +137,11 @@ function parseExifOrientation(view: DataView, bytes: Uint8Array, payloadStart: n
     if (tag === 0x0112) {
       const type = view.getUint16(entryOffset + 2, littleEndian);
       const count = view.getUint32(entryOffset + 4, littleEndian);
-      if (type === 3 && count === 1) {
-        const val = view.getUint16(entryOffset + 8, littleEndian);
-        return val >= 1 && val <= 8 ? val : 1;
-      }
-      return 1;
+      // SHORT is the standard type; some writers use LONG. The value sits inline either way.
+      let val = 0;
+      if (type === 3 && count >= 1) val = view.getUint16(entryOffset + 8, littleEndian);
+      else if (type === 4 && count >= 1) val = view.getUint32(entryOffset + 8, littleEndian);
+      return val >= 1 && val <= 8 ? val : 1;
     }
   }
   return 1;
@@ -231,6 +235,7 @@ export async function readImageDimensions(
     if (bytes[0] === 0xff && bytes[1] === 0xd8) {
       let offset = 2;
       let orientation = 1;
+      let sawExif = false;
       let width = 0;
       let height = 0;
 
@@ -250,8 +255,12 @@ export async function readImageDimensions(
         const payloadStart = offset + 2;
         const segEnd = Math.min(bytes.length, offset + segLen);
 
-        if (marker === 0xe1 && payloadStart < segEnd) {
-          orientation = parseExifOrientation(view, bytes, payloadStart, segEnd);
+        if (marker === 0xe1 && payloadStart < segEnd && !sawExif) {
+          const parsed = parseExifOrientation(view, bytes, payloadStart, segEnd);
+          if (parsed !== null) {
+            orientation = parsed;
+            sawExif = true;
+          }
         } else if (
           (marker === 0xc0 || marker === 0xc1 || marker === 0xc2 || marker === 0xc3) &&
           payloadStart + 5 <= bytes.length
