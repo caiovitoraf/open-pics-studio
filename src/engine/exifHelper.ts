@@ -112,9 +112,14 @@ function resetOrientationInIfd(
     if (tag === 0x0112) {
       const type = view.getUint16(entryOffset + 2, le);
       const count = view.getUint32(entryOffset + 4, le);
-      if (type === 3 && count === 1) {
-        view.setUint16(entryOffset + 8, 1, le);
-        view.setUint16(entryOffset + 10, 0, le);
+      if (count === 1 && (type === 3 || type === 4)) {
+        // SHORT or LONG, the value sits inline: write 1 in the form the type expects.
+        if (type === 3) {
+          view.setUint16(entryOffset + 8, 1, le);
+          view.setUint16(entryOffset + 10, 0, le);
+        } else {
+          view.setUint32(entryOffset + 8, 1, le);
+        }
       }
       break;
     }
@@ -168,9 +173,14 @@ function sanitizeCopiedApp1Segment(segCopy: Uint8Array, stripGps: boolean): bool
     if (tag === 0x0112) {
       const type = view.getUint16(entryOffset + 2, le);
       const count = view.getUint32(entryOffset + 4, le);
-      if (type === 3 && count === 1) {
-        view.setUint16(entryOffset + 8, 1, le);
-        view.setUint16(entryOffset + 10, 0, le);
+      if (count === 1 && (type === 3 || type === 4)) {
+        // SHORT or LONG, the value sits inline: write 1 in the form the type expects.
+        if (type === 3) {
+          view.setUint16(entryOffset + 8, 1, le);
+          view.setUint16(entryOffset + 10, 0, le);
+        } else {
+          view.setUint32(entryOffset + 8, 1, le);
+        }
       }
     } else if (stripGps && tag === 0x8825) {
       gpsEntryIndex = i;

@@ -4,6 +4,7 @@ export const THUMB_MAX_EDGE = 240;
 const HEADER_READ_BYTES = 131_072; // 128 KB
 const HEIC_DECODE_ERROR =
   'Não foi possível abrir esta foto HEIC neste navegador. Tente enviar como JPEG pela galeria.';
+const DECODE_ERROR = 'Não foi possível abrir esta imagem. O arquivo pode estar incompleto ou danificado.';
 
 export interface LoadedImageSource {
   meta: LoadedImageMeta;
@@ -41,6 +42,92 @@ function isHeicFile(file: Blob, name?: string): boolean {
     return true;
   }
   return false;
+}
+
+/** JPEG has no alpha; anything else (PNG, WebP, GIF, AVIF, SVG…) may. */
+function mayHaveAlpha(file: Blob, name?: string): boolean {
+  if (/^image\/(jpe?g|pjpeg)$/i.test(file.type)) return false;
+  const n = name ?? ('name' in file && typeof file.name === 'string' ? file.name : '');
+  if (!file.type && /\.jpe?g$/i.test(n)) return false;
+  return true;
+}
+
+/**
+ * Lays a bitmap over white. The engine treats the photo as opaque, so transparent pixels would show
+ * whatever color the file keeps under them (often garbage) on screen and in the export.
+ * Opaque images come back untouched (same object). Closes `bm` when it returns a new bitmap.
+ */
+async function flattenOnWhite(bm: ImageBitmap): Promise<ImageBitmap> {
+  const w = bm.width;
+  const h = bm.height;
+  const canvas: OffscreenCanvas | HTMLCanvasElement =
+    typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(w, h) : Object.assign(document.createElement('canvas'), { width: w, height: h });
+  const ctx = canvas.getContext('2d', { willReadFrequently: false }) as
+    | OffscreenCanvasRenderingContext2D
+    | CanvasRenderingContext2D
+    | null;
+  if (!ctx) return bm;
+  try {
+    ctx.drawImage(bm, 0, 0);
+    // Cheap check on a small copy: skip the flatten when nothing is transparent.
+    const probeW = Math.min(w, 256);
+    const probeH = Math.max(1, Math.round((h * probeW) / w));
+    const probe = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(probeW, probeH) : Object.assign(document.createElement('canvas'), { width: probeW, height: probeH });
+    const pctx = probe.getContext('2d') as OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D | null;
+    if (pctx) {
+      pctx.drawImage(bm, 0, 0, probeW, probeH);
+      const data = pctx.getImageData(0, 0, probeW, probeH).data;
+      let opaque = true;
+      for (let i = 3; i < data.length; i += 4) {
+        if (data[i] < 255) {
+          opaque = false;
+          break;
+        }
+      }
+      if (opaque) return bm;
+    }
+    ctx.globalCompositeOperation = 'destination-over';
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, w, h);
+    const flat = await createImageBitmap(canvas);
+    bm.close();
+    return flat;
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
+  }
+}
+
+/**
+ * The header size, turned if the browser shows the image turned, or null when the browser's shape
+ * matches neither (the caller then decodes in full). Costs one small decode.
+ */
+async function browserShape(
+  file: Blob,
+  dims: { width: number; height: number }
+): Promise<{ width: number; height: number } | null> {
+  try {
+    const probeW = Math.min(dims.width, 64);
+    const probe = await createImageBitmap(file, {
+      resizeWidth: probeW,
+      resizeQuality: 'low',
+      imageOrientation: 'from-image',
+    });
+    const { width: w, height: h } = probe;
+    probe.close();
+    if (heightFitsAspect(w, h, dims.width, dims.height)) return dims;
+    if (heightFitsAspect(w, h, dims.height, dims.width)) return { width: dims.height, height: dims.width };
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/** Flattens proxy and thumb; they may be the same bitmap for small images. */
+async function flattenPair(proxy: ImageBitmap, thumb: ImageBitmap): Promise<[ImageBitmap, ImageBitmap]> {
+  const same = proxy === thumb;
+  const flatProxy = await flattenOnWhite(proxy);
+  return [flatProxy, same ? flatProxy : await flattenOnWhite(thumb)];
 }
 
 function computeScaledDims(
@@ -96,6 +183,11 @@ function aspectMatches(w1: number, h1: number, w2: number, h2: number): boolean 
  * EXIF orientation (1–8) from an APP1 payload, or null when the segment is not EXIF
  * (phones also write XMP in APP1, often after the EXIF one; it must not reset the value).
  */
+/** True when a w×h bitmap scaled by width only has the shape of a W×H image (±1 px of rounding). */
+function heightFitsAspect(w: number, h: number, W: number, H: number): boolean {
+  return Math.abs(h - (w * H) / Math.max(1, W)) <= 1.5;
+}
+
 function parseExifOrientation(view: DataView, bytes: Uint8Array, payloadStart: number, segEnd: number): number | null {
   if (payloadStart + 14 > segEnd) return null;
   // Check "Exif\0\0"
@@ -301,12 +393,8 @@ export function disposeImageSource(src: LoadedImageSource | null): void {
   }
 }
 
-/**
- * Decodes/resizes a source bitmap for export, clamping to both `maxDim` (GPU maxTextureSize)
- * and `maxArea` (e.g. 16 MP on iOS) directly from `file`/`sourceBlob` when possible.
- * Caller MUST call `bitmap.close()` in a `finally` block whenever `shouldClose === true`.
- */
-export async function decodeSourceBitmapForExport(
+/** Decode for export without the transparency flatten (see decodeSourceBitmapForExport). */
+async function decodeSourceBitmapForExportRaw(
   source: ExportSourceInput,
   maxDim: number,
   maxArea: number
@@ -346,10 +434,13 @@ export async function decodeSourceBitmapForExport(
   let origW = source.meta?.width ?? source.originalWidth ?? 0;
   let origH = source.meta?.height ?? source.originalHeight ?? 0;
   if (origW <= 0 || origH <= 0) {
+    // Batch export: no checked size, only the header's guess. Confirm the shape with the browser
+    // (see loadImageFile) before asking for an exact resize that would squash a wrong guess.
     const dims = await readImageDimensions(blob);
-    if (dims) {
-      origW = dims.width;
-      origH = dims.height;
+    const shape = dims ? await browserShape(blob, dims) : null;
+    if (shape) {
+      origW = shape.width;
+      origH = shape.height;
     }
   }
 
@@ -391,6 +482,33 @@ export async function decodeSourceBitmapForExport(
     full.close();
     throw err;
   }
+}
+
+/**
+ * Decodes/resizes a source bitmap for export, clamping to both `maxDim` (GPU maxTextureSize)
+ * and `maxArea` (e.g. 16 MP on iOS) directly from `file`/`sourceBlob` when possible.
+ * Transparent images come back laid over white, like the preview.
+ * Caller MUST call `bitmap.close()` in a `finally` block whenever `shouldClose === true`.
+ */
+export async function decodeSourceBitmapForExport(
+  source: ExportSourceInput,
+  maxDim: number,
+  maxArea: number
+): Promise<{ bitmap: ImageBitmap; shouldClose: boolean }> {
+  const out = await decodeSourceBitmapForExportRaw(source, maxDim, maxArea);
+  const blob = source.sourceBlob ?? source.file ?? null;
+  if (!blob || !mayHaveAlpha(blob, source.meta?.name)) return out;
+  if (!out.shouldClose) {
+    // Not ours to close: flatten a copy.
+    const copy = await createImageBitmap(out.bitmap);
+    const flat = await flattenOnWhite(copy);
+    if (flat === copy) {
+      copy.close();
+      return out;
+    }
+    return { bitmap: flat, shouldClose: true };
+  }
+  return { bitmap: await flattenOnWhite(out.bitmap), shouldClose: true };
 }
 
 /**
@@ -474,16 +592,14 @@ export async function decodeFullBitmapOnly(file: Blob, name?: string): Promise<I
       const img = await new Promise<HTMLImageElement>((resolve, reject) => {
         const el = new Image();
         el.onload = () => resolve(el);
-        el.onerror = () =>
-          reject(new Error(isHeic ? HEIC_DECODE_ERROR : 'Não foi possível decodificar a imagem.'));
+        el.onerror = () => reject(new Error(isHeic ? HEIC_DECODE_ERROR : DECODE_ERROR));
         el.src = url;
       });
       return await createImageBitmap(img);
     } catch (err) {
-      if (isHeic) {
-        throw new Error(HEIC_DECODE_ERROR);
-      }
-      throw err instanceof Error ? err : new Error('Não foi possível decodificar a imagem.');
+      // Browser messages are technical and in English; the person gets ours.
+      console.warn('[ImageLoader] decode failed', err);
+      throw new Error(isHeic ? HEIC_DECODE_ERROR : DECODE_ERROR);
     } finally {
       URL.revokeObjectURL(url);
     }
@@ -504,11 +620,32 @@ export async function loadImageFile(
 
     if (headerDims) {
       try {
-        const proxyTarget = computeScaledDims(headerDims.width, headerDims.height, maxProxyEdge);
-        const thumbTarget = computeScaledDims(headerDims.width, headerDims.height, THUMB_MAX_EDGE);
+        // The header is a guess: browsers decide orientation on their own (EXIF in JPEG, eXIf in PNG,
+        // irot in AVIF…). Ask the browser for the real shape with a width-only thumbnail decode (it keeps
+        // its own aspect) and trust it over the header; forcing both sizes would squash the photo silently.
+        let dims = headerDims;
+        let thumbTarget = computeScaledDims(dims.width, dims.height, THUMB_MAX_EDGE);
+        const probe = await createImageBitmap(file, {
+          resizeWidth: thumbTarget.width,
+          resizeQuality: 'high',
+          imageOrientation: 'from-image',
+          premultiplyAlpha: 'none',
+        });
+        if (!heightFitsAspect(probe.width, probe.height, dims.width, dims.height)) {
+          if (heightFitsAspect(probe.width, probe.height, dims.height, dims.width)) {
+            dims = { width: dims.height, height: dims.width };
+            thumbTarget = computeScaledDims(dims.width, dims.height, THUMB_MAX_EDGE);
+          } else {
+            probe.close();
+            throw new Error('Header size disagrees with the decoded image');
+          }
+        }
+        if (probe.width === thumbTarget.width) thumbBitmap = probe;
+        else probe.close();
 
+        const proxyTarget = computeScaledDims(dims.width, dims.height, maxProxyEdge);
         const candidateProxy =
-          proxyTarget.width < headerDims.width || proxyTarget.height < headerDims.height
+          proxyTarget.width < dims.width || proxyTarget.height < dims.height
             ? await createImageBitmap(file, {
                 resizeWidth: proxyTarget.width,
                 resizeHeight: proxyTarget.height,
@@ -521,36 +658,20 @@ export async function loadImageFile(
                 premultiplyAlpha: 'none',
               });
 
-        if (!aspectMatches(candidateProxy.width, candidateProxy.height, headerDims.width, headerDims.height)) {
+        if (!aspectMatches(candidateProxy.width, candidateProxy.height, dims.width, dims.height)) {
           candidateProxy.close();
           throw new Error('Aspect mismatch on resized decode');
         }
         proxyBitmap = candidateProxy;
-
-        try {
-          const candidateThumb = await createImageBitmap(file, {
-            resizeWidth: thumbTarget.width,
-            resizeHeight: thumbTarget.height,
-            resizeQuality: 'high',
-            imageOrientation: 'from-image',
-            premultiplyAlpha: 'none',
-          });
-          if (aspectMatches(candidateThumb.width, candidateThumb.height, headerDims.width, headerDims.height)) {
-            thumbBitmap = candidateThumb;
-          } else {
-            candidateThumb.close();
-            thumbBitmap = await createScaledBitmap(proxyBitmap, THUMB_MAX_EDGE);
-          }
-        } catch {
-          thumbBitmap = await createScaledBitmap(proxyBitmap, THUMB_MAX_EDGE);
-        }
+        if (!thumbBitmap) thumbBitmap = await createScaledBitmap(proxyBitmap, THUMB_MAX_EDGE);
+        if (mayHaveAlpha(file, name)) [proxyBitmap, thumbBitmap] = await flattenPair(proxyBitmap, thumbBitmap);
 
         return {
           meta: {
             id: nextImageId(),
             name,
-            width: headerDims.width,
-            height: headerDims.height,
+            width: dims.width,
+            height: dims.height,
             proxyWidth: proxyBitmap.width,
             proxyHeight: proxyBitmap.height,
             sizeBytes: file.size,
@@ -590,6 +711,10 @@ export async function loadImageFile(
     }
 
     thumbBitmap = await createScaledBitmap(proxyBitmap, THUMB_MAX_EDGE);
+    if (mayHaveAlpha(file, name)) {
+      [proxyBitmap, thumbBitmap] = await flattenPair(proxyBitmap, thumbBitmap);
+      fullBitmap = null; // if it was the proxy, flattenPair owns it now
+    }
 
     return {
       meta: {
@@ -625,6 +750,8 @@ export async function loadImageFile(
     if (isHeicFile(file, name)) {
       throw new Error(HEIC_DECODE_ERROR);
     }
-    throw err;
+    if (err instanceof Error && (err.message === DECODE_ERROR || err.message === HEIC_DECODE_ERROR)) throw err;
+    console.warn('[ImageLoader] load failed', err);
+    throw new Error(DECODE_ERROR);
   }
 }

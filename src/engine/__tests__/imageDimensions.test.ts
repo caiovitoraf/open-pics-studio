@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readImageDimensions } from '../ImageLoader';
+import { extractSanitizedExifSegment } from '../exifHelper';
 
 function seg(marker: number, payload: number[]): number[] {
   const len = payload.length + 2;
@@ -44,5 +45,22 @@ describe('readImageDimensions (JPEG)', () => {
   it('leaves an upright photo as is', async () => {
     const file = jpeg([seg(0xe1, exifPayload(1)), seg(0xe1, xmpPayload)]);
     expect(await readImageDimensions(file)).toEqual({ width: 4000, height: 3000 });
+  });
+});
+
+describe('extractSanitizedExifSegment', () => {
+  // The export writes upright pixels, so the copied EXIF must say "no turn" or viewers turn it again.
+  const orientationOf = (seg: Uint8Array) => {
+    const view = new DataView(seg.buffer, seg.byteOffset);
+    const tiff = 4 + 6; // FF E1 len len + "Exif\0\0"
+    const entry = tiff + 8 + 2;
+    const type = view.getUint16(entry + 2, true);
+    return type === 3 ? view.getUint16(entry + 8, true) : view.getUint32(entry + 8, true);
+  };
+
+  it.each([3, 4] as const)('resets the orientation to 1 (type %i)', async (type) => {
+    const out = await extractSanitizedExifSegment(jpeg([seg(0xe1, exifPayload(6, type))]), 'keep-all');
+    expect(out).not.toBeNull();
+    expect(orientationOf(out!)).toBe(1);
   });
 });
