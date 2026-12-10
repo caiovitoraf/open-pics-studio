@@ -58,6 +58,7 @@ import {
 import {
   BLUR_FRAG,
   GLOW_EXTRACT_FRAG,
+  POINT_GLOW_EXTRACT_FRAG,
   POST_COMPOSITE_FRAG,
   WORKER_BLEND_FRAG,
 } from './shaders/postprocess';
@@ -214,6 +215,8 @@ export class WebGLRenderer {
   private fboBloom: FBO | null = null;
   private fboHalation: FBO | null = null;
   private fboPointGlow: FBO | null = null;
+  /** Set when the point-light glow pass fails on this GPU: films render without it. */
+  private pointGlowBroken = false;
 
   private dummyBlackTex: WebGLTexture | null = null;
   private histCanvas: HTMLCanvasElement | null = null;
@@ -960,15 +963,21 @@ export class WebGLRenderer {
     this.fboGlowA = this.ensureFbo(this.fboGlowA, gw, gh, true);
     this.fboGlowB = this.ensureFbo(this.fboGlowB, gw, gh, true);
 
-    const extProg = this.getProgram('glow-extract', GLOW_EXTRACT_FRAG);
+    const extProg =
+      mode === 2
+        ? this.getProgram('point-glow-extract', POINT_GLOW_EXTRACT_FRAG)
+        : this.getProgram('glow-extract', GLOW_EXTRACT_FRAG);
     gl.useProgram(extProg);
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.fboGlowA.framebuffer);
     gl.viewport(0, 0, gw, gh);
     this.bindTex(0, inputTex);
     gl.uniform1i(this.uLoc(extProg, 'u_tex'), 0);
-    gl.uniform1i(this.uLoc(extProg, 'u_mode'), mode);
-    gl.uniform1f(this.uLoc(extProg, 'u_threshold'), threshold);
-    gl.uniform2f(this.uLoc(extProg, 'u_texel'), resScale / Math.max(1, tileW), resScale / Math.max(1, tileH));
+    if (mode === 2) {
+      gl.uniform2f(this.uLoc(extProg, 'u_texel'), resScale / Math.max(1, tileW), resScale / Math.max(1, tileH));
+    } else {
+      gl.uniform1i(this.uLoc(extProg, 'u_mode'), mode);
+      gl.uniform1f(this.uLoc(extProg, 'u_threshold'), threshold);
+    }
     this.drawQuad();
 
     const blurProg = this.getProgram('blur', BLUR_FRAG);
@@ -1107,12 +1116,18 @@ export class WebGLRenderer {
       // Short warm glow around small light sources, as light spreads in the print's emulsion.
       const pointGlowAmount = colorOnly || stock.isDigicam ? 0 : (film.glow ?? 0);
       let pointGlowTex: WebGLTexture | null = null;
-      if (pointGlowAmount > 0.005) {
-        const gw = Math.max(16, Math.round(w * 0.5));
-        const gh = Math.max(16, Math.round(h * 0.5));
-        this.fboPointGlow = this.ensureFbo(this.fboPointGlow, gw, gh, true);
-        this.runGlowPass(inputFbo.texture, 2, 0.9, 6, w, h, resScale, this.fboPointGlow);
-        pointGlowTex = this.fboPointGlow.texture;
+      if (pointGlowAmount > 0.005 && !this.pointGlowBroken) {
+        try {
+          const gw = Math.max(16, Math.round(w * 0.5));
+          const gh = Math.max(16, Math.round(h * 0.5));
+          this.fboPointGlow = this.ensureFbo(this.fboPointGlow, gw, gh, true);
+          this.runGlowPass(inputFbo.texture, 2, 0.9, 6, w, h, resScale, this.fboPointGlow);
+          pointGlowTex = this.fboPointGlow.texture;
+        } catch (err) {
+          // A GPU that cannot run this pass still gets the film, just without the glow.
+          this.pointGlowBroken = true;
+          console.warn('[OpenPics] Brilho das luzes desligado neste aparelho:', err);
+        }
       }
 
       const filmProg = this.getProgram('film', FILM_FRAG);

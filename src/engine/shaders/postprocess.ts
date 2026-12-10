@@ -8,32 +8,14 @@ in vec2 v_uv;
 out vec4 fragColor;
 
 uniform sampler2D u_tex;
-uniform int u_mode; // 0: bloom, 1: halation, 2: point lights (print irradiation)
+uniform int u_mode; // 0: bloom, 1: halation
 uniform float u_threshold;
-uniform vec2 u_texel; // 1 / input size (mode 2)
 
 ${GLSL_COMMON}
 
 void main() {
   vec3 col = texture(u_tex, v_uv).rgb;
-  if (u_mode == 2) {
-    // Only small light sources (lamps, sun glints): near-clipped AND clearly brighter than what is
-    // around them. A bright sky or wall is bright all around, so it never glows (no haze).
-    float spec = max(col.r, max(col.g, col.b));
-    vec2 o = u_texel * 9.0;
-    // How many of 8 neighbours are clearly darker. A light surrounded by darkness: 6-8. A straight
-    // edge (horizon, window frame): 4, so it never glows. Inside a bright sky or wall: 0.
-    float darker = 0.0;
-    vec2 dirs[8] = vec2[8](vec2(1.0, 0.0), vec2(-1.0, 0.0), vec2(0.0, 1.0), vec2(0.0, -1.0),
-                           vec2(0.7071, 0.7071), vec2(-0.7071, -0.7071), vec2(0.7071, -0.7071), vec2(-0.7071, 0.7071));
-    for (int i = 0; i < 8; i++) {
-      vec3 n = texture(u_tex, v_uv + dirs[i] * o).rgb;
-      darker += step(max(n.r, max(n.g, n.b)), spec - 0.15);
-    }
-    float bright = smoothstep(0.7, 0.93, spec);
-    float pointness = smoothstep(4.6, 6.6, darker);
-    fragColor = vec4(col * vec3(1.0, 0.84, 0.62) * bright * pointness, 1.0);
-  } else if (u_mode == 1) {
+  if (u_mode == 1) {
     float spec = max(col.r, max(col.g, col.b));
     float lo = min(max(u_threshold, 0.84), 0.96);
     float hi = max(lo + 0.03, min(u_threshold + 0.12, 0.99));
@@ -49,6 +31,54 @@ void main() {
     float soft = smoothstep(lo, hi, y);
     fragColor = vec4(col * soft, 1.0);
   }
+}
+`;
+
+/**
+ * Point lights for the films' "Brilho das luzes" (print irradiation). Own program, so a GPU that
+ * rejects it never takes Bloom/Halo down with it.
+ */
+export const POINT_GLOW_EXTRACT_FRAG = `#version 300 es
+precision highp float;
+precision highp int;
+
+in vec2 v_uv;
+out vec4 fragColor;
+
+uniform sampler2D u_tex;
+uniform vec2 u_texel; // 1 / input size
+
+void main() {
+  vec3 col = texture(u_tex, v_uv).rgb;
+  // Only small light sources (lamps, sun glints): near-clipped AND clearly brighter than what is
+  // around them. A bright sky or wall is bright all around, so it never glows (no haze).
+  float spec = max(col.r, max(col.g, col.b));
+  vec2 o = u_texel * 9.0;
+  vec2 d = o * 0.7071;
+  // How many of 8 neighbours are clearly darker. A light surrounded by darkness: 6-8. A straight
+  // edge (horizon, window frame): 4, so it never glows. Inside a bright sky or wall: 0.
+  // Written out sample by sample (no arrays/loops): some phone GPU compilers reject those.
+  float lim = spec - 0.15;
+  float darker = 0.0;
+  vec3 n0 = texture(u_tex, v_uv + vec2(o.x, 0.0)).rgb;
+  vec3 n1 = texture(u_tex, v_uv - vec2(o.x, 0.0)).rgb;
+  vec3 n2 = texture(u_tex, v_uv + vec2(0.0, o.y)).rgb;
+  vec3 n3 = texture(u_tex, v_uv - vec2(0.0, o.y)).rgb;
+  vec3 n4 = texture(u_tex, v_uv + d).rgb;
+  vec3 n5 = texture(u_tex, v_uv - d).rgb;
+  vec3 n6 = texture(u_tex, v_uv + vec2(d.x, -d.y)).rgb;
+  vec3 n7 = texture(u_tex, v_uv + vec2(-d.x, d.y)).rgb;
+  darker += step(max(n0.r, max(n0.g, n0.b)), lim);
+  darker += step(max(n1.r, max(n1.g, n1.b)), lim);
+  darker += step(max(n2.r, max(n2.g, n2.b)), lim);
+  darker += step(max(n3.r, max(n3.g, n3.b)), lim);
+  darker += step(max(n4.r, max(n4.g, n4.b)), lim);
+  darker += step(max(n5.r, max(n5.g, n5.b)), lim);
+  darker += step(max(n6.r, max(n6.g, n6.b)), lim);
+  darker += step(max(n7.r, max(n7.g, n7.b)), lim);
+  float bright = smoothstep(0.7, 0.93, spec);
+  float pointness = smoothstep(4.6, 6.6, darker);
+  fragColor = vec4(col * vec3(1.0, 0.84, 0.62) * bright * pointness, 1.0);
 }
 `;
 
