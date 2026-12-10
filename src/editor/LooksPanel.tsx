@@ -273,7 +273,8 @@ export function LooksPanel({
 
   const canAddLayer = !s.addingLayer && s.layers.length > 0 && s.layers.length < MAX_LAYERS;
 
-  const contextLine = s.addingLayer ? (
+  // Phone: the "new layer" notice floats above the panel (NewLayerPopup) instead of pushing the strip down.
+  const contextLine = s.addingLayer ? (variant === 'mobile' ? null : (
     <div className="flex h-6 items-center justify-between gap-2 rounded-[var(--radius-control)] bg-[var(--accent-soft)] px-2.5">
       <span className="truncate text-[13px] font-semibold text-[var(--ink-1)]">
         Nova camada {s.layers.length + 1}: escolha um estilo
@@ -286,7 +287,7 @@ export function LooksPanel({
         Cancelar
       </button>
     </div>
-  ) : s.layers.length > 1 && selected ? (
+  )) : s.layers.length > 1 && selected && variant === 'desktop' ? (
     <div className="flex h-6 items-center justify-between gap-2 px-1 text-[13px] text-[var(--ink-2)]">
       <button
         type="button"
@@ -372,7 +373,7 @@ export function LooksPanel({
   return (
     <div className="flex h-full flex-col gap-1 overflow-hidden px-3 pt-1.5">
       {contextLine && <div className="shrink-0">{contextLine}</div>}
-      <div className="flex shrink-0 items-center gap-1">
+      <div className="flex h-11 shrink-0 items-center gap-1">
         <SegmentedControl label="Tipo de estilo" value={source} options={sources} onChange={setSource} className="min-w-0 flex-1" fit />
         {canAddLayer && (
           <button
@@ -400,6 +401,71 @@ export function LooksPanel({
         )}
       </PinnedStrip>
     </div>
+  );
+}
+
+/**
+ * Phone only: while choosing the style of a new layer, a small card floats over the bottom of the
+ * photo, right above the panel. It never changes the panel's layout.
+ */
+export function NewLayerPopup({ className = '' }: { className?: string }) {
+  const { addingLayer, layersCount, editorTab, setAddingLayer } = useEditorStore(
+    useShallow((st) => ({
+      addingLayer: st.addingLayer,
+      layersCount: st.recipe.layers.length,
+      editorTab: st.editorTab,
+      setAddingLayer: st.setAddingLayer,
+    }))
+  );
+  if (!addingLayer || editorTab !== 'looks') return null;
+  return (
+    <div role="status" aria-live="polite" className={`pointer-events-none flex justify-center ${className}`}>
+      <div className="panel-enter pointer-events-auto flex max-w-[92vw] items-center gap-3 rounded-[var(--radius-control)] bg-[var(--surface-3)] py-1 pr-1 pl-3.5 text-[13px] text-[var(--ink-1)] shadow-xl">
+        <Layers className="h-4 w-4 shrink-0 text-[var(--accent)]" strokeWidth={1.75} aria-hidden="true" />
+        <span className="min-w-0 truncate font-semibold">Camada {layersCount + 1}: escolha um estilo</span>
+        <button
+          type="button"
+          onClick={() => setAddingLayer(false)}
+          className="h-11 shrink-0 rounded-lg px-3 text-[13px] font-semibold text-[var(--accent)] active:bg-[var(--pill-bg)]"
+        >
+          Cancelar
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Phone only, with 2+ layers: which layer the Estilos strip is editing, as a small chip over the
+ * top-left of the photo (the panel's height never changes). Tap to open Camadas.
+ */
+export function LayerChip({ className = '' }: { className?: string }) {
+  const { layers, selectedLayerId, addingLayer, editorTab, setEditorTab } = useEditorStore(
+    useShallow((st) => ({
+      layers: st.recipe.layers,
+      selectedLayerId: st.selectedLayerId,
+      addingLayer: st.addingLayer,
+      editorTab: st.editorTab,
+      setEditorTab: st.setEditorTab,
+    }))
+  );
+  const selected = getSelectedLayer(layers, selectedLayerId);
+  if (editorTab !== 'looks' || addingLayer || layers.length < 2 || !selected) return null;
+  const index = layers.findIndex((l) => l.id === selected.id);
+  return (
+    <button
+      type="button"
+      onClick={() => setEditorTab('layers')}
+      aria-label={`Editando a camada ${index + 1} de ${layers.length}, ${getLayerDisplayName(selected)}. Abrir Camadas`}
+      className={`flex h-11 max-w-[70vw] items-center ${className}`}
+    >
+      <span className="flex h-8 min-w-0 items-center gap-1.5 rounded-full bg-[var(--surface-3)] px-3 text-xs text-[var(--ink-2)] shadow-lg active:scale-[0.96]">
+        <Layers className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+        <span className="truncate">
+          Camada {index + 1}/{layers.length} · <span className="font-semibold text-[var(--ink-1)]">{getLayerDisplayName(selected)}</span>
+        </span>
+      </span>
+    </button>
   );
 }
 

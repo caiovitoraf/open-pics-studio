@@ -3,6 +3,7 @@ import { AppErrorBoundary, readAndClearRecoveryRecipeToken } from './components/
 import { CanvasViewport } from './components/CanvasViewport';
 import { StudioEngineController } from './components/StudioEngineController';
 import { EditorPanels, EditorTabBar } from './editor/EditorPanels';
+import { LayerChip, NewLayerPopup } from './editor/LooksPanel';
 import { AppMenu, ToastHost, TopBar } from './editor/TopBar';
 import { PICKABLE_FILMS } from './effects/filmStocks';
 import { BUILTIN_PRESETS } from './effects/presets';
@@ -622,6 +623,7 @@ export function App() {
               </div>
             </div>
           )}
+          {!useSidebar && hasImage && <LayerChip className="absolute top-1 left-3 z-20" />}
           <ToastHost className="absolute inset-x-0 bottom-3 z-40" />
         </main>
 
@@ -646,6 +648,7 @@ export function App() {
 
       {!useSidebar && hasImage && (
         <section aria-label="Ferramentas de edição" className="relative shrink-0 bg-[var(--surface-1)]">
+          <NewLayerPopup className="absolute inset-x-3 bottom-[calc(100%+8px)] z-30" />
           <div
             className={`overflow-hidden border-t border-[var(--border-subtle)] ${
               (catalogOpen || effectsCatalogOpen) && editorTab === 'looks'
