@@ -1163,6 +1163,8 @@ export class WebGLRenderer {
       gl.uniform1f(this.uLoc(filmProg, 'u_filmGrain'), grainIntensity);
       gl.uniform1f(this.uLoc(filmProg, 'u_filmGrainSize'), stock.grainHint?.size ?? 1.25);
       gl.uniform1f(this.uLoc(filmProg, 'u_filmGrainColor'), stock.grainHint?.color ?? 0.35);
+      // Analog films are seen as a paper print; digital cameras (CCD, MiniDV, phone) are not.
+      gl.uniform1f(this.uLoc(filmProg, 'u_print'), stock.isDigicam ? 0 : 1);
 
       gl.uniform1i(this.uLoc(filmProg, 'u_splitEnabled'), film.stock === 'split-tone' ? 1 : 0);
       gl.uniform1f(this.uLoc(filmProg, 'u_shadowHue'), film.shadowHue);

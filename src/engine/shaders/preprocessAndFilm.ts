@@ -301,6 +301,7 @@ uniform float u_irFoliage;
 uniform float u_filmGrain;
 uniform float u_filmGrainSize;
 uniform float u_filmGrainColor;
+uniform float u_print;
 
 uniform int u_splitEnabled;
 uniform float u_shadowHue;
@@ -491,6 +492,25 @@ void main() {
   if (u_filmHalation > 0.005) {
     vec3 hal = texture(u_halationTex, v_uv).rgb * u_filmHalation;
     col = 1.0 - (1.0 - clamp(col, 0.0, 1.0)) * (1.0 - clamp(hal, 0.0, 1.0));
+  }
+
+  // 10b. Photo print (enlarged onto paper). A reflection print is paper reflectance x dye, so:
+  //  - colour paper cools the shadows and warms the highlights (minilab crossover);
+  //  - highlights lose colour as they approach the paper;
+  //  - nothing is whiter than the paper itself (cream, not #fff).
+  if (u_print > 0.001) {
+    col = clamp(col, 0.0, 1.0);
+    float pl = luma(col);
+    if (u_isMono == 0) {
+      float pSh = 1.0 - smoothstep(0.0, 0.45, pl);
+      float pHi = smoothstep(0.5, 1.0, pl);
+      col += (vec3(-0.02, 0.004, 0.016) * pSh + vec3(0.018, 0.006, -0.024) * pHi) * u_print;
+      col = clamp(col, 0.0, 1.0);
+      pl = luma(col);
+      col = mix(col, vec3(pl), smoothstep(0.62, 1.0, pl) * 0.38 * u_print);
+    }
+    vec3 paper = u_isMono == 1 ? vec3(0.972, 0.966, 0.95) : vec3(0.972, 0.958, 0.925);
+    col *= mix(vec3(1.0), paper, u_print);
   }
 
   // 11. Crisp print grain: per-cell, near-Gaussian (sum of 3 hashes), no smooth low-frequency
