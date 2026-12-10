@@ -302,6 +302,7 @@ uniform float u_filmGrain;
 uniform float u_filmGrainSize;
 uniform float u_filmGrainColor;
 uniform float u_print;
+uniform float u_age;
 
 uniform int u_splitEnabled;
 uniform float u_shadowHue;
@@ -511,6 +512,23 @@ void main() {
     }
     vec3 paper = u_isMono == 1 ? vec3(0.972, 0.966, 0.95) : vec3(0.972, 0.958, 0.925);
     col *= mix(vec3(1.0), paper, u_print);
+  }
+
+  // 10c. Age of the print. Colour paper: the cyan dye fades first (shadows and mids drift to
+  // red/magenta), magenta a little, yellow holds; colours dull. Silver paper warms a little.
+  // Both: paper yellows and the print loses some density (blacks open slightly, never milky).
+  if (u_age > 0.001) {
+    float a = clamp(u_age, 0.0, 1.0);
+    col = clamp(col, 0.0, 1.0);
+    if (u_isMono == 0) {
+      col.r = 1.0 - (1.0 - col.r) * (1.0 - 0.2 * a);
+      col.g = 1.0 - (1.0 - col.g) * (1.0 - 0.07 * a);
+      col = mix(col, vec3(luma(col)), 0.3 * a);
+    } else {
+      col *= mix(vec3(1.0), vec3(1.0, 0.95, 0.84), 0.6 * a);
+    }
+    col = 0.04 * a + col * (1.0 - 0.1 * a);
+    col *= mix(vec3(1.0), vec3(1.0, 0.965, 0.85), a);
   }
 
   // 11. Crisp print grain: per-cell, near-Gaussian (sum of 3 hashes), no smooth low-frequency

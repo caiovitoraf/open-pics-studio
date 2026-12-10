@@ -14,3 +14,14 @@ describe('filmes com aparência de print', () => {
     }
   });
 });
+
+describe('idade da foto', () => {
+  it('começa nova (0) e links/sessões antigos sem o campo abrem com 0', async () => {
+    const { normalizeRecipe } = await import('../../store/recipeCodec');
+    for (const s of PICKABLE_FILMS) expect(createFilmLayerParams(s.id).age).toBe(0);
+    const p = createFilmLayerParams('portra-400') as Partial<ReturnType<typeof createFilmLayerParams>>;
+    delete p.age;
+    const r = normalizeRecipe({ layers: [{ id: 'a', kind: 'film', enabled: true, opacity: 1, blendMode: 'normal', film: p }] } as never);
+    expect(r.layers[0].film?.age).toBe(0);
+  });
+});

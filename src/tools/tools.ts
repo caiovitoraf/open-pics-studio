@@ -7,6 +7,7 @@
 import type { LucideIcon } from 'lucide-react';
 import {
   CalendarDays,
+  History,
   Aperture,
   ArrowDown,
   ArrowUp,
@@ -320,6 +321,7 @@ function intensityTool(layer: EffectLayer, a: LayerActions): ToolItem {
 }
 
 const FILM_TOOL_META: { key: Exclude<keyof FilmLayerParams, 'stock' | 'colorOnly'>; label: string; icon: LucideIcon; unit?: string }[] = [
+  { key: 'age', label: 'Idade da foto', icon: History },
   { key: 'warmth', label: 'Calor do filme', icon: Thermometer },
   { key: 'saturation', label: 'Cor do filme', icon: Droplets },
   { key: 'contrast', label: 'Contraste do filme', icon: Contrast },
@@ -363,7 +365,11 @@ export function buildLookTools(layer: EffectLayer, a: LayerActions): ToolItem[] 
       dirty: Boolean(f.colorOnly),
       apply: (v) => a.updateLayerFilm(layer.id, { colorOnly: Boolean(v) }),
     });
-    for (const m of FILM_TOOL_META) tools.push(filmRange(m.key, m.label, m.icon, m.unit));
+    for (const m of FILM_TOOL_META) {
+      // Digital cameras were never paper prints: no aging.
+      if (m.key === 'age' && stock.isDigicam) continue;
+      tools.push(filmRange(m.key, m.label, m.icon, m.unit));
+    }
     if (stock.isDigicam) {
       tools.push(filmRange('ccdSharpness', 'Nitidez digital', Focus), filmRange('ccdBloom', 'Brilho do flash', Lightbulb));
     }

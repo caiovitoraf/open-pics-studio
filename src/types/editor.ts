@@ -241,6 +241,8 @@ export interface FilmLayerParams {
   halation: number; // 0 to 1.4
   /** Built-in emulsion grain recipe strength (0 to 1) */
   grain: number; // 0 to 1
+  /** Age of the paper print: cyan dye fading, yellowed paper, less density (0 = new, 1 = decades). */
+  age: number; // 0 to 1
   /** When true, applies color/curve only and bypasses film grain + halation */
   colorOnly?: boolean;
   // Split-tone lab

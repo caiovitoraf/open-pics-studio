@@ -1041,6 +1041,7 @@ export function createFilmLayerParams(stockId: FilmStockId): FilmLayerParams {
     saturation: stock.defaultSaturation,
     halation: stock.halationHint ?? 0,
     grain: Math.max(PRINT_MIN_GRAIN, stock.grainHint?.intensity ?? 0),
+    age: 0,
     colorOnly: false,
     shadowHue: 215,
     shadowStrength: 0.35,

@@ -248,6 +248,7 @@ function sanitizeFilmParams(stockId: FilmStockId, incoming: unknown): FilmLayerP
     saturation: clampNum(f.saturation, FILM_BOUNDS.saturation.min, FILM_BOUNDS.saturation.max),
     halation: clampNum(f.halation, FILM_BOUNDS.halation.min, FILM_BOUNDS.halation.max),
     grain: clampNum(f.grain, FILM_BOUNDS.grain.min, FILM_BOUNDS.grain.max),
+    age: clampNum(f.age, FILM_BOUNDS.age.min, FILM_BOUNDS.age.max),
     colorOnly: Boolean(f.colorOnly),
     shadowHue: ((f.shadowHue % 360) + 360) % 360,
     shadowStrength: clampNum(f.shadowStrength, FILM_BOUNDS.shadowStrength.min, FILM_BOUNDS.shadowStrength.max),
