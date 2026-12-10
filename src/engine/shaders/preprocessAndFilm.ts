@@ -493,25 +493,22 @@ void main() {
     col = 1.0 - (1.0 - clamp(col, 0.0, 1.0)) * (1.0 - clamp(hal, 0.0, 1.0));
   }
 
-  // 11. Organic 2-octave pseudo-Gaussian Emulsion Grain
+  // 11. Crisp print grain: per-cell, near-Gaussian (sum of 3 hashes), no smooth low-frequency
+  // octave (that one read as smoke/mottling when zoomed in).
   if (u_filmGrain > 0.001) {
     float gStep = max(1.0, u_filmGrainSize * u_resScale);
-    vec2 gp = (fullUv * max(u_resolution, vec2(1.0))) / gStep;
+    vec2 gp = floor((fullUv * max(u_resolution, vec2(1.0))) / gStep);
     float gLum = clamp(luma(col), 0.0, 1.0);
     float grainWeight = clamp(1.0 - abs(gLum - 0.5) * 1.1, 0.1, 1.0) * (1.0 - smoothstep(0.92, 1.0, gLum) * 0.75);
-    float oct1L = hash12(floor(gp)) * 0.6 + valueNoise(gp * 0.92) * 0.4;
-    float oct2L = valueNoise(gp * 0.47 + vec2(23.7, 11.3));
-    float gL = (oct1L + oct2L) - 1.0;
+    float gL = (hash12(gp) + hash12(gp + vec2(17.3, 5.1)) + hash12(gp + vec2(3.7, 41.9))) * 0.6667 - 1.0;
     vec3 grainVec = vec3(gL);
     if (u_filmGrainColor > 0.001 && u_isMono == 0) {
-      float oct1R = hash12(floor(gp) + vec2(11.3, 1.7)) * 0.6 + valueNoise(gp * 0.92 + vec2(5.1, 2.3)) * 0.4;
-      float oct2R = valueNoise(gp * 0.47 + vec2(41.1, 19.7));
-      float oct1B = hash12(floor(gp) + vec2(29.1, 7.9)) * 0.6 + valueNoise(gp * 0.92 + vec2(8.7, 13.1)) * 0.4;
-      float oct2B = valueNoise(gp * 0.47 + vec2(67.3, 31.9));
-      vec3 gChroma = vec3((oct1R + oct2R) - 1.0, gL, (oct1B + oct2B) - 1.0);
-      grainVec = mix(grainVec, gChroma, clamp(u_filmGrainColor, 0.0, 1.0) * 0.65);
+      float gR = (hash12(gp + vec2(11.3, 1.7)) + hash12(gp + vec2(61.1, 23.3))) - 1.0;
+      float gB = (hash12(gp + vec2(29.1, 7.9)) + hash12(gp + vec2(83.9, 47.1))) - 1.0;
+      vec3 gChroma = vec3(gR, gL, gB);
+      grainVec = mix(grainVec, gChroma, clamp(u_filmGrainColor, 0.0, 1.0) * 0.5);
     }
-    col = clamp(col + grainVec * (u_filmGrain * 0.16 * grainWeight), 0.0, 1.0);
+    col = clamp(col + grainVec * (u_filmGrain * 0.18 * grainWeight), 0.0, 1.0);
   }
 
   fragColor = finishEffect(max(base, 0.0), clamp(col, 0.0, 1.0), fullUv, u_fullRes);

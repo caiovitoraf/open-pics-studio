@@ -1019,17 +1019,28 @@ export function genLayerId(prefix = 'l'): string {
   return `${prefix}-${Date.now().toString(36)}-${(layerCounter++).toString(36)}`;
 }
 
+/** Instant and expired stocks: the faded base IS the look, so they keep part of it. */
+const FADED_BY_NATURE = new Set<FilmStockId>(['instant-600', 'polaroid-sx70', 'polaroid-expired', 'expired-1995']);
+/** Every film starts with visible grain (it reads as film, not as a filter). */
+export const PRINT_MIN_GRAIN = 0.24;
+/** Extra contrast of a photo print over the scan of the negative. */
+export const PRINT_CONTRAST_LIFT = 0.1;
+
+/**
+ * Defaults read as a photo print: dense blacks (no fog veil), a bit more contrast and crisp grain.
+ * The stock's own fade stays reachable on the "Desbotado" control.
+ */
 export function createFilmLayerParams(stockId: FilmStockId): FilmLayerParams {
   const stock = getFilmStockById(stockId);
   return {
     stock: stockId,
-    fade: stock.defaultFade,
+    fade: FADED_BY_NATURE.has(stockId) ? stock.defaultFade * 0.5 : 0,
     highlightRolloff: stock.defaultRolloff,
-    contrast: stock.defaultContrast,
+    contrast: Math.min(0.85, stock.defaultContrast + PRINT_CONTRAST_LIFT),
     warmth: 0,
     saturation: stock.defaultSaturation,
     halation: stock.halationHint ?? 0,
-    grain: stock.grainHint?.intensity ?? 0,
+    grain: Math.max(PRINT_MIN_GRAIN, stock.grainHint?.intensity ?? 0),
     colorOnly: false,
     shadowHue: 215,
     shadowStrength: 0.35,

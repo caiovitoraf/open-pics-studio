@@ -1147,7 +1147,8 @@ export class WebGLRenderer {
       );
       gl.uniform1f(this.uLoc(filmProg, 'u_fade'), film.fade);
       gl.uniform1f(this.uLoc(filmProg, 'u_highlightRolloff'), film.highlightRolloff);
-      gl.uniform1f(this.uLoc(filmProg, 'u_toe'), stock.toe ?? 0);
+      // Print look: the toe only rounds the blacks, it no longer lifts them into a milky grey.
+      gl.uniform1f(this.uLoc(filmProg, 'u_toe'), (stock.toe ?? 0) * 0.3);
       gl.uniform1f(this.uLoc(filmProg, 'u_shoulder'), stock.shoulder ?? 0);
       gl.uniform1f(this.uLoc(filmProg, 'u_filmContrast'), film.contrast);
       gl.uniform1f(this.uLoc(filmProg, 'u_warmth'), film.warmth);
