@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { PICKABLE_FILMS } from '../../effects/filmStocks';
-import { createFilmLayerParams, PRINT_MIN_GRAIN } from '../../effects/registry';
+import { createFilmLayerParams, PRINT_MIN_GRAIN, PRINT_POINT_GLOW } from '../../effects/registry';
 
 describe('filmes com aparência de print', () => {
   it('todo filme começa com grão e sem véu nas sombras (só instantâneos/vencidos guardam um pouco)', () => {
@@ -23,5 +23,13 @@ describe('idade da foto', () => {
     delete p.age;
     const r = normalizeRecipe({ layers: [{ id: 'a', kind: 'film', enabled: true, opacity: 1, blendMode: 'normal', film: p }] } as never);
     expect(r.layers[0].film?.age).toBe(0);
+  });
+});
+
+describe('brilho das luzes', () => {
+  it('liga nos filmes analógicos e fica desligado nas câmeras digitais', () => {
+    for (const s of PICKABLE_FILMS) {
+      expect(createFilmLayerParams(s.id).glow).toBe(s.isDigicam ? 0 : PRINT_POINT_GLOW);
+    }
   });
 });

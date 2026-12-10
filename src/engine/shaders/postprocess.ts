@@ -8,14 +8,32 @@ in vec2 v_uv;
 out vec4 fragColor;
 
 uniform sampler2D u_tex;
-uniform int u_mode; // 0: bloom, 1: halation
+uniform int u_mode; // 0: bloom, 1: halation, 2: point lights (print irradiation)
 uniform float u_threshold;
+uniform vec2 u_texel; // 1 / input size (mode 2)
 
 ${GLSL_COMMON}
 
 void main() {
   vec3 col = texture(u_tex, v_uv).rgb;
-  if (u_mode == 1) {
+  if (u_mode == 2) {
+    // Only small light sources (lamps, sun glints): near-clipped AND clearly brighter than what is
+    // around them. A bright sky or wall is bright all around, so it never glows (no haze).
+    float spec = max(col.r, max(col.g, col.b));
+    vec2 o = u_texel * 9.0;
+    // How many of 8 neighbours are clearly darker. A light surrounded by darkness: 6-8. A straight
+    // edge (horizon, window frame): 4, so it never glows. Inside a bright sky or wall: 0.
+    float darker = 0.0;
+    vec2 dirs[8] = vec2[8](vec2(1.0, 0.0), vec2(-1.0, 0.0), vec2(0.0, 1.0), vec2(0.0, -1.0),
+                           vec2(0.7071, 0.7071), vec2(-0.7071, -0.7071), vec2(0.7071, -0.7071), vec2(-0.7071, 0.7071));
+    for (int i = 0; i < 8; i++) {
+      vec3 n = texture(u_tex, v_uv + dirs[i] * o).rgb;
+      darker += step(max(n.r, max(n.g, n.b)), spec - 0.15);
+    }
+    float bright = smoothstep(0.7, 0.93, spec);
+    float pointness = smoothstep(4.6, 6.6, darker);
+    fragColor = vec4(col * vec3(1.0, 0.84, 0.62) * bright * pointness, 1.0);
+  } else if (u_mode == 1) {
     float spec = max(col.r, max(col.g, col.b));
     float lo = min(max(u_threshold, 0.84), 0.96);
     float hi = max(lo + 0.03, min(u_threshold + 0.12, 0.99));

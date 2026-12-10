@@ -1025,6 +1025,8 @@ const FADED_BY_NATURE = new Set<FilmStockId>(['instant-600', 'polaroid-sx70', 'p
 export const PRINT_MIN_GRAIN = 0.24;
 /** Extra contrast of a photo print over the scan of the negative. */
 export const PRINT_CONTRAST_LIFT = 0.1;
+/** Default glow around small light sources on analog films (digital cameras have their own bloom). */
+export const PRINT_POINT_GLOW = 0.4;
 
 /**
  * Defaults read as a photo print: dense blacks (no fog veil), a bit more contrast and crisp grain.
@@ -1042,6 +1044,7 @@ export function createFilmLayerParams(stockId: FilmStockId): FilmLayerParams {
     halation: stock.halationHint ?? 0,
     grain: Math.max(PRINT_MIN_GRAIN, stock.grainHint?.intensity ?? 0),
     age: 0,
+    glow: stock.isDigicam ? 0 : PRINT_POINT_GLOW,
     colorOnly: false,
     shadowHue: 215,
     shadowStrength: 0.35,

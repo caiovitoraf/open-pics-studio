@@ -59,6 +59,7 @@ export const FILM_BOUNDS: Record<Exclude<keyof FilmLayerParams, 'stock' | 'color
   halation: { min: 0, max: 1.4, step: 0.02 },
   grain: { min: 0, max: 1, step: 0.02 },
   age: { min: 0, max: 1, step: 0.02 },
+  glow: { min: 0, max: 1, step: 0.02 },
   shadowHue: { min: 0, max: 360, step: 1 },
   shadowStrength: { min: 0, max: 1, step: 0.02 },
   highlightHue: { min: 0, max: 360, step: 1 },

@@ -267,6 +267,8 @@ out vec4 fragColor;
 
 uniform sampler2D u_tex;
 uniform sampler2D u_halationTex;
+uniform sampler2D u_pointGlowTex;
+uniform float u_pointGlow;
 uniform vec2 u_res;
 uniform vec2 u_fullRes;
 uniform vec2 u_resolution;
@@ -493,6 +495,12 @@ void main() {
   if (u_filmHalation > 0.005) {
     vec3 hal = texture(u_halationTex, v_uv).rgb * u_filmHalation;
     col = 1.0 - (1.0 - clamp(col, 0.0, 1.0)) * (1.0 - clamp(hal, 0.0, 1.0));
+  }
+
+  // 10a. Point-light glow: short, warm, screen-blended, only around small light sources.
+  if (u_pointGlow > 0.005) {
+    vec3 pg = texture(u_pointGlowTex, v_uv).rgb * (u_pointGlow * 3.2);
+    col = 1.0 - (1.0 - clamp(col, 0.0, 1.0)) * (1.0 - clamp(pg, 0.0, 1.0));
   }
 
   // 10b. Photo print (enlarged onto paper). A reflection print is paper reflectance x dye, so:

@@ -213,6 +213,7 @@ export class WebGLRenderer {
   private fboGlowB: FBO | null = null;
   private fboBloom: FBO | null = null;
   private fboHalation: FBO | null = null;
+  private fboPointGlow: FBO | null = null;
 
   private dummyBlackTex: WebGLTexture | null = null;
   private histCanvas: HTMLCanvasElement | null = null;
@@ -545,6 +546,7 @@ export class WebGLRenderer {
       this.fboGlowB,
       this.fboBloom,
       this.fboHalation,
+      this.fboPointGlow,
     ];
     for (const f of list) {
       if (f) {
@@ -559,6 +561,7 @@ export class WebGLRenderer {
       this.fboGlowB =
       this.fboBloom =
       this.fboHalation =
+      this.fboPointGlow =
         null;
   }
 
@@ -943,7 +946,7 @@ export class WebGLRenderer {
 
   private runGlowPass(
     inputTex: WebGLTexture,
-    mode: 0 | 1,
+    mode: 0 | 1 | 2,
     threshold: number,
     radius: number,
     tileW: number,
@@ -965,6 +968,7 @@ export class WebGLRenderer {
     gl.uniform1i(this.uLoc(extProg, 'u_tex'), 0);
     gl.uniform1i(this.uLoc(extProg, 'u_mode'), mode);
     gl.uniform1f(this.uLoc(extProg, 'u_threshold'), threshold);
+    gl.uniform2f(this.uLoc(extProg, 'u_texel'), resScale / Math.max(1, tileW), resScale / Math.max(1, tileH));
     this.drawQuad();
 
     const blurProg = this.getProgram('blur', BLUR_FRAG);
@@ -1100,6 +1104,16 @@ export class WebGLRenderer {
         this.runGlowPass(inputFbo.texture, 1, 0.85, 10, w, h, resScale, this.fboHalation);
         halTex = this.fboHalation.texture;
       }
+      // Short warm glow around small light sources, as light spreads in the print's emulsion.
+      const pointGlowAmount = colorOnly || stock.isDigicam ? 0 : (film.glow ?? 0);
+      let pointGlowTex: WebGLTexture | null = null;
+      if (pointGlowAmount > 0.005) {
+        const gw = Math.max(16, Math.round(w * 0.5));
+        const gh = Math.max(16, Math.round(h * 0.5));
+        this.fboPointGlow = this.ensureFbo(this.fboPointGlow, gw, gh, true);
+        this.runGlowPass(inputFbo.texture, 2, 0.9, 6, w, h, resScale, this.fboPointGlow);
+        pointGlowTex = this.fboPointGlow.texture;
+      }
 
       const filmProg = this.getProgram('film', FILM_FRAG);
       gl.useProgram(filmProg);
@@ -1109,6 +1123,9 @@ export class WebGLRenderer {
       this.bindTex(1, halTex);
       gl.uniform1i(this.uLoc(filmProg, 'u_tex'), 0);
       gl.uniform1i(this.uLoc(filmProg, 'u_halationTex'), 1);
+      this.bindTex(2, pointGlowTex);
+      gl.uniform1i(this.uLoc(filmProg, 'u_pointGlowTex'), 2);
+      gl.uniform1f(this.uLoc(filmProg, 'u_pointGlow'), pointGlowAmount);
       gl.uniform2f(this.uLoc(filmProg, 'u_res'), w, h);
       gl.uniform2f(this.uLoc(filmProg, 'u_fullRes'), fullW, fullH);
       gl.uniform2f(this.uLoc(filmProg, 'u_resolution'), fullW, fullH);
@@ -1268,9 +1285,11 @@ export class WebGLRenderer {
     const savedGlowA = this.fboGlowA;
     const savedGlowB = this.fboGlowB;
     const savedHal = this.fboHalation;
+    const savedPointGlow = this.fboPointGlow;
     this.fboGlowA = null;
     this.fboGlowB = null;
     this.fboHalation = null;
+    this.fboPointGlow = null;
 
     const tempA = this.ensureFbo(null, targetW, targetH, true);
     const tempB = this.ensureFbo(null, targetW, targetH, true);
@@ -1326,7 +1345,7 @@ export class WebGLRenderer {
       return { data: flipped, width: targetW, height: targetH, resScale };
     } finally {
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-      for (const tmp of [tempA, tempB, tempRead8, this.fboGlowA, this.fboGlowB, this.fboHalation]) {
+      for (const tmp of [tempA, tempB, tempRead8, this.fboGlowA, this.fboGlowB, this.fboHalation, this.fboPointGlow]) {
         if (tmp) {
           gl.deleteFramebuffer(tmp.framebuffer);
           gl.deleteTexture(tmp.texture);
@@ -1335,6 +1354,7 @@ export class WebGLRenderer {
       this.fboGlowA = savedGlowA;
       this.fboGlowB = savedGlowB;
       this.fboHalation = savedHal;
+      this.fboPointGlow = savedPointGlow;
     }
   }
 
