@@ -6,6 +6,7 @@
  */
 import type { LucideIcon } from 'lucide-react';
 import {
+  CalendarDays,
   Aperture,
   ArrowDown,
   ArrowUp,
@@ -45,6 +46,7 @@ import {
   PRE_SLIDER_SPECS,
 } from '../effects/controlSchemas';
 import { getFilmStockById } from '../effects/filmStocks';
+import { isoDateToPhotoDate, paramsToIsoDate, photoDateToParams } from '../engine/photoDate';
 import { createFilmLayerParams, DEFAULT_MASK, DEFAULT_PRE, getEffectById } from '../effects/registry';
 import type {
   BlendMode,
@@ -58,7 +60,7 @@ import type {
   ToneCurveSettings,
 } from '../types/editor';
 
-export type ToolKind = 'range' | 'toggle' | 'choice' | 'color' | 'action' | 'curve';
+export type ToolKind = 'range' | 'toggle' | 'choice' | 'color' | 'action' | 'curve' | 'date';
 export type ToolValue = number | boolean | string;
 
 export interface ToolItem {
@@ -82,6 +84,8 @@ export interface ToolItem {
   selected?: string;
   // color
   color?: string;
+  // date ("YYYY-MM-DD"; apply receives the same format)
+  date?: string;
   // curve
   toneCurve?: ToneCurveSettings;
   onChangeCurve?: (channel: ToneCurveChannel, points: ToneCurvePoint[]) => void;
@@ -374,8 +378,27 @@ export function buildLookTools(layer: EffectLayer, a: LayerActions): ToolItem[] 
   } else if (layer.kind === 'effect' && layer.effectId) {
     const def = getEffectById(layer.effectId);
     const params = layer.effectParams ?? {};
+    const isDateStamp = layer.effectId === 'quartz-date';
     for (const p of def?.params ?? []) {
       if (p.visibleWhen && !p.visibleWhen(params)) continue;
+      if (isDateStamp && (p.key === 'month' || p.key === 'day')) continue;
+      if (isDateStamp && p.key === 'year') {
+        // One date picker instead of three rulers; it starts on the day the photo was taken.
+        const num = (k: string, fb: number) => (typeof params[k] === 'number' ? (params[k] as number) : fb);
+        tools.push({
+          id: 'fx.date',
+          label: 'Data',
+          icon: CalendarDays,
+          kind: 'date',
+          date: paramsToIsoDate(num('year', 98), num('month', 11), num('day', 27)),
+          dirty: false,
+          apply: (v) => {
+            const d = isoDateToPhotoDate(String(v));
+            if (d) a.updateLayer(layer.id, { effectParams: { ...params, ...photoDateToParams(d) } });
+          },
+        });
+        continue;
+      }
       const raw = params[p.key] ?? p.defaultValue;
       const base = { id: `fx.${p.key}`, label: p.label, icon: SlidersHorizontal };
       if (p.type === 'slider') {

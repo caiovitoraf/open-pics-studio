@@ -25,6 +25,7 @@ import {
 } from './engine/lutStorage';
 import { ThumbnailGenerator, type ThumbnailMap } from './engine/ThumbnailGenerator';
 import type { HistogramData } from './engine/WebGLRenderer';
+import { readPhotoDate } from './engine/photoDate';
 import { decodeRecipeFromToken, readRecipeFromCurrentUrl } from './store/recipeCodec';
 import {
   clearSessionImage,
@@ -178,6 +179,10 @@ export function App() {
     }
     setImageSource(next);
     setIsLoadingImage(false);
+    useEditorStore.getState().setPhotoDate(null);
+    if (next.sourceBlob) void readPhotoDate(next.sourceBlob).then((date) => {
+      if (currentImageRef.current === next) useEditorStore.getState().setPhotoDate(date);
+    });
     setInterruptedBanner(null);
     setThumbnails({});
 

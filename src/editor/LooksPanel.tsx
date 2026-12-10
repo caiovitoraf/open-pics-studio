@@ -15,7 +15,7 @@ import { getFilmStockById, PICKABLE_FILMS, type FilmStockDefinition } from '../e
 import { BUILTIN_PRESETS } from '../effects/presets';
 import { getEffectById, getLayerDisplayName, PICKABLE_EFFECTS } from '../effects/registry';
 import type { ThumbnailMap } from '../engine/ThumbnailGenerator';
-import { getSelectedLayer, MAX_LAYERS, useEditorStore } from '../store/useEditorStore';
+import { getSelectedLayer, MAX_LAYERS, stampPhotoDate, useEditorStore } from '../store/useEditorStore';
 import { buildLookTools, type ToolItem } from '../tools/tools';
 import type { EffectLayer, FilmStockId, SavedPreset } from '../types/editor';
 import { FadeThumbImg } from '../ui/FadeThumbImg';
@@ -137,7 +137,8 @@ export function LooksPanel({
   };
 
   const applyPreset = (p: SavedPreset) => {
-    s.applyRecipe(p.recipe);
+    const date = useEditorStore.getState().photoDate;
+    s.applyRecipe({ ...p.recipe, layers: stampPhotoDate(p.recipe.layers, date) });
     toast(`"${p.name}" aplicado.`, { label: 'Desfazer', run: s.undo });
   };
 

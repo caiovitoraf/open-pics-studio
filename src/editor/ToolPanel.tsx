@@ -1,11 +1,12 @@
-import { ChevronLeft, SlidersHorizontal } from 'lucide-react';
+import { CalendarDays, ChevronLeft, SlidersHorizontal } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { CurveEditor } from '../components/CurveEditor';
 import { ColorRow, SelectRow, SliderRow, TickDial, ToggleRow } from '../components/SliderControl';
 import { useEditorStore } from '../store/useEditorStore';
 import type { ToolItem, ToolValue } from '../tools/tools';
+import { photoDateToParams, paramsToIsoDate } from '../engine/photoDate';
 import { PinnedStrip } from '../ui/PinnedStrip';
-import { ChoiceChips, SegmentedControl, ToolButton } from '../ui/primitives';
+import { Button, ChoiceChips, SegmentedControl, ToolButton } from '../ui/primitives';
 
 export type PanelVariant = 'mobile' | 'desktop';
 
@@ -271,7 +272,76 @@ function ActiveControl({
       </div>
     );
   }
+  if (tool.kind === 'date') {
+    return (
+      <div className="w-full px-4">
+        <DateRow tool={tool} onStart={onStart} onEnd={onEnd} onDiscrete={onDiscrete} />
+      </div>
+    );
+  }
   return null;
+}
+
+/**
+ * Native date picker (the phone's own calendar) + a shortcut back to the day the photo was taken.
+ * iOS fires onChange while the wheel turns: one undo step per opening of the picker.
+ */
+function DateRow({
+  tool,
+  onStart,
+  onEnd,
+  onDiscrete,
+}: {
+  tool: ToolItem;
+  onStart: () => void;
+  onEnd: () => void;
+  onDiscrete: (t: ToolItem, v?: ToolValue) => void;
+}) {
+  const photoDate = useEditorStore((s) => s.photoDate);
+  const started = useRef(false);
+  const value = tool.date ?? '';
+  const photoIso = photoDate
+    ? (() => {
+        const p = photoDateToParams(photoDate);
+        return paramsToIsoDate(p.year, p.month, p.day);
+      })()
+    : null;
+  const finish = () => {
+    if (started.current) onEnd();
+    started.current = false;
+  };
+  return (
+    <div className="flex flex-col gap-2">
+      <span className="text-sm font-semibold text-[var(--ink-1)]">{tool.label}</span>
+      <div className="flex items-center gap-2">
+        <label className="relative flex h-11 min-w-0 flex-1 items-center rounded-[var(--radius-control)] bg-[var(--surface-2)] pl-3 pr-2 text-[var(--ink-1)] focus-within:ring-2 focus-within:ring-[var(--accent)]">
+          <CalendarDays className="mr-2 h-[18px] w-[18px] shrink-0 text-[var(--ink-2)]" strokeWidth={1.75} aria-hidden="true" />
+          <input
+            type="date"
+            aria-label={tool.label}
+            value={value}
+            min="1970-01-01"
+            max="2069-12-31"
+            onBlur={finish}
+            onChange={(e) => {
+              if (!e.target.value) return; // iOS "Limpar": keep the current date
+              if (!started.current) {
+                started.current = true;
+                onStart();
+              }
+              tool.apply(e.target.value);
+            }}
+            className="h-full min-w-0 flex-1 bg-transparent text-[16px] font-semibold [color-scheme:dark] outline-none lg:text-[14px]"
+          />
+        </label>
+        {photoIso && photoIso !== value && (
+          <Button size="sm" onClick={() => onDiscrete(tool, photoIso)}>
+            Data da foto
+          </Button>
+        )}
+      </div>
+    </div>
+  );
 }
 
 function DesktopToolList({
@@ -359,6 +429,9 @@ function DesktopToolList({
         );
       }
       return <SelectRow key={t.id} label={t.label} value={t.selected ?? ''} options={t.options} onChange={(v) => onDiscrete(t, v)} />;
+    }
+    if (t.kind === 'date') {
+      return <DateRow key={t.id} tool={t} onStart={onStart} onEnd={onEnd} onDiscrete={onDiscrete} />;
     }
     if (t.kind === 'color') {
       return <ColorRow key={t.id} label={t.label} value={t.color ?? '#ffffff'} onStartEdit={onStart} onChange={(hex) => t.apply(hex)} />;

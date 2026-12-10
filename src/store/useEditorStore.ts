@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { photoDateToParams, type PhotoDate } from '../engine/photoDate';
 import { PICKABLE_FILMS } from '../effects/filmStocks';
 import {
   hasNonDefaultHsl,
@@ -163,6 +164,9 @@ interface EditorState {
   exportModalOpen: boolean;
   presetModalOpen: boolean;
   exportOptions: ExportOptions;
+  /** Day the open photo was taken (EXIF, else file date): the date stamp effect starts on it. */
+  photoDate: PhotoDate | null;
+  setPhotoDate: (date: PhotoDate | null) => void;
 
   // History (one snapshot per gesture / discrete action)
   commitSnapshot: () => void;
@@ -297,9 +301,21 @@ function layerMatchesLook(layer: EffectLayer, look: LookSpec): boolean {
   return layer.kind === 'lut' && layer.lutId === look.lutId;
 }
 
-function createLayerForLook(look: LookSpec, keep?: Partial<EffectLayer>): EffectLayer {
+/** The date stamp shows the day the photo was taken, not a fixed sample date. */
+export function stampPhotoDate(layers: EffectLayer[], date: PhotoDate | null): EffectLayer[] {
+  if (!date) return layers;
+  return layers.map((l) =>
+    l.kind === 'effect' && l.effectId === 'quartz-date'
+      ? { ...l, effectParams: { ...l.effectParams, ...photoDateToParams(date) } }
+      : l
+  );
+}
+
+function createLayerForLook(look: LookSpec, keep?: Partial<EffectLayer>, date?: PhotoDate | null): EffectLayer {
   if (look.kind === 'film') return createFilmLayer(look.stock, {}, keep);
-  if (look.kind === 'effect') return createEffectLayer(look.id, {}, keep);
+  if (look.kind === 'effect') {
+    return createEffectLayer(look.id, look.id === 'quartz-date' && date ? photoDateToParams(date) : {}, keep);
+  }
   const l = createLutLayer(look.lutId, look.lutName);
   return keep ? { ...l, ...keep } : l;
 }
@@ -320,7 +336,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
 
     if (addingLayer || recipe.layers.length === 0) {
       if (recipe.layers.length >= MAX_LAYERS) return 'limit';
-      const layer = createLayerForLook(look);
+      const layer = createLayerForLook(look, undefined, get().photoDate);
       set({
         ...pushHistory(recipe),
         recipe: { ...recipe, layers: [...recipe.layers, layer] },
@@ -343,7 +359,7 @@ export const useEditorStore = create<EditorState>((set, get) => {
       opacity: target.opacity,
       blendMode: target.blendMode,
       mask: { ...target.mask },
-    });
+    }, get().photoDate);
     const layers = [...recipe.layers];
     layers[idx] = replaced;
     set({
@@ -367,6 +383,8 @@ export const useEditorStore = create<EditorState>((set, get) => {
     addingLayer: false,
 
     favoriteFilms: loadFavoriteFilms(),
+    photoDate: null,
+    setPhotoDate: (photoDate) => set({ photoDate }),
     editorTab: 'looks',
     lastTabViaKeyboard: false,
     maskEditingActive: false,
