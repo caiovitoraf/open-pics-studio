@@ -34,6 +34,107 @@ function buildPreset(
 }
 
 export const BUILTIN_PRESETS: SavedPreset[] = [
+  // ─── GRÁFICO DIGITAL (12/2026): Limiar, desfoque forte, LED ───────────────
+  buildPreset(
+    'stencil',
+    'Estêncil',
+    'Gráfico',
+    [
+      createEffectLayer(
+        'threshold',
+        { level: 0.42, edge: 'rough', grit: 0.5, simplify: 0.45, colors: 'bw' },
+        { id: 'p-stencil' }
+      ),
+    ],
+    { post: { grainEnabled: true, grainIntensity: 0.26, grainSize: 1.1 } }
+  ),
+  buildPreset(
+    'cut-shadows',
+    'Sombras recortadas',
+    'Gráfico',
+    [
+      createEffectLayer(
+        'threshold',
+        { level: 0.45, edge: 'dither', softness: 0.14, dotSize: 1.5, simplify: 0.15, colors: 'bw', shadowsOnly: true },
+        { id: 'p-cut' }
+      ),
+    ],
+    { post: { grainEnabled: true, grainIntensity: 0.3, grainColor: true } }
+  ),
+  buildPreset(
+    'cream-dither',
+    'Pontilhado creme',
+    'Gráfico',
+    [
+      createEffectLayer(
+        'threshold',
+        { level: 0.42, edge: 'dither', softness: 0.38, dotSize: 1.5, simplify: 0.2, colors: 'cream' },
+        { id: 'p-cream' }
+      ),
+    ],
+    { post: { grainEnabled: true, grainIntensity: 0.2 } }
+  ),
+  buildPreset(
+    'green-screen',
+    'Retícula verde',
+    'Gráfico',
+    [
+      createEffectLayer(
+        'threshold',
+        { level: 0.5, edge: 'halftone', softness: 0.5, dotSize: 2.5, simplify: 0.2, colors: 'green' },
+        { id: 'p-green' }
+      ),
+    ]
+  ),
+  buildPreset(
+    'purple-pixels',
+    'Pixels roxos',
+    'Camadas · 2×',
+    [
+      createEffectLayer(
+        'pixel-sort',
+        { direction: 'diagonal', sortBy: 'brightness', threshold: 0.22, upperThreshold: 0.8, streakLength: 300, randomness: 0.35 },
+        { id: 'p-purple-s' }
+      ),
+      createEffectLayer('duotone', { palette: 6, contrast: 0.3, fade: 0.04 }, { id: 'p-purple-d', opacity: 0.85 }),
+    ]
+  ),
+  buildPreset(
+    'blue-streaks',
+    'Azul riscado',
+    'Camadas · 2×',
+    [
+      createEffectLayer('heavy-blur', { direction: 'vertical', radius: 70, glow: 0.2, vivid: 0 }, { id: 'p-blue-b' }),
+      createEffectLayer(
+        'threshold',
+        { level: 0.45, edge: 'halftone', softness: 0.6, dotSize: 1.5, simplify: 0, colors: 'navy' },
+        { id: 'p-blue-t' }
+      ),
+    ]
+  ),
+  buildPreset(
+    'neon-blur',
+    'Neon borrado',
+    'Camadas · 2×',
+    [
+      createEffectLayer('heavy-blur', { direction: 'round', radius: 120, glow: 0.6, vivid: 0.85 }, { id: 'p-neon-b' }),
+      createEffectLayer(
+        'glass-refraction',
+        { pattern: 'fluted', density: 20, refraction: 0.7, dispersion: 0.7, frost: 0.1, angle: 0 },
+        { id: 'p-neon-g' }
+      ),
+    ],
+    { post: { grainEnabled: true, grainIntensity: 0.3, grainSize: 1.2 } }
+  ),
+  buildPreset(
+    'led-block',
+    'Painel com bloco',
+    'Camadas · 2×',
+    [
+      createEffectLayer('shape', { shape: 'rect', color: '#d8361b', centerX: 0.5, centerY: 0.5, width: 0.28, height: 0.22 }, { id: 'p-led-s' }),
+      createEffectLayer('led-grid', { pixelSize: 5, shape: 'round', gap: 0.35, darkness: 0.6, glow: 0.2, boost: 1.1 }, { id: 'p-led-g' }),
+    ]
+  ),
   buildPreset(
     'y2k-cybershot',
     'Compacta 2004',
