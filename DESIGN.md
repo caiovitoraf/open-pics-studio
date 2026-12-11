@@ -6,7 +6,7 @@ A neutral dark workspace. The photo is the only saturated thing on screen; the i
 
 ## Brand mark
 
-Open ring + amber dot (`src/components/ui/BrandMark.tsx`, `public/icon.svg`, PWA PNGs). Ring follows `currentColor` in the app; the dot is always `#f2b53a`.
+One stroke that reads as an open ring (the lens) and a lowercase "p" (pics), with one amber dot in the opening (the light coming in). `src/components/ui/BrandMark.tsx`, `public/icon.svg`, PWA PNGs. The stroke follows `currentColor` in the app; the dot is always `#f2b53a`. Keep it to these two elements: no outline, gradient or extra detail.
 
 ## Colour tokens (`src/index.css`)
 
