@@ -212,6 +212,19 @@ export function computeDynamicTilePad(
         case 'edge-neon':
           support += num('width', 1.2) * resScale * 2.0;
           break;
+        case 'threshold':
+          support += (num('simplify', 0.3) * 5 + num('dotSize', 2) * 2) * resScale * 1.25;
+          break;
+        case 'heavy-blur':
+          // 3 sigma of the blur, plus the shrink footprint.
+          support += num('radius', 60) * resScale * 1.75;
+          break;
+        case 'led-grid':
+          support += num('pixelSize', 7) * resScale * 0.75;
+          break;
+        case 'digital-rain':
+          support += num('cellSize', 9) * resScale * 0.75;
+          break;
         default:
           break;
       }

@@ -13,6 +13,12 @@ export type BlendMode =
   | 'color';
 
 export type EffectId =
+  // Digital graphic (12/2026)
+  | 'threshold'
+  | 'heavy-blur'
+  | 'led-grid'
+  | 'digital-rain'
+  | 'shape'
   // Glitch & Signal
   | 'pixel-sort'
   | 'vhs'

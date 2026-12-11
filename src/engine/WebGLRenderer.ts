@@ -18,6 +18,14 @@ import { computeCropGeometry, computeResolutionScale } from './cropMath';
 import type { StoredLutRecord } from './lutStorage';
 import { VERTEX_SHADER } from './shaders/common';
 import {
+  DIGITAL_RAIN_FRAG,
+  HEAVY_BLUR_DOWN_FRAG,
+  HEAVY_BLUR_FRAG,
+  LED_GRID_FRAG,
+  SHAPE_FRAG,
+  THRESHOLD_FRAG,
+} from './shaders/effectsDigital';
+import {
   ASCII_FRAG,
   BITCRUSH_FRAG,
   CRT_PHOSPHOR_FRAG,
@@ -130,6 +138,20 @@ const EFFECT_SHADERS: Partial<Record<EffectId, string>> = {
   'selective-color': SELECTIVE_COLOR_FRAG,
   'light-leak': LIGHT_LEAK_FRAG,
   'film-dust': FILM_DUST_FRAG,
+  threshold: THRESHOLD_FRAG,
+  'heavy-blur': HEAVY_BLUR_FRAG,
+  'led-grid': LED_GRID_FRAG,
+  'digital-rain': DIGITAL_RAIN_FRAG,
+  shape: SHAPE_FRAG,
+};
+
+/** Two-colour pairs of "Limiar" (dark, light). "custom" reads the layer's own colours. */
+const THRESHOLD_COLORS: Record<string, [string, string]> = {
+  bw: ['#000000', '#ffffff'],
+  cream: ['#0e0e10', '#efe6d2'],
+  green: ['#1c3326', '#eee6d0'],
+  navy: ['#0c2142', '#8fb6d8'],
+  wine: ['#3a0d1f', '#f2b5c4'],
 };
 
 export interface RenderOptions {
@@ -215,6 +237,8 @@ export class WebGLRenderer {
   private fboBloom: FBO | null = null;
   private fboHalation: FBO | null = null;
   private fboPointGlow: FBO | null = null;
+  private fboHeavyA: FBO | null = null;
+  private fboHeavyB: FBO | null = null;
   /** Set when the point-light glow pass fails on this GPU: films render without it. */
   private pointGlowBroken = false;
 
@@ -550,6 +574,8 @@ export class WebGLRenderer {
       this.fboBloom,
       this.fboHalation,
       this.fboPointGlow,
+      this.fboHeavyA,
+      this.fboHeavyB,
     ];
     for (const f of list) {
       if (f) {
@@ -565,6 +591,8 @@ export class WebGLRenderer {
       this.fboBloom =
       this.fboHalation =
       this.fboPointGlow =
+      this.fboHeavyA =
+      this.fboHeavyB =
         null;
   }
 
@@ -935,6 +963,56 @@ export class WebGLRenderer {
         gl.uniform1f(this.uLoc(prog, 'u_warmth'), num('warmth', 0.7));
         gl.uniform1f(this.uLoc(prog, 'u_seed'), num('seed', 17));
         break;
+      case 'threshold': {
+        const eMap: Record<string, number> = { hard: 0, soft: 1, dither: 2, halftone: 3, rough: 4 };
+        gl.uniform1f(this.uLoc(prog, 'u_level'), num('level', 0.5));
+        gl.uniform1i(this.uLoc(prog, 'u_edge'), eMap[str('edge', 'hard')] ?? 0);
+        gl.uniform1f(this.uLoc(prog, 'u_softness'), num('softness', 0.22));
+        gl.uniform1f(this.uLoc(prog, 'u_dotSize'), num('dotSize', 2));
+        gl.uniform1f(this.uLoc(prog, 'u_grit'), num('grit', 0.45));
+        gl.uniform1f(this.uLoc(prog, 'u_simplify'), num('simplify', 0.3));
+        const pair = THRESHOLD_COLORS[str('colors', 'bw')];
+        if (pair) {
+          gl.uniform3fv(this.uLoc(prog, 'u_darkColor'), hexToRgbNorm(pair[0]));
+          gl.uniform3fv(this.uLoc(prog, 'u_lightColor'), hexToRgbNorm(pair[1]));
+        } else {
+          setColor('u_darkColor', 'darkColor', '#101014');
+          setColor('u_lightColor', 'lightColor', '#f2ead8');
+        }
+        gl.uniform1i(this.uLoc(prog, 'u_shadowsOnly'), bool('shadowsOnly'));
+        gl.uniform1i(this.uLoc(prog, 'u_invert'), bool('invert'));
+        break;
+      }
+      case 'heavy-blur':
+        gl.uniform1f(this.uLoc(prog, 'u_glow'), num('glow', 0.3));
+        gl.uniform1f(this.uLoc(prog, 'u_vivid'), num('vivid', 0.3));
+        break;
+      case 'led-grid':
+        gl.uniform1f(this.uLoc(prog, 'u_pixelSize'), num('pixelSize', 7));
+        gl.uniform1i(this.uLoc(prog, 'u_shape'), str('shape', 'round') === 'square' ? 1 : 0);
+        gl.uniform1f(this.uLoc(prog, 'u_gap'), num('gap', 0.3));
+        gl.uniform1f(this.uLoc(prog, 'u_darkness'), num('darkness', 0.7));
+        gl.uniform1f(this.uLoc(prog, 'u_glow'), num('glow', 0.3));
+        gl.uniform1f(this.uLoc(prog, 'u_boost'), num('boost', 1.15));
+        break;
+      case 'digital-rain': {
+        const tMap: Record<string, number> = { green: 0, amber: 1, cyan: 2, original: 3 };
+        gl.uniform1f(this.uLoc(prog, 'u_cellSize'), num('cellSize', 9));
+        gl.uniform1i(this.uLoc(prog, 'u_tone'), tMap[str('tone', 'green')] ?? 0);
+        gl.uniform1f(this.uLoc(prog, 'u_rain'), num('rain', 0.7));
+        gl.uniform1f(this.uLoc(prog, 'u_gap'), num('gap', 0.12));
+        gl.uniform1f(this.uLoc(prog, 'u_seed'), num('seed', 7));
+        break;
+      }
+      case 'shape': {
+        const sMap: Record<string, number> = { rect: 0, circle: 1, band: 2 };
+        gl.uniform1i(this.uLoc(prog, 'u_shape'), sMap[str('shape', 'rect')] ?? 0);
+        setColor('u_color', 'color', '#d8361b');
+        gl.uniform2f(this.uLoc(prog, 'u_center'), num('centerX', 0.5), num('centerY', 0.5));
+        gl.uniform2f(this.uLoc(prog, 'u_size'), num('width', 0.28), num('height', 0.22));
+        gl.uniform1f(this.uLoc(prog, 'u_angle'), num('angle', 0));
+        break;
+      }
       case 'film-dust':
         gl.uniform1f(this.uLoc(prog, 'u_density'), num('density', 0.45));
         gl.uniform1f(this.uLoc(prog, 'u_scratches'), num('scratches', 0.35));
@@ -945,6 +1023,66 @@ export class WebGLRenderer {
       default:
         break;
     }
+  }
+
+  /**
+   * "Desfoque forte": blurs at a size that keeps working on a 48 MP export. The photo is first
+   * shrunk so the wanted blur is about 6 texels wide (only along the blur's direction for
+   * Vertical/Horizontal), then blurred in 5 passes of the shared 9-tap kernel. The effect shader
+   * reads the small result back with a cubic B-spline, so its grid never shows.
+   * Sizes divide by the tile, so tiled exports blur the same as the preview.
+   */
+  private runHeavyBlur(
+    inputTex: WebGLTexture,
+    p: Record<string, number | string | boolean>,
+    w: number,
+    h: number,
+    resScale: number
+  ): WebGLTexture {
+    const gl = this.gl;
+    const radius = typeof p.radius === 'number' ? p.radius : 60;
+    const dir = typeof p.direction === 'string' ? p.direction : 'round';
+    // Gaussian sigma in output pixels; one blur pass of BLUR_FRAG at 1-texel steps ~ 2.8 texels.
+    const sigmaPx = Math.max(1, radius * resScale * 0.5);
+    const factor = Math.min(128, Math.max(1, sigmaPx / 6));
+    const fx = dir === 'vertical' ? Math.min(factor, 2) : factor;
+    const fy = dir === 'horizontal' ? Math.min(factor, 2) : factor;
+    const lw = Math.max(4, Math.round(w / fx));
+    const lh = Math.max(4, Math.round(h / fy));
+    this.fboHeavyA = this.ensureFbo(this.fboHeavyA, lw, lh, true);
+    this.fboHeavyB = this.ensureFbo(this.fboHeavyB, lw, lh, true);
+
+    const downProg = this.getProgram('heavy-blur-down', HEAVY_BLUR_DOWN_FRAG);
+    gl.useProgram(downProg);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.fboHeavyA.framebuffer);
+    gl.viewport(0, 0, lw, lh);
+    this.bindTex(0, inputTex);
+    gl.uniform1i(this.uLoc(downProg, 'u_tex'), 0);
+    gl.uniform2f(this.uLoc(downProg, 'u_footprint'), 1 / lw, 1 / lh);
+    this.drawQuad();
+
+    // Remaining blur after shrinking, in small texels; each pass adds ~2.8 texels at step 1.
+    const sigmaX = dir === 'vertical' ? 0 : sigmaPx / (w / lw);
+    const sigmaY = dir === 'horizontal' ? 0 : sigmaPx / (h / lh);
+    const blurProg = this.getProgram('blur', BLUR_FRAG);
+    gl.useProgram(blurProg);
+    gl.uniform1i(this.uLoc(blurProg, 'u_tex'), 0);
+    // N passes of sigma s add up to sigma s * sqrt(N); 5 passes keep each step under ~1 texel.
+    const passes = 5;
+    for (let iter = 0; iter < passes; iter++) {
+      const stepX = Math.max(0, sigmaX / (2.8 * Math.sqrt(passes))) / lw;
+      const stepY = Math.max(0, sigmaY / (2.8 * Math.sqrt(passes))) / lh;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.fboHeavyB.framebuffer);
+      gl.viewport(0, 0, lw, lh);
+      this.bindTex(0, this.fboHeavyA.texture);
+      gl.uniform2f(this.uLoc(blurProg, 'u_dir'), stepX, 0);
+      this.drawQuad();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.fboHeavyA.framebuffer);
+      this.bindTex(0, this.fboHeavyB.texture);
+      gl.uniform2f(this.uLoc(blurProg, 'u_dir'), 0, stepY);
+      this.drawQuad();
+    }
+    return this.fboHeavyA.texture;
   }
 
   private runGlowPass(
@@ -1258,12 +1396,20 @@ export class WebGLRenderer {
 
       const frag = EFFECT_SHADERS[layer.effectId];
       if (!frag) return false;
+      let heavyBlurTex: WebGLTexture | null = null;
+      if (layer.effectId === 'heavy-blur') {
+        heavyBlurTex = this.runHeavyBlur(inputFbo.texture, layer.effectParams ?? {}, w, h, resScale);
+      }
       const fxProg = this.getProgram(`fx-${layer.effectId}`, frag);
       gl.useProgram(fxProg);
       gl.bindFramebuffer(gl.FRAMEBUFFER, outputFbo.framebuffer);
       gl.viewport(0, 0, w, h);
       this.bindTex(0, inputFbo.texture);
       gl.uniform1i(this.uLoc(fxProg, 'u_tex'), 0);
+      if (heavyBlurTex) {
+        this.bindTex(1, heavyBlurTex);
+        gl.uniform1i(this.uLoc(fxProg, 'u_blurTex'), 1);
+      }
       gl.uniform2f(this.uLoc(fxProg, 'u_res'), w, h);
       gl.uniform2f(this.uLoc(fxProg, 'u_fullRes'), fullW, fullH);
       gl.uniform2f(this.uLoc(fxProg, 'u_tileOffset'), tileOffset[0], tileOffset[1]);
@@ -1492,6 +1638,10 @@ export class WebGLRenderer {
       )
     ) {
       this.fboHalation = this.releaseFbo(this.fboHalation);
+    }
+    if (!activeLayers.some((l) => l.kind === 'effect' && l.effectId === 'heavy-blur')) {
+      if (this.fboHeavyA) this.fboHeavyA = this.releaseFbo(this.fboHeavyA);
+      if (this.fboHeavyB) this.fboHeavyB = this.releaseFbo(this.fboHeavyB);
     }
     if (!needBloom && !needHalation && !this.fboHalation) {
       if (this.fboGlowA) this.fboGlowA = this.releaseFbo(this.fboGlowA);
