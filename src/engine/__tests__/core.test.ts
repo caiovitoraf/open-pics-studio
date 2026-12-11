@@ -268,13 +268,16 @@ describe('OpenPics Studio Core Engine (Code Compliance Verified)', () => {
 
     // Family filtering & favorites
     const bwStocks = filterFilmStocks('bw', [], false);
-    expect(bwStocks.length).toBeGreaterThanOrEqual(6);
-    // Duplicates found in the 07/12 scan stay defined (old edits) but never show up in a picker.
+    expect(bwStocks.length).toBeGreaterThanOrEqual(4);
+    // Duplicates found in the 07/12 and 11/12 scans stay defined (old edits) but never show up
+    // in a picker: 68 films in total, 33 to pick.
     const retired = FILM_STOCKS.filter((s) => s.retired).map((s) => s.id);
-    expect(retired).toHaveLength(10);
+    expect(retired).toHaveLength(35);
+    expect(PICKABLE_FILMS).toHaveLength(33);
     expect(PICKABLE_FILMS.some((s) => s.retired || s.id === 'none')).toBe(false);
     expect(filterFilmStocks('all', [], false).some((s) => s.retired)).toBe(false);
-    expect(filterFilmStocks('all', [], false, 'acros').map((s) => s.id)).toEqual(['acros-100']);
+    expect(filterFilmStocks('all', [], false, 'acros').map((s) => s.id)).toEqual([]);
+    expect(filterFilmStocks('all', [], false, 'tri-x').map((s) => s.id)).toEqual(['trix-400']);
     // No built-in "Pronto" is just a film: that one already lives in Filmes.
     expect(BUILTIN_PRESETS.some((p) => p.recipe.layers.length === 1 && p.recipe.layers[0].kind === 'film')).toBe(false);
     expect(bwStocks.every((s) => s.family === 'bw')).toBe(true);

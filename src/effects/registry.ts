@@ -1047,9 +1047,10 @@ export function createFilmLayerParams(stockId: FilmStockId): FilmLayerParams {
     glow: stock.isDigicam ? 0 : PRINT_POINT_GLOW,
     colorOnly: false,
     shadowHue: 215,
-    shadowStrength: 0.35,
+    // Only Tom dividido uses these; it starts strong enough to read as a style.
+    shadowStrength: stockId === 'split-tone' ? 0.62 : 0.35,
     highlightHue: 38,
-    highlightStrength: 0.3,
+    highlightStrength: stockId === 'split-tone' ? 0.5 : 0.3,
     ccdSharpness: stock.defaultCcdSharpness ?? 0.45,
     ccdBloom: stock.defaultCcdBloom ?? 0.35,
   };

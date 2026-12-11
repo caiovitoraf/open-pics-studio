@@ -74,7 +74,7 @@ export interface FilmStockDefinition {
   /** Shown in the quick-access "TODOS" strip */
   featured?: boolean;
   /**
-   * Taken out of the pickers because it looked the same as another film (scan of 07/12/2026).
+   * Taken out of the pickers because it looked the same as another film (scans of 07/12 and 11/12/2026).
    * Still defined so old sessions, saved styles and links keep rendering exactly as before.
    */
   retired?: boolean;
@@ -107,6 +107,7 @@ export const FILM_STOCKS: FilmStockDefinition[] = [
   // ═══════════════════════════════════════════════════════════════════════════
   {
     id: 'gold-200',
+    retired: true,
     name: 'Kodak Gold 200',
     shortName: 'Gold 200',
     family: 'negative',
@@ -127,7 +128,6 @@ export const FILM_STOCKS: FilmStockDefinition[] = [
     toe: 0.08,
     shoulder: 0.28,
     grainHint: { intensity: 0.24, size: 1.0, color: 0.45 },
-    featured: true,
     swatch: ['#3b2410', '#d98a2b', '#f7d688'],
   },
   {
@@ -157,6 +157,7 @@ export const FILM_STOCKS: FilmStockDefinition[] = [
   },
   {
     id: 'portra-160',
+    retired: true,
     name: 'Kodak Portra 160',
     shortName: 'Portra 160',
     family: 'negative',
@@ -258,6 +259,7 @@ export const FILM_STOCKS: FilmStockDefinition[] = [
   },
   {
     id: 'colorplus-200',
+    retired: true,
     name: 'Kodak ColorPlus 200',
     shortName: 'ColorPlus',
     family: 'negative',
@@ -332,6 +334,7 @@ export const FILM_STOCKS: FilmStockDefinition[] = [
   },
   {
     id: 'fujicolor-c200',
+    retired: true,
     name: 'Fujicolor C200',
     shortName: 'Fuji C200',
     family: 'negative',
@@ -356,6 +359,7 @@ export const FILM_STOCKS: FilmStockDefinition[] = [
   },
   {
     id: 'natura-1600',
+    retired: true,
     name: 'Fujicolor Natura 1600',
     shortName: 'Natura 1600',
     family: 'negative',
@@ -380,6 +384,7 @@ export const FILM_STOCKS: FilmStockDefinition[] = [
   },
   {
     id: 'agfa-vista-200',
+    retired: true,
     name: 'Agfa Vista 200',
     shortName: 'Agfa Vista',
     family: 'negative',
@@ -480,6 +485,7 @@ export const FILM_STOCKS: FilmStockDefinition[] = [
     toe: 0.05,
     shoulder: 0.26,
     grainHint: { intensity: 0.2, size: 0.95, color: 0.38 },
+    featured: true,
     swatch: ['#1c282b', '#6d7e79', '#dfd6c3'],
   },
   {
@@ -558,6 +564,7 @@ export const FILM_STOCKS: FilmStockDefinition[] = [
   },
   {
     id: 'fuji-pro-neg-hi',
+    retired: true,
     name: 'Fujifilm Pro Neg. Hi',
     shortName: 'Pro Neg Hi',
     family: 'fuji-cult',
@@ -581,6 +588,7 @@ export const FILM_STOCKS: FilmStockDefinition[] = [
   },
   {
     id: 'ricoh-gr-positive',
+    retired: true,
     name: 'Ricoh GR Positivo',
     shortName: 'Ricoh GR',
     family: 'fuji-cult',
@@ -607,6 +615,7 @@ export const FILM_STOCKS: FilmStockDefinition[] = [
   },
   {
     id: 'leica-classic',
+    retired: true,
     name: 'Leica Clássico',
     shortName: 'Leica',
     family: 'fuji-cult',
@@ -686,6 +695,7 @@ export const FILM_STOCKS: FilmStockDefinition[] = [
   },
   {
     id: 'cinestill-400d',
+    retired: true,
     name: 'CineStill 400D',
     shortName: '400D',
     family: 'cinema',
@@ -709,6 +719,7 @@ export const FILM_STOCKS: FilmStockDefinition[] = [
   },
   {
     id: 'cinestill-50d',
+    retired: true,
     name: 'CineStill 50D',
     shortName: '50D',
     family: 'cinema',
@@ -733,6 +744,7 @@ export const FILM_STOCKS: FilmStockDefinition[] = [
   },
   {
     id: 'vision3-500t',
+    retired: true,
     name: 'Kodak Vision3 500T',
     shortName: 'V3 500T',
     family: 'cinema',
@@ -757,6 +769,7 @@ export const FILM_STOCKS: FilmStockDefinition[] = [
   },
   {
     id: 'vision3-250d',
+    retired: true,
     name: 'Kodak Vision3 250D',
     shortName: 'V3 250D',
     family: 'cinema',
@@ -879,6 +892,7 @@ export const FILM_STOCKS: FilmStockDefinition[] = [
   },
   {
     id: 'technicolor-3strip',
+    retired: true,
     name: 'Technicolor 3 cores',
     shortName: 'Techni 3C',
     family: 'cinema',
@@ -908,6 +922,7 @@ export const FILM_STOCKS: FilmStockDefinition[] = [
   // ═══════════════════════════════════════════════════════════════════════════
   {
     id: 'kodachrome-64',
+    retired: true,
     name: 'Kodachrome 64',
     shortName: 'Koda 64',
     family: 'slide',
@@ -930,7 +945,6 @@ export const FILM_STOCKS: FilmStockDefinition[] = [
     shoulder: 0.3,
     grainHint: { intensity: 0.14, size: 0.85, color: 0.3 },
     swatch: ['#3d1111', '#c73828', '#3c6e91'],
-    featured: true,
   },
   {
     id: 'velvia-50',
@@ -961,6 +975,7 @@ export const FILM_STOCKS: FilmStockDefinition[] = [
   },
   {
     id: 'provia-100f',
+    retired: true,
     name: 'Fujichrome Provia 100F',
     shortName: 'Provia 100F',
     family: 'slide',
@@ -984,6 +999,7 @@ export const FILM_STOCKS: FilmStockDefinition[] = [
   },
   {
     id: 'astia-100f',
+    retired: true,
     name: 'Fujichrome Astia 100F',
     shortName: 'Astia 100F',
     family: 'slide',
@@ -1023,8 +1039,8 @@ export const FILM_STOCKS: FilmStockDefinition[] = [
     hueShift: [-4, 6, 4],
     hueSat: [0.08, 0.06, 0.16],
     defaultFade: 0.012,
-    defaultContrast: 0.26,
-    defaultSaturation: 0.1,
+    defaultContrast: 0.34,
+    defaultSaturation: 0.24,
     defaultRolloff: 0.44,
     toe: 0.04,
     shoulder: 0.3,
@@ -1086,6 +1102,7 @@ export const FILM_STOCKS: FilmStockDefinition[] = [
   },
   {
     id: 'hp5-plus',
+    retired: true,
     name: 'Ilford HP5 Plus 400',
     shortName: 'HP5 Plus',
     family: 'bw',
@@ -1133,6 +1150,7 @@ export const FILM_STOCKS: FilmStockDefinition[] = [
   },
   {
     id: 'delta-3200',
+    retired: true,
     name: 'Ilford Delta 3200',
     shortName: 'Delta 3200',
     family: 'bw',
@@ -1152,7 +1170,6 @@ export const FILM_STOCKS: FilmStockDefinition[] = [
     shoulder: 0.18,
     grainHint: { intensity: 0.68, size: 1.45, color: 0.08 },
     monochromeWeights: [0.36, 0.48, 0.16],
-    featured: true,
     swatch: ['#29292d', '#73737a', '#dedee0'],
   },
   {
@@ -1181,6 +1198,7 @@ export const FILM_STOCKS: FilmStockDefinition[] = [
   },
   {
     id: 'acros-100',
+    retired: true,
     name: 'Fujifilm Neopan Acros 100',
     shortName: 'Acros 100',
     family: 'bw',
@@ -1303,6 +1321,7 @@ export const FILM_STOCKS: FilmStockDefinition[] = [
     shoulder: 0.1,
     grainHint: { intensity: 0.52, size: 1.3, color: 0.05 },
     monochromeWeights: [0.42, 0.46, 0.12],
+    featured: true,
     swatch: ['#050505', '#3c3c3e', '#f7f7f5'],
   },
   {
@@ -1404,6 +1423,7 @@ export const FILM_STOCKS: FilmStockDefinition[] = [
   },
   {
     id: 'fuji-fp100c',
+    retired: true,
     name: 'Fujifilm FP-100C',
     shortName: 'FP-100C',
     family: 'instant',
@@ -1427,6 +1447,7 @@ export const FILM_STOCKS: FilmStockDefinition[] = [
   },
   {
     id: 'fuji-instax',
+    retired: true,
     name: 'Fujifilm Instax',
     shortName: 'Instax',
     family: 'instant',
@@ -1518,6 +1539,7 @@ export const FILM_STOCKS: FilmStockDefinition[] = [
     toe: 0.08,
     shoulder: 0.26,
     grainHint: { intensity: 0.28, size: 1.08, color: 0.48 },
+    featured: true,
     swatch: ['#22143d', '#8e3bc9', '#e8c7d8'],
   },
   {
@@ -1617,6 +1639,7 @@ export const FILM_STOCKS: FilmStockDefinition[] = [
   },
   {
     id: 'expired-1995',
+    retired: true,
     name: 'Filme vencido 1995',
     shortName: 'Vencido 95',
     family: 'experimental',
@@ -1677,10 +1700,10 @@ export const FILM_STOCKS: FilmStockDefinition[] = [
     fadeColor: [0.84, 0.86, 0.94],
     isDigicam: true,
     defaultCcdSharpness: 0.65,
-    defaultCcdBloom: 0.24,
+    defaultCcdBloom: 0.42,
     defaultFade: 0.02,
-    defaultContrast: 0.22,
-    defaultSaturation: 0.16,
+    defaultContrast: 0.3,
+    defaultSaturation: 0.3,
     defaultRolloff: 0.34,
     toe: 0.02,
     shoulder: 0.12,
@@ -1740,6 +1763,7 @@ export const FILM_STOCKS: FilmStockDefinition[] = [
   },
   {
     id: 'mobile-cam-2007',
+    retired: true,
     name: 'Celular 2007',
     shortName: 'Celular 07',
     family: 'digicam',
@@ -1765,6 +1789,7 @@ export const FILM_STOCKS: FilmStockDefinition[] = [
   },
   {
     id: 'minidv-2002',
+    retired: true,
     name: 'MiniDV 2002',
     shortName: 'MiniDV',
     family: 'digicam',
