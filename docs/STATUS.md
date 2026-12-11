@@ -1,6 +1,6 @@
 # Status do redesign — OpenPics
 
-Atualizado em 07/12/2026. Os IDs vêm de `docs/AUDITORIA-OPENPICS-2026-11-29.md`, `docs/AUDITORIA-FINAL-2026-11-30.md` e `docs/AUDITORIA-EVOLUCAO-2026-11-30.md`.
+Atualizado em 11/12/2026. Os IDs vêm de `docs/AUDITORIA-OPENPICS-2026-11-29.md`, `docs/AUDITORIA-FINAL-2026-11-30.md` e `docs/AUDITORIA-EVOLUCAO-2026-11-30.md`.
 
 ## Feito
 
@@ -36,6 +36,7 @@ Atualizado em 07/12/2026. Os IDs vêm de `docs/AUDITORIA-OPENPICS-2026-11-29.md`
 | Painel de Estilos sem pulo · 10/12 | No celular, o aviso "Camada N: escolha um estilo" virou um **popup flutuando acima do painel** (`NewLayerPopup`), e a linha "Camada 2/2 · nome" virou um **chip no canto de cima da foto** (`LayerChip`, toque abre Camadas): o painel de 184 px não muda de altura nem corta os nomes das miniaturas · linha Filmes/Efeitos/Prontos/Meus com altura fixa (descia 2 px quando o botão de camada sumia) · desktop sem mudança |
 | Brilho das luzes · 10/12 | Novo controle de filme **Brilho das luzes** (`glow`, padrão 0,4 nos analógicos, 0 nas digitais): brilho curto e quente em volta de luzes pequenas (postes, faróis, reflexos), como a luz que se espalha no papel · passe `GLOW_EXTRACT_FRAG` modo 2: só brilha o que é bem claro **e** tem ao menos ~6 de 8 vizinhos bem mais escuros, então céu claro, parede branca e linha do horizonte não acendem (testado numa cena de dia sintética) · `fboPointGlow` meia resolução, raio 6 |
 | Miniaturas no Android · 10/12 | Miniaturas dos filmes analógicos vazias no celular depois do Brilho das luzes (as digitais apareciam): o passe novo vira programa próprio (`POINT_GLOW_EXTRACT_FRAG`, sem array nem laço, 8 amostras escritas uma a uma) e, se falhar numa GPU, o filme sai sem o brilho (`pointGlowBroken` + aviso no console) em vez de falhar inteiro · Bloom/Halo voltam a usar o `GLOW_EXTRACT_FRAG` original · **conferir no aparelho** |
+| Menos filmes, efeitos digitais · 11/12 | Nova varredura dos 58 filmes renderizados na mesma foto (diferença de cor entre pares): grupos quase iguais viram **um filme cada** e **25 saem** (`retired`, edições antigas abrem iguais): ficam **33** · par mais parecido passou de ΔE 2,0 para 4,6 · Digicam CCD, Ektachrome E100 e Tom dividido começam mais fortes (só valores iniciais da camada) · destaques: sai Gold, Delta 3200 e Kodachrome, entram Classic Chrome, Alto contraste e LomoChrome Purple · **5 efeitos novos** no começo da lista (`src/engine/shaders/effectsDigital.ts`): **Limiar** (corte em duas cores; borda seca, suave, pontilhada, retícula ou suja; 5 pares de cores ou cores próprias; "Só nas sombras"; Simplificar), **Desfoque forte** (redondo, vertical ou horizontal; reduz a foto e borra em 2 passes, `runHeavyBlur`, com margem de bloco no export), **Grade de LED** (mantém a cor), **Chuva digital** e **Forma chapada** (retângulo, círculo ou faixa): ficam **38** · **8 Prontos** a partir de referências do dono: Estêncil, Sombras recortadas, Pontilhado creme, Retícula verde, Pixels roxos, Azul riscado, Neon borrado, Painel com bloco · teste `digitalEffects.test.ts` |
 
 ## Concluído recentemente no backlog (Evolução Fase 5)
 
@@ -60,6 +61,7 @@ Atualizado em 07/12/2026. Os IDs vêm de `docs/AUDITORIA-OPENPICS-2026-11-29.md`
 - [ ] **ARC-06 (`screenshots` no manifest)** — adicionar capturas oficiais no `manifest` do PWA e aviso amigável em erro de chunk após atualização.
 - [ ] **Pintura gráfica em fotos grandes** — o raio do Kuwahara é em pixels da foto original; numa foto de 12 MP a pincelada some. Escalar o raio pelo tamanho da imagem (mexe no shader e muda edições antigas).
 - [ ] **Vídeo, GIF e webcam** — aplicar os estilos em vídeo curto/GIF e na câmera ao vivo, exportando animado (pedido do dono para depois do foco em estilos).
+- [ ] **Limiar ajustado à foto** — hoje o ponto de corte é fixo; uma foto muito clara ou escura pede outro valor. Avaliar um corte que se ajusta à luz média da foto.
 - [ ] **FT-13 · Dupla exposição** — segunda foto como camada com modos de mistura, máscara e alinhamento.
 - [x] **Molduras analógicas extras** — negativos 35 mm com perfurações e moldura Polaroid clássica na exportação.
-- [ ] **FL-08 · Nomes próprios antes de publicação aberta** — substituir marcas comerciais nos títulos (`Kodak`, `Fujifilm`, `Polaroid`, `CineStill`, etc.) caso o app seja distribuído publicamente em lojas/diretórios.
+- [x] ~~**FL-08 · Nomes próprios antes de publicação aberta**~~ — descartado em 11/12: o app não vai para loja.

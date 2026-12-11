@@ -4,7 +4,7 @@ Instruções para agentes (Antigravity, Claude Code, Codex, etc.). Este arquivo 
 
 ## O que é
 
-App de estilos para fotos (na linha do Grainrad, **não** um Lightroom): 58 filmes e 33 efeitos gráficos lado a lado, acabamento curto, camadas com máscara. Roda 100% no navegador e funciona como PWA. A foto nunca sai do aparelho. **Mobile first**: o uso principal é no celular, com uma mão.
+App de estilos para fotos (na linha do Grainrad, **não** um Lightroom): 33 filmes e 38 efeitos gráficos lado a lado, acabamento curto, camadas com máscara. Roda 100% no navegador e funciona como PWA. A foto nunca sai do aparelho. **Mobile first**: o uso principal é no celular, com uma mão.
 
 ## Comandos
 
