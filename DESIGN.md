@@ -6,7 +6,7 @@ A neutral dark workspace. The photo is the only saturated thing on screen; the i
 
 ## Brand mark
 
-One stroke that reads as an open ring (the lens) and a lowercase "p" (pics), with one amber dot in the opening (the light coming in). `src/components/ui/BrandMark.tsx`, `public/icon.svg`, PWA PNGs. The stroke follows `currentColor` in the app; the dot is always `#f2b53a`. Keep it to these two elements: no outline, gradient or extra detail.
+A square (the photo) and a circle (the lens, the style) overlapping; only the area where they meet is amber: a style applied over the photo. No letters. `src/components/ui/BrandMark.tsx`, `public/icon.svg`, PWA PNGs. The strokes follow `currentColor` in the app; the overlap is always `#f2b53a`. Keep it to these two shapes and one amber area: no letters, gradient or extra detail.
 
 ## Colour tokens (`src/index.css`)
 

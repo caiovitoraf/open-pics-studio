@@ -33,7 +33,7 @@ Simple, direct and with character: tap a style, tweak a couple of things, export
 ## Brand Commitments
 
 - Name: OpenPics (OpenPics Studio in the store listing).
-- Logo: one stroke that is both an open ring (the lens) and a lowercase "p" (pics), with one amber dot in the opening (the light). Fixed colours: stroke `#f4f4f5`, dot `#f2b53a`, tile `#0b0b0c`. The logo never changes colour with the theme or the look.
+- Logo: a square (the photo) and a circle (the lens, the style) overlapping, with only the overlap in amber (a style over the photo). No letters. Fixed colours: strokes `#f4f4f5`, overlap `#f2b53a`, tile `#0b0b0c`. The logo never changes colour with the theme or the look.
 - Look and feel: a calm, neutral dark workspace where the photo is the only colourful thing on screen.
 
 ## Product Principles

@@ -1,5 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs><clipPath id="photo"><rect x="116" y="196" width="200" height="200" rx="32"/></clipPath></defs>
   <rect width="512" height="512" rx="112" fill="#0b0b0c"/>
-  <path d="M146 420V212A116 116 0 0 1 278.1 97.1M377.7 203.9A116 116 0 0 1 146 212" fill="none" stroke="#f4f4f5" stroke-width="48" stroke-linecap="round"/>
-  <circle cx="346.8" cy="132.9" r="40" fill="#f2b53a"/>
+  <circle cx="296" cy="216" r="100" fill="#f2b53a" clip-path="url(#photo)"/>
+  <rect x="116" y="196" width="200" height="200" rx="32" fill="none" stroke="#f4f4f5" stroke-width="44"/>
+  <circle cx="296" cy="216" r="100" fill="none" stroke="#f4f4f5" stroke-width="44"/>
 </svg>
